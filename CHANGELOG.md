@@ -21,6 +21,10 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+### Changed
+
+- On macOS, closing a directly launched reader keeps Markview available in the Dock. Readers launched for a document or as a new window quit on close after any active export finishes.
+
 ### Fixed
 
 - Give dark text clearer strokes on light pages, including at high display scales (#102).
