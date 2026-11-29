@@ -43,6 +43,14 @@ fn device_aligned_rule(rect: Rect, scale: f32) -> Rect {
 	}
 }
 
+/// Dark, small text loses the most edge contrast in linear-light blending.
+fn glyph_coverage_boost(color: [f32; 4], physical_size: f32) -> f32 {
+	let luma = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2];
+	let darkness = 1.0 - luma;
+	let size_weight = ((30.0 - physical_size) / 12.0).clamp(0.0, 1.0);
+	0.6 * darkness * darkness * size_weight
+}
+
 impl Renderer {
 	pub(super) fn glyph_quad(
 		&mut self,
@@ -77,12 +85,16 @@ impl Renderer {
 			&& e.h > 0
 		{
 			let start = self.geometry.len();
-			let uv_scale = if e.color {
-				self.raster.mask_size() as f32 / self.raster.color_size() as f32
+			let (uv_scale, coverage_boost) = if e.color {
+				(
+					self.raster.mask_size() as f32
+						/ self.raster.color_size() as f32,
+					0.0,
+				)
 			} else {
-				1.
+				(1.0, glyph_coverage_boost(color, g.size * view.scale))
 			};
-			self.geometry.quad(
+			self.geometry.quad_with_coverage_boost(
 				Rect {
 					x: (origin.x + e.left) / view.scale,
 					y: (origin.y + e.top) / view.scale,
@@ -96,6 +108,7 @@ impl Renderer {
 					h: e.h as f32 * uv_scale,
 				},
 				color,
+				coverage_boost,
 				clip,
 				view,
 			);

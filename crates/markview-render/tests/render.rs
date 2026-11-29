@@ -128,6 +128,75 @@ fn markdown_frames(
 }
 
 #[test]
+fn small_dark_glyph_edges_gain_contrast_in_linear_light() -> anyhow::Result<()>
+{
+	fn linear(channel: u8) -> f32 {
+		let value = f32::from(channel) / 255.0;
+		if value <= 0.04045 {
+			value / 12.92
+		} else {
+			((value + 0.055) / 1.055).powf(2.4)
+		}
+	}
+
+	let doc = markview_commonmark::parse("Thin strokes and rounded letters.");
+	let mut renderer = pollster::block_on(Renderer::new(None))?;
+	let horizontal = HashMap::new();
+	for scale in [1.0, 1.25, 2.0] {
+		let view = view(Theme::Light, scale, &horizontal);
+		let target = renderer.offscreen(view.width, view.height);
+		let mut frames = Vec::new();
+		for (fg, bg) in [("000000", "FFFFFF"), ("FFFFFF", "000000")] {
+			let mut sheet = (*Stylesheet::bundled(false)).clone();
+			sheet.merge(&Stylesheet::parse(&format!(
+				"format_version=3\nversion=1\n[[rule]]\nwhen=['body']\ncolor='#{fg}'\nbackground='#{bg}'"
+			))?);
+			let sheet = Arc::new(sheet);
+			let snapshot = LayoutEngine::new().layout(
+				&doc,
+				&LayoutOptions {
+					width: 360.,
+					font_size: 18.,
+					fonts: fonts(),
+					stylesheet: sheet.clone(),
+					..Default::default()
+				},
+			);
+			renderer.set_stylesheet(sheet);
+			let submission = renderer.render(
+				&snapshot,
+				&view,
+				&[],
+				&target.create_view(&Default::default()),
+			)?;
+			renderer.wait(Some(submission))?;
+			frames.push(renderer.read_pixels(&target)?.rgba);
+		}
+		let mut edge_pixels = 0;
+		for (black, white) in frames[0]
+			.as_chunks::<4>()
+			.0
+			.iter()
+			.zip(frames[1].as_chunks::<4>().0)
+		{
+			// Opposite inks have complementary intensities before compensation.
+			let boost = 1.0 - linear(black[0]) - linear(white[0]);
+			if scale == 2.0 || white[0] == 0 || white[0] == 255 {
+				assert!(boost.abs() < 0.012, "{scale}×: {black:?} {white:?}");
+			} else {
+				assert!(boost > -0.012, "{scale}×: {black:?} {white:?}");
+				edge_pixels += usize::from(boost > 0.06);
+			}
+		}
+		assert!(
+			scale == 2.0 || edge_pixels > 10,
+			"{scale}×: {edge_pixels} edges"
+		);
+	}
+	Ok(())
+}
+
+#[test]
 fn merged_table_borders_have_single_stroke_coverage_at_every_scale()
 -> anyhow::Result<()> {
 	use markview_layout::{scene::Draw, style::Condition};

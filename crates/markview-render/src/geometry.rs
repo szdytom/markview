@@ -8,6 +8,7 @@ pub(super) struct Vertex {
 	position: [f32; 2],
 	uv: [f32; 2],
 	color: [f32; 4],
+	coverage_boost: f32,
 }
 
 pub(super) struct Geometry {
@@ -369,6 +370,18 @@ impl Geometry {
 		clip: Rect,
 		view: &View<'_>,
 	) {
+		self.quad_with_coverage_boost(rect, uv, color, 0.0, clip, view);
+	}
+
+	pub(super) fn quad_with_coverage_boost(
+		&mut self,
+		rect: Rect,
+		uv: Rect,
+		color: [f32; 4],
+		coverage_boost: f32,
+		clip: Rect,
+		view: &View<'_>,
+	) {
 		if !self.emitting {
 			return;
 		}
@@ -389,6 +402,7 @@ impl Geometry {
 			position: [x, y],
 			uv: [u / self.uv_scale, v / self.uv_scale],
 			color,
+			coverage_boost,
 		};
 		let a = v(x0, y0, uv.x, uv.y);
 		let b = v(x1, y0, uv.x + uv.w, uv.y);
