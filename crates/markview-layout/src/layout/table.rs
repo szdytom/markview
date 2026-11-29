@@ -2,6 +2,7 @@
 mod borders;
 #[cfg(test)]
 mod proptests;
+mod widths;
 
 use borders::{BorderRun, collapse_borders};
 
@@ -27,6 +28,7 @@ struct PlacedCell {
 	col: usize,
 	draw: usize,
 	min_width: f32,
+	text_width: f32,
 	preferred_width: f32,
 	border_runs: Vec<BorderRun>,
 	decoration: Option<std::sync::Arc<BoxDecoration>>,
@@ -93,6 +95,8 @@ impl BlockContext<'_> {
 			.border_collapse
 			== Some(BorderCollapse::Collapse);
 		let columns = table.columns.len().min(opts.limits.table_columns);
+		let table_rows =
+			table.groups.iter().map(|group| group.rows.len()).sum();
 		if columns == 0 {
 			return self.table_caption(owner, table, [x, y], width, opts, out);
 		}
@@ -102,19 +106,24 @@ impl BlockContext<'_> {
 			return self.table_caption(owner, table, [x, y], width, opts, out);
 		}
 		let mut minima = vec![0_f32; columns];
+		let mut text_widths = vec![0_f32; columns];
 		let mut preferred = vec![0_f32; columns];
 		for cell in &mut placed {
-			let (min, pref) =
-				self.cell_intrinsic(table, cell, opts, &table_appearance);
+			let (min, text, pref) = self.cell_intrinsic(
+				table,
+				cell,
+				table_rows,
+				opts,
+				&table_appearance,
+			);
 			cell.min_width = min;
+			cell.text_width = text;
 			cell.preferred_width = pref;
 			if cell.colspan == 1 {
 				minima[cell.col] = minima[cell.col].max(min);
+				text_widths[cell.col] = text_widths[cell.col].max(text);
 				preferred[cell.col] = preferred[cell.col].max(pref);
 			}
-		}
-		for i in 0..columns {
-			preferred[i] = preferred[i].max(minima[i]);
 		}
 		// Multi-column cells constrain the sum of their columns. Process the
 		// narrowest spans first so a later wide span sees settled columns.
@@ -126,50 +135,51 @@ impl BlockContext<'_> {
 				let range = cell.col..cell.col + cell.colspan;
 				grow(&mut minima, range.clone(), cell.min_width);
 				for i in range.clone() {
-					preferred[i] = preferred[i].max(minima[i]);
+					text_widths[i] = text_widths[i].max(minima[i]);
+				}
+				grow(&mut text_widths, range.clone(), cell.text_width);
+				for i in range.clone() {
+					preferred[i] = preferred[i].max(text_widths[i]);
 				}
 				grow(&mut preferred, range, cell.preferred_width);
 			}
 		}
-		for i in 0..columns {
-			preferred[i] = preferred[i].max(minima[i]);
-		}
 		let min: f32 = minima.iter().sum();
-		let preferred_total: f32 = preferred.iter().sum();
 		let total = width.max(min);
-		let widths: Vec<f32> = (0..columns)
-			.map(|i| {
-				minima[i]
-					+ if preferred_total > min {
-						(total - min) * (preferred[i] - minima[i]).max(0.)
-							/ (preferred_total - min)
-					} else {
-						(total - min) / columns as f32
-					}
-			})
-			.collect();
-		let starts: Vec<f32> = (0..=columns)
-			.map(|i| x + widths[..i].iter().sum::<f32>())
-			.collect();
-		let mut row_min = vec![0_f32; rows];
-		let mut row_tops = vec![0_f32; rows];
+		let widths =
+			distribute_widths(&minima, &text_widths, &preferred, total);
 		let mut row_cells = vec![Vec::new(); rows];
 		for (index, cell) in placed.iter().enumerate() {
 			row_cells[cell.row_start].push(index);
 		}
-		let mut grid_height = 0.;
+		let probe = widths::TableProbe {
+			table,
+			cells: &placed,
+			rows: &row_cells,
+			table_rows,
+			appearance: &table_appearance,
+			opts,
+		};
+		let widths = probe.optimize(self, widths, &minima, &preferred, total);
+		let starts: Vec<f32> =
+			boundaries(&widths).map(|offset| x + offset).collect();
+		let mut row_tops = vec![0_f32; rows + 1];
 		let start_draws = out.draws.len();
 		let overflow_start = out.overflow.len();
 		for row in 0..rows {
-			let top = y + grid_height;
+			let top = y + row_tops[row];
 			self.shaper.appearance = table_appearance.clone();
-			let mut base = 0_f32;
-			let mut spans: Vec<(usize, f32)> = Vec::new();
+			row_tops[row + 1] = row_tops[row + 1].max(row_tops[row]);
 			let mut emitted = false;
 			for &index in &row_cells[row] {
 				let cell = &placed[index];
-				self.shaper.appearance =
-					cell_appearance(&table_appearance, table, cell, opts);
+				self.shaper.appearance = cell_appearance(
+					&table_appearance,
+					table,
+					cell,
+					table_rows,
+					opts,
+				);
 				let rule =
 					cell_rule(&self.shaper.appearance.chain, opts, cell, table);
 				let pad = super::blocks::block_padding(&rule, opts.font_size);
@@ -234,35 +244,13 @@ impl BlockContext<'_> {
 				let required = h + pad[0] + pad[2] + before + after;
 				let entry = &mut placed[index];
 				entry.draw = draw;
-				if entry.rowspan == 1 {
-					base = base.max(required);
-				} else {
-					spans.push((entry.rowspan, required));
-				}
+				require_height(&mut row_tops, row, entry.rowspan, required);
 			}
-			// Distribute each spanning cell's height over the rows it covers.
-			spans.sort_by(|a, b| b.1.total_cmp(&a.1));
-			for (span, needed) in spans {
-				let future: f32 =
-					row_min[row + 1..(row + span).min(rows)].iter().sum();
-				let deficit = (needed - base - future).max(0.);
-				if deficit > 0. {
-					let each = (deficit / span as f32).ceil();
-					base += each;
-					for slot in row_min
-						.iter_mut()
-						.take((row + span).min(rows))
-						.skip(row + 1)
-					{
-						*slot += each;
-					}
-				}
-			}
-			let height = base.max(row_min[row]);
-			row_tops[row] = top;
-			grid_height += height;
 		}
-		row_tops.push(y + grid_height);
+		let grid_height = row_tops[rows];
+		for top in &mut row_tops {
+			*top += y;
+		}
 		// Fill the cell boxes now that every row height is final.
 		for cell in &placed {
 			let cell_top = row_tops[cell.row_start];
@@ -275,8 +263,13 @@ impl BlockContext<'_> {
 			} else {
 				Condition::Cell
 			};
-			let appearance =
-				cell_appearance(&table_appearance, table, cell, opts);
+			let appearance = cell_appearance(
+				&table_appearance,
+				table,
+				cell,
+				table_rows,
+				opts,
+			);
 			let rule = cell_rule(&appearance.chain, opts, cell, table);
 			let before = rule.space_before.unwrap_or(0.) * opts.font_size;
 			let after = rule.space_after.unwrap_or(0.) * opts.font_size;
@@ -425,16 +418,18 @@ impl BlockContext<'_> {
 		&mut self,
 		table: &Table,
 		cell: &PlacedCell,
+		table_rows: usize,
 		opts: &LayoutOptions,
 		table_appearance: &TextAppearance,
-	) -> (f32, f32) {
+	) -> (f32, f32, f32) {
 		self.shaper.appearance =
-			cell_appearance(table_appearance, table, cell, opts);
+			cell_appearance(table_appearance, table, cell, table_rows, opts);
 		let rule = cell_rule(&self.shaper.appearance.chain, opts, cell, table);
 		let pad = super::blocks::block_padding(&rule, opts.font_size);
 		let inset = pad[1] + pad[3];
 		let size = opts.font_size * self.shaper.appearance.size;
 		let mut min = 0_f32;
+		let mut text_width = 0_f32;
 		let mut preferred = 0_f32;
 		let mut scratch = BlockLayout::default();
 		for block in &cell_data(table, cell).blocks {
@@ -452,8 +447,20 @@ impl BlockContext<'_> {
 					);
 					let mut segment = 0_f32;
 					let mut block_min = 0_f32;
+					let mut block_text = 0_f32;
+					let mut block_preferred = 0_f32;
 					for unit in &units {
-						segment += unit.width;
+						// Leave an inline-sized slot for a shrinkable image.
+						let compact =
+							if prepared.images.contains_key(&unit.source.start)
+							{
+								unit.width.min(size)
+							} else {
+								unit.width
+							};
+						segment += compact;
+						block_text += compact;
+						block_preferred += unit.width;
 						if unit.after.is_some() {
 							block_min = block_min.max(segment);
 							segment = 0.;
@@ -461,10 +468,8 @@ impl BlockContext<'_> {
 					}
 					block_min = block_min.max(segment);
 					min = min.max(block_min + inset);
-					preferred = preferred.max(
-						units.iter().map(|unit| unit.width).sum::<f32>()
-							+ inset,
-					);
+					text_width = text_width.max(block_text + inset);
+					preferred = preferred.max(block_preferred + inset);
 				}
 				BlockKind::Code { text, .. } => {
 					let widest = text
@@ -472,15 +477,18 @@ impl BlockContext<'_> {
 						.map(|line| line.chars().count() as f32)
 						.fold(0_f32, f32::max);
 					min = min.max((widest * size * 0.5).min(48.) + inset);
-					preferred = preferred.max((widest * size * 0.6) + inset);
+					let ideal = widest * size * 0.6 + inset;
+					text_width = text_width.max(ideal);
+					preferred = preferred.max(ideal);
 				}
 				_ => {
 					min = min.max(48. + inset);
+					text_width = text_width.max(160. + inset);
 					preferred = preferred.max(160. + inset);
 				}
 			}
 		}
-		(min, preferred)
+		(min, text_width.max(min), preferred.max(min))
 	}
 
 	#[cfg_attr(
@@ -497,12 +505,9 @@ impl BlockContext<'_> {
 		table_appearance: &TextAppearance,
 		collapse: bool,
 	) -> (Vec<PlacedCell>, usize) {
-		let capacity = table
-			.groups
-			.iter()
-			.map(|group| group.rows.len())
-			.sum::<usize>()
-			.min(opts.limits.table_rows);
+		let table_rows: usize =
+			table.groups.iter().map(|group| group.rows.len()).sum();
+		let capacity = table_rows.min(opts.limits.table_rows);
 		let cell_limit = opts.limits.table_cells.max(1);
 		let mut grid = vec![vec![None::<usize>; columns]; capacity];
 		let mut cells = Vec::new();
@@ -550,6 +555,7 @@ impl BlockContext<'_> {
 						col,
 						draw: 0,
 						min_width: 0.,
+						text_width: 0.,
 						preferred_width: 0.,
 						border_runs: Vec::new(),
 						decoration: None,
@@ -573,8 +579,13 @@ impl BlockContext<'_> {
 		let mut gap_before = vec![0.; cells.len()];
 		let mut gap_after = vec![0.; cells.len()];
 		for (id, cell) in cells.iter().enumerate() {
-			let appearance =
-				cell_appearance(table_appearance, table, cell, opts);
+			let appearance = cell_appearance(
+				table_appearance,
+				table,
+				cell,
+				table_rows,
+				opts,
+			);
 			let rule = cell_rule(&appearance.chain, opts, cell, table);
 			base_edges[id] = rule
 				.border_edges
@@ -584,8 +595,13 @@ impl BlockContext<'_> {
 		}
 		for id in 0..cells.len() {
 			let cell = &cells[id];
-			let appearance =
-				cell_appearance(table_appearance, table, cell, opts);
+			let appearance = cell_appearance(
+				table_appearance,
+				table,
+				cell,
+				table_rows,
+				opts,
+			);
 			let rule = cell_rule(&appearance.chain, opts, cell, table);
 			let (edges, runs) = if collapse {
 				collapse_borders(
@@ -615,6 +631,70 @@ impl BlockContext<'_> {
 	}
 }
 
+fn boundaries(widths: &[f32]) -> impl Iterator<Item = f32> {
+	std::iter::once(0.).chain(widths.iter().scan(0., |sum, width| {
+		*sum += width;
+		Some(*sum)
+	}))
+}
+
+/// A cell constrains its ending boundary once its starting boundary is final.
+fn require_height(
+	tops: &mut [f32],
+	row: usize,
+	span: usize,
+	height: f32,
+) -> bool {
+	let end = row + span;
+	let required = tops[row] + height;
+	if required <= tops[end] {
+		return false;
+	}
+	tops[end] = required;
+	true
+}
+
+fn distribute_widths(
+	minima: &[f32],
+	text: &[f32],
+	preferred: &[f32],
+	total: f32,
+) -> Vec<f32> {
+	let min = minima.iter().sum::<f32>();
+	let text_total = text.iter().sum::<f32>();
+	let preferred_total = preferred.iter().sum::<f32>();
+	let text_growth = text_total - min;
+	let image_growth = preferred_total - text_total;
+	// Satisfy text before growing images, then share any unused width.
+	let (text_space, image_space, extra) = if image_growth > 0. {
+		(
+			total.min(text_total) - min,
+			(total.min(preferred_total) - text_total).max(0.),
+			(total - preferred_total).max(0.),
+		)
+	} else if text_growth > 0. {
+		(total - min, 0., 0.)
+	} else {
+		(0., 0., total - min)
+	};
+	let portion = |space: f32, want: f32, growth: f32| {
+		if growth > 0. {
+			space * want / growth
+		} else {
+			0.
+		}
+	};
+	let share = extra / minima.len() as f32;
+	(0..minima.len())
+		.map(|i| {
+			minima[i]
+				+ portion(text_space, text[i] - minima[i], text_growth)
+				+ portion(image_space, preferred[i] - text[i], image_growth)
+				+ share
+		})
+		.collect()
+}
+
 fn grow(values: &mut [f32], range: std::ops::Range<usize>, need: f32) {
 	let current: f32 = values[range.clone()].iter().sum();
 	if current >= need {
@@ -635,9 +715,9 @@ fn cell_appearance(
 	table_appearance: &TextAppearance,
 	table: &Table,
 	cell: &PlacedCell,
+	rows: usize,
 	opts: &LayoutOptions,
 ) -> TextAppearance {
-	let rows: usize = table.groups.iter().map(|group| group.rows.len()).sum();
 	let parent = opts
 		.stylesheet
 		.child(table_appearance, cell.row_start, rows);

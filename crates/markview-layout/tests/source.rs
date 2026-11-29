@@ -709,7 +709,7 @@ fn atomic_image_source_geometry_uses_the_table_scroll_offset() {
 		.unwrap();
 	assert_eq!(mapped.source, offset..offset + "![](test.png)".len());
 	assert!((mapped.rect.x - (rect.x - pan)).abs() < 0.01);
-	assert_eq!(mapped.rect.w, rect.w);
+	assert!((mapped.rect.w - rect.w).abs() < 0.01);
 	assert_eq!(
 		index
 			.preview_to_source(&snapshot, &horizontal, mapped.rect.y + 1.)

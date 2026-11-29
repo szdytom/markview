@@ -789,6 +789,147 @@ fn narrow_columns_multiple_images_math_and_containers_do_not_overlap() {
 }
 
 #[test]
+fn table_images_fit_the_viewport_and_leave_room_for_text() {
+	let doc = markview_commonmark::parse(concat!(
+		"| Preview | Description |\n",
+		"| :---: | --- |\n",
+		"| [![Preview](test.png)](https://example.com) | A readable line of text |\n",
+	));
+	let mut images = resources();
+	let info = images.entries.get_mut("test.png").unwrap();
+	info.loading = true;
+	info.size = None;
+	let mut engine = LayoutEngine::new();
+	let narrow = styled("", 320.);
+	let loading = engine.layout_with_images(&doc, &narrow, &images);
+	let info = images.entries.get_mut("test.png").unwrap();
+	info.loading = false;
+	info.size = Some((1600, 800));
+	info.version += 1;
+	let loaded = engine.layout_with_images(&doc, &narrow, &images);
+	let wide = engine.layout_with_images(&doc, &styled("", 2100.), &images);
+	for snapshot in [&loading, &loaded, &wide] {
+		let block = &snapshot.blocks[0];
+		assert!(block.layout.overflow.is_empty());
+		let text = block
+			.layout
+			.text
+			.iter()
+			.find(|node| node.text.as_ref() == "A readable line of text")
+			.unwrap();
+		assert!(text.clusters.iter().next().is_some());
+	}
+	let image = rects(&loaded)[0];
+	assert!(image.w < narrow.width && image.w > 24.);
+	assert!((image.h / image.w - 0.5).abs() < 0.01);
+	assert!((rects(&wide)[0].w - 1600.).abs() < 0.01);
+	assert_eq!(loaded.blocks[0].links().count(), 1);
+}
+
+#[test]
+fn a_table_can_trade_a_line_of_height_for_a_larger_image() {
+	let doc = markview_commonmark::parse(concat!(
+		"| Preview | Description |\n",
+		"| :---: | --- |\n",
+		"| <img src=\"test.png\" alt=\"Color tiles\" width=\"1600\"> | ",
+		"The image scales to fit alongside its description. |\n",
+	));
+	let mut images = resources();
+	images.entries.get_mut("test.png").unwrap().size = Some((128, 80));
+	let opts = styled("", 520.);
+	let snapshot = LayoutEngine::new().layout_with_images(&doc, &opts, &images);
+	let block = &snapshot.blocks[0];
+	assert!(block.layout.overflow.is_empty());
+	let image = rects(&snapshot)[0];
+	assert!(image.w > 130. && image.w < 185., "{image:?}");
+	let description = block
+		.layout
+		.text
+		.iter()
+		.find(|node| node.text.starts_with("The image scales"))
+		.unwrap();
+	let first = description.clusters.iter().next().unwrap().rect.y;
+	let last = description.clusters.iter().last().unwrap().rect.y;
+	assert!(last > first && last < first + opts.font_size * 2.);
+}
+
+#[test]
+fn a_table_image_and_adjacent_punctuation_fit_in_the_same_cell() {
+	let doc = markview_commonmark::parse(
+		"| Preview | Description |\n| --- | --- |\n| (![preview](test.png)) | Some text beside the picture |\n",
+	);
+	let opts =
+		styled("[[rule]]\nwhen=['img']\npadding=0.25\nborder_width=1", 270.);
+	let mut images = resources();
+	images.entries.get_mut("test.png").unwrap().size = Some((1200, 600));
+	let snapshot = LayoutEngine::new()
+		.layout_with_images(&doc, &opts, &images)
+		.flattened();
+	let block = &snapshot.blocks[0];
+	assert!(block.layout.overflow.is_empty());
+	let cell = block
+		.layout
+		.draws
+		.iter()
+		.find_map(|draw| match draw {
+			Draw::Box {
+				rect,
+				condition: markview_layout::style::Condition::Cell,
+				..
+			} => Some(rect),
+			_ => None,
+		})
+		.unwrap();
+	let image = rects(&snapshot)[0];
+	assert!((image.h / image.w - 0.5).abs() < 0.01);
+	let (_, _, close) = block
+		.clusters()
+		.find(|(node, cluster, _)| {
+			&block.layout.text[*node].text[cluster.range.clone()] == ")"
+		})
+		.unwrap();
+	assert!(image.x + image.w <= close.x + 0.01);
+	assert!(close.x + close.w <= cell.x + cell.w + 0.01);
+	no_overlap(&snapshot);
+}
+
+#[test]
+fn a_grid_table_image_fits_across_spanned_columns() {
+	let doc = markview_commonmark::parse(concat!(
+		"+------------+------------+------------+\n",
+		"| First      | Second     | Third      |\n",
+		"+============+============+============+\n",
+		"| ![preview](test.png)    | Aside      |\n",
+		"+------------+------------+------------+\n",
+	));
+	let BlockKind::Table(table) = doc.blocks()[0].kind() else {
+		panic!("expected a grid table");
+	};
+	assert_eq!(table.groups[1].rows[0].cells[0].colspan, 2);
+	let mut images = resources();
+	images.entries.get_mut("test.png").unwrap().size = Some((1200, 600));
+	let snapshot = LayoutEngine::new()
+		.layout_with_images(&doc, &styled("", 240.), &images)
+		.flattened();
+	let block = &snapshot.blocks[0];
+	assert!(block.layout.overflow.is_empty());
+	let image = rects(&snapshot)[0];
+	let aside = block
+		.layout
+		.text
+		.iter()
+		.find(|node| node.text.as_ref() == "Aside")
+		.unwrap()
+		.clusters
+		.iter()
+		.next()
+		.unwrap();
+	assert!(image.w > 80.);
+	assert!((image.h / image.w - 0.5).abs() < 0.01);
+	assert!(image.x + image.w < aside.rect.x);
+}
+
+#[test]
 fn loading_failure_and_success_keep_logical_selection_and_targeted_cache() {
 	let doc = markview_commonmark::parse(
 		"![alt](test.png) surrounding text\n\nunchanged paragraph",

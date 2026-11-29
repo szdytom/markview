@@ -108,6 +108,73 @@ fn options() -> LayoutOptions {
 }
 
 #[test]
+fn overlapping_rowspans_share_height_in_the_middle_row() {
+	use markview_layout::{
+		scene::{Draw, PlacedBlock},
+		style::Condition,
+	};
+	let tall = "One\nTwo\nThree\nFour";
+	let layout = |rows: Vec<TableRow>, columns| {
+		let table = make(
+			BlockKind::Table(Table {
+				caption: None,
+				columns: vec![TableColumn { align: None }; columns],
+				groups: vec![TableGroup {
+					kind: TableGroupKind::Body,
+					rows,
+				}],
+			}),
+			Vec::new(),
+		);
+		let document =
+			DocumentBuilder::new(DocumentRevision::new(1)).finish(vec![table]);
+		LayoutEngine::new()
+			.layout(&document, &options())
+			.flattened()
+	};
+	let cells = |texts: &[(u32, &str)]| TableRow {
+		cells: texts
+			.iter()
+			.map(|&(span, text)| cell(text, CellKind::Data, span, 1))
+			.collect(),
+	};
+	let cell_boxes = |block: &PlacedBlock| {
+		block
+			.layout
+			.draws
+			.iter()
+			.filter_map(|draw| match draw {
+				Draw::Box {
+					condition: Condition::Cell,
+					rect,
+					..
+				} => Some(rect),
+				_ => None,
+			})
+			.collect::<Vec<_>>()
+	};
+	let height =
+		|text| cell_boxes(&layout(vec![cells(&[(1, text)])], 1).blocks[0])[0].h;
+	let short = height("Small");
+	let required = height(tall);
+	let snapshot = layout(
+		vec![
+			cells(&[(2, tall), (1, "Small")]),
+			cells(&[(2, tall)]),
+			cells(&[(1, "Small")]),
+		],
+		2,
+	);
+	let boxes = cell_boxes(&snapshot.blocks[0]);
+	assert_eq!(boxes.len(), 4);
+	let grid_height = boxes[3].y + boxes[3].h - boxes[0].y;
+	assert!(required > 2. * short);
+	assert!((grid_height - (required + short)).abs() < 0.001);
+	assert!((boxes[0].h - required).abs() < 0.001);
+	assert!((boxes[2].h - required).abs() < 0.001);
+}
+
+#[test]
 fn a_table_without_cells_still_lays_out_its_caption() {
 	let caption = vec![Inline {
 		link: None,

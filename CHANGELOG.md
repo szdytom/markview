@@ -33,6 +33,7 @@ at the same level, without `[brackets]`.
 - Keep the Ctrl+P preview at the end when the selected file reloads while its preview is still loading.
 - Keep the file sidebar's scroll position stable at the start of folder collapse animations.
 - Improve the contrast of small dark text on light backgrounds (#102).
+- Balance image size, text wrapping, and overall height when laying out tables, and avoid excess height around cells that span multiple rows.
 
 ### Security
 

@@ -1,4 +1,6 @@
+mod measure;
 mod paint;
+pub(super) use measure::ParagraphMetrics;
 #[cfg(test)]
 mod tests;
 
@@ -71,6 +73,12 @@ struct LineGeometry {
 	solve: microtype::Justify,
 }
 
+impl LineGeometry {
+	fn overflows(self) -> bool {
+		self.actual > self.target + 0.5
+	}
+}
+
 struct ParagraphLayout<'a> {
 	prepared: &'a Prepared,
 	size: f32,
@@ -81,6 +89,32 @@ struct ParagraphLayout<'a> {
 }
 
 impl ParagraphLayout<'_> {
+	fn break_lines(
+		&self,
+		units: &[linebreak::Unit],
+		first_width: f32,
+	) -> linebreak::Solution {
+		crate::profile::span(crate::profile::Stage::LineBreak, || {
+			if self.opts.greedy {
+				linebreak::greedy_with_first(
+					units,
+					self.width,
+					first_width,
+					self.opts.limits.linebreak_evaluations,
+				)
+			} else {
+				linebreak::break_lines_with_first(
+					units,
+					self.width,
+					first_width,
+					self.size,
+					self.justify,
+					&self.opts.limits,
+				)
+			}
+		})
+	}
+
 	fn shape(
 		&self,
 		context: &mut BlockContext<'_>,
@@ -133,6 +167,20 @@ impl ParagraphLayout<'_> {
 				.rev()
 				.find(|&end| units[end - 1].after.is_some())
 			else {
+				if !self.prepared.images.is_empty()
+					&& context.shrink_line_images(
+						&mut shaped.clusters,
+						self.prepared,
+						shaped.natural - target,
+						self.size,
+					) {
+					shaped = ShapedLine::new(
+						shaped.clusters,
+						self.prepared,
+						self.size,
+						self.opts.typography(),
+					);
+				}
 				break;
 			};
 			let br = units[end - 1].after.unwrap();
@@ -383,27 +431,6 @@ impl BlockContext<'_> {
 				opts.typography(),
 			)
 		});
-		let solution =
-			crate::profile::span(crate::profile::Stage::LineBreak, || {
-				if opts.greedy {
-					linebreak::greedy_with_first(
-						&units,
-						width,
-						first_width,
-						opts.limits.linebreak_evaluations,
-					)
-				} else {
-					linebreak::break_lines_with_first(
-						&units,
-						width,
-						first_width,
-						size,
-						justify,
-						&opts.limits,
-					)
-				}
-			});
-		out.degraded += usize::from(solution.degraded && !opts.greedy);
 		// Height stays local so cached paragraphs can move without changing it.
 		let mut paragraph_height = 0.;
 		let mut anchor_index = 0;
@@ -432,6 +459,8 @@ impl BlockContext<'_> {
 			justify,
 			opts,
 		};
+		let solution = paragraph.break_lines(&units, first_width);
+		out.degraded += usize::from(solution.degraded && !opts.greedy);
 		let mut lines: VecDeque<_> = solution.lines.into();
 		let mut first_line = true;
 		let mut drawn = 0;

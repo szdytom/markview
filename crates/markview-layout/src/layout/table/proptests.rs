@@ -7,6 +7,84 @@ use proptest::prelude::*;
 
 proptest! {
 	#[test]
+	fn row_boundaries_match_exhaustive_minimum_height(
+		rows in 1usize..5,
+		cells in prop::collection::vec((any::<u8>(), any::<u8>(), 0usize..6), 0..12),
+	) {
+		let cells: Vec<_> = cells.into_iter().map(|(row, span, height)| {
+			let row = usize::from(row) % rows;
+			let span = 1 + usize::from(span) % (rows - row);
+			(row, span, height)
+		}).collect();
+		let mut tops = vec![0.; rows + 1];
+		for row in 0..rows {
+			require_height(&mut tops, row, 1, 0.);
+			for &(start, span, height) in cells.iter().filter(|cell| cell.0 == row) {
+				require_height(&mut tops, start, span, height as f32);
+			}
+		}
+		let expected = (0..6usize.pow(rows as u32)).filter_map(|mut value| {
+			let heights: Vec<_> = (0..rows).map(|_| {
+				let height = value % 6;
+				value /= 6;
+				height
+			}).collect();
+			cells.iter().all(|&(row, span, height)| {
+				heights[row..row + span].iter().sum::<usize>() >= height
+			}).then(|| heights.iter().sum::<usize>())
+		}).min().unwrap();
+		prop_assert_eq!(tops[rows], expected as f32);
+		for (row, span, height) in cells {
+			prop_assert!(tops[row + span] - tops[row] >= height as f32);
+		}
+	}
+
+	#[test]
+	fn column_projection_preserves_budget_and_minima(
+		columns in prop::collection::vec((0u8..100, -300i16..300), 1..24),
+		slack in 1u16..800,
+	) {
+		let minima: Vec<_> = columns.iter().map(|&(min, _)| f32::from(min)).collect();
+		let proposals: Vec<_> = columns.iter().map(|&(_, width)| f32::from(width)).collect();
+		let slack = f32::from(slack);
+		let widths = widths::project(proposals.iter().copied(), &minima, slack);
+		let shifted = widths::project(proposals.iter().map(|w| w + 16.), &minima, slack);
+		let occupied = widths.iter().zip(&minima).map(|(w, m)| w - m).sum::<f32>();
+		prop_assert!((occupied - slack).abs() < 0.001);
+		for ((&width, &min), shifted) in widths.iter().zip(&minima).zip(shifted) {
+			prop_assert!(width >= min);
+			prop_assert!((width - shifted).abs() < 0.001);
+		}
+	}
+
+	#[test]
+	fn table_columns_grow_through_text_and_then_image_preferences(
+		columns in prop::collection::vec((0u8..100, 0u8..200, 0u16..1600), 1..12),
+		extra in 0u16..6000,
+	) {
+		let minima: Vec<_> = columns.iter().map(|c| f32::from(c.0)).collect();
+		let text: Vec<_> = columns.iter().zip(&minima).map(|(c, &min)| min + f32::from(c.1)).collect();
+		let preferred: Vec<_> = columns.iter().zip(&text).map(|(c, &text)| text + f32::from(c.2)).collect();
+		let total = minima.iter().sum::<f32>() + f32::from(extra);
+		let widths = distribute_widths(&minima, &text, &preferred, total);
+		prop_assert!((widths.iter().sum::<f32>() - total).abs() < 0.01);
+		let text_total: f32 = text.iter().sum();
+		let preferred_total: f32 = preferred.iter().sum();
+		for i in 0..columns.len() {
+			prop_assert!(widths[i] >= minima[i]);
+			if total <= text_total {
+				prop_assert!(widths[i] <= text[i] + 0.01);
+			}
+			if total >= text_total {
+				prop_assert!(widths[i] >= text[i] - 0.01);
+			}
+			if total >= preferred_total {
+				prop_assert!(widths[i] >= preferred[i] - 0.01);
+			}
+		}
+	}
+
+	#[test]
 	fn mixed_grid_cells_occupy_their_declared_rectangles_and_stop_at_groups(
 		width in 1usize..7,
 		groups in prop::collection::vec(prop::collection::vec((1usize..4, prop::collection::vec(any::<u8>(), 0..6)), 1..3), 1..4),
@@ -133,7 +211,7 @@ proptest! {
 				for r in &mut grid[row..row + rowspan] { r[col..col + colspan].fill(Some(id)); }
 				placed.push(PlacedCell {
 					group: 0, row, cell: id, row_start: row, col, rowspan, colspan,
-					draw: 0, min_width: 0., preferred_width: 0., decoration: None, border_runs: Vec::new(),
+					draw: 0, min_width: 0., text_width: 0., preferred_width: 0., decoration: None, border_runs: Vec::new(),
 				});
 				widths.push(edges.map(f32::from));
 				before.push(f32::from(gap_before));

@@ -166,7 +166,6 @@ impl LinePainter<'_, '_> {
 		let ParagraphLayout {
 			prepared: p,
 			size,
-			width,
 			opts,
 			..
 		} = *self.paragraph;
@@ -210,9 +209,7 @@ impl LinePainter<'_, '_> {
 		let link_url = span
 			.and_then(|index| p.spans[index].link.as_ref())
 			.map(|link| LinkTarget::Url(link.shared().clone()));
-		for mut cluster in
-			context.draw_image(image, rect, size, width, opts, out)
-		{
+		for mut cluster in context.draw_image(image, rect, size, opts, out) {
 			cluster.range.start += range.start;
 			cluster.range.end += range.start;
 			out.text[node].push(cluster);
@@ -435,17 +432,12 @@ impl LinePainter<'_, '_> {
 	}
 
 	fn finish(self, start_draw: usize) -> f32 {
-		let LineGeometry {
-			rect,
-			actual,
-			target,
-			..
-		} = self.geometry;
+		let LineGeometry { rect, actual, .. } = self.geometry;
 		if let Some(run) = self.link {
 			run.finish(self.cursor, rect, self.out);
 		}
 		let mut height = rect.h;
-		if actual > target + 0.5 {
+		if self.geometry.overflows() {
 			let gutter = self.paragraph.opts.stylesheet.scrollbar_gutter();
 			self.out.overflow.push(Overflow {
 				rect,

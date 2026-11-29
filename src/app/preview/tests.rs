@@ -888,7 +888,7 @@ fn a_horizontally_offscreen_pending_image_does_not_hold_back_a_restored_tab() {
 	use markview_layout::image::{
 		ImageInfo, ImageSnapshot, ImageSource, ResourceRef,
 	};
-	let headers = (0..20).map(|_| "Column").collect::<Vec<_>>().join(" | ");
+	let headers = vec!["ColumnLabel"; 20].join(" | ");
 	let cells = (0..20)
 		.map(|i| format!("![Image](image-{i}.png)"))
 		.collect::<Vec<_>>()
@@ -1264,7 +1264,22 @@ fn overflowing_table_previews_pin_only_images_in_the_scrolled_clip() {
 		app.readers.release_inactive(now + Duration::from_secs(21));
 		let page = app.readers.entries()[0].preview.as_ref().unwrap();
 		let retained = page.snapshot.images.decoded();
-		assert_eq!(retained.len(), 7);
+		let left = overflow.rect.x + offset;
+		let right = left + overflow.rect.w;
+		let visible: HashSet<_> = table
+			.layout
+			.draws
+			.iter()
+			.filter_map(|draw| match draw {
+				Draw::Image { src, rect, .. }
+					if rect.x < right && rect.x + rect.w > left =>
+				{
+					Some(src)
+				}
+				_ => None,
+			})
+			.collect();
+		assert_eq!(retained.keys().cloned().collect::<HashSet<_>>(), visible);
 		assert_eq!(page.snapshot.images.entries.len(), retained.len());
 		assert_eq!(retained.contains_key("image-0.png"), offset == 0.0);
 		assert_eq!(retained.contains_key("image-19.png"), offset != 0.0);

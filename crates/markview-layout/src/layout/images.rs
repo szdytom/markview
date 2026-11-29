@@ -1,8 +1,10 @@
-use super::{BlockContext, LayoutOptions};
+use super::{BlockContext, LayoutOptions, Prepared};
 use crate::{
 	document::{CellAlign, Inline, InlineKind, TextStyle},
+	image::ImageSpec,
 	scene::{BlockLayout, Draw, Paint, Rect},
-	style::{ColorField, Condition},
+	shaping::{Cluster, ShapedText},
+	style::{ColorField, Condition, Rule, TextAppearance},
 	text::{TextCluster, TextNode},
 };
 
@@ -10,7 +12,7 @@ impl BlockContext<'_> {
 	/// The image box scaled into the paragraph measure, like `max-width: 100%`.
 	pub(super) fn image_size(
 		&self,
-		image: &crate::image::ImageSpec,
+		image: &ImageSpec,
 		available: f32,
 		size: f32,
 	) -> (f32, f32) {
@@ -27,9 +29,50 @@ impl BlockContext<'_> {
 		(w + inset[1] + inset[3], h + inset[0] + inset[2])
 	}
 
+	pub(super) fn shape_image(
+		&self,
+		cluster: &mut Cluster,
+		image: &ImageSpec,
+		available: f32,
+		size: f32,
+	) {
+		let (w, h) = self.image_size(image, available, size);
+		cluster.width = w;
+		cluster.ascent = h;
+		cluster.descent = 0.;
+		cluster.background = (h, 0.);
+		cluster.baseline_shift = 0.;
+		cluster.glyphs.end = cluster.glyphs.start;
+	}
+
+	/// An image can share a break segment with rigid content such as brackets.
+	pub(super) fn shrink_line_images(
+		&self,
+		clusters: &mut ShapedText,
+		prepared: &Prepared,
+		deficit: f32,
+		size: f32,
+	) -> bool {
+		let width: f32 = clusters
+			.iter()
+			.filter(|c| prepared.images.contains_key(&c.range.start))
+			.map(|c| c.width)
+			.sum();
+		if width <= deficit {
+			return false;
+		}
+		let scale = (width - deficit) / width;
+		for c in &mut clusters.clusters {
+			if let Some(image) = prepared.images.get(&c.range.start) {
+				self.shape_image(c, image, (c.width * scale).max(1.), size);
+			}
+		}
+		true
+	}
+
 	pub(super) fn image_placeholder(
 		&self,
-		image: &crate::image::ImageSpec,
+		image: &ImageSpec,
 	) -> Option<String> {
 		let info = self
 			.images
@@ -58,26 +101,28 @@ impl BlockContext<'_> {
 			.as_ref()
 			.map(|p| p.sides().map(|v| v * base + border))
 			.unwrap_or([border; 4]);
-		let scale =
-			((available - 1.).max(0.) / (inset[1] + inset[3]).max(1.)).min(1.);
-		inset[1] *= scale;
-		inset[3] *= scale;
+		let room = (available - 1.).max(0.);
+		let horizontal = inset[1] + inset[3];
+		if horizontal > room {
+			let scale = room / horizontal;
+			inset[1] *= scale;
+			inset[3] *= scale;
+		}
 		inset
 	}
 
 	pub(super) fn draw_image(
 		&mut self,
-		image: &crate::image::ImageSpec,
+		image: &ImageSpec,
 		rect: Rect,
 		size: f32,
-		available: f32,
 		opts: &LayoutOptions,
 		out: &mut BlockLayout,
 	) -> Vec<TextCluster> {
 		let mut text_clusters = Vec::new();
 		let key = self.images.key(&image.source).unwrap_or_default();
 		let info = self.images.entries.get(key);
-		let inset = self.image_insets(size, available);
+		let inset = self.image_insets(size, rect.w);
 		let content = Rect {
 			x: rect.x + inset[3],
 			y: rect.y + inset[0],
@@ -181,26 +226,16 @@ impl BlockContext<'_> {
 
 	pub(super) fn image_caption(
 		&mut self,
-		image: &crate::image::ImageSpec,
+		image: &ImageSpec,
 		[x, y]: [f32; 2],
 		mut height: f32,
 		width: f32,
 		opts: &LayoutOptions,
 		out: &mut BlockLayout,
 	) -> f32 {
-		let captioned = opts
-			.stylesheet
-			.text(&self.shaper.appearance, Condition::Image);
-		let captioned = opts.stylesheet.text(&captioned, Condition::Caption);
-		let rule = opts
-			.stylesheet
-			.element_rule(captioned.chain, Condition::Caption);
+		let (captioned, rule) = self.image_caption_style(opts);
 		if let Some(caption) = rule.source.unwrap_or_default().text(image) {
-			let old = self.shaper.appearance.clone();
-			self.shaper.appearance = opts.stylesheet.text(
-				&opts.stylesheet.text(&old, Condition::Image),
-				Condition::Caption,
-			);
+			let old = std::mem::replace(&mut self.shaper.appearance, captioned);
 			let caption_size = opts.font_size * self.shaper.appearance.size;
 			height += rule.space_before.unwrap_or(0.) * opts.font_size;
 			let mut decoration = BlockLayout::default();
@@ -252,5 +287,16 @@ impl BlockContext<'_> {
 			out.text.push(TextNode::new(String::new(), "\n"));
 		}
 		height
+	}
+
+	pub(super) fn image_caption_style(
+		&self,
+		opts: &LayoutOptions,
+	) -> (TextAppearance, Rule) {
+		let sheet = &opts.stylesheet;
+		let image = sheet.text(&self.shaper.appearance, Condition::Image);
+		let caption = sheet.text(&image, Condition::Caption);
+		let rule = sheet.element_rule(caption.chain, Condition::Caption);
+		(caption, rule)
 	}
 }

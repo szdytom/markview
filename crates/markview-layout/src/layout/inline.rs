@@ -506,13 +506,7 @@ impl BlockContext<'_> {
 			c.range = (c.range.start + range.start).min(range.end)
 				..(c.range.end + range.start).min(range.end);
 			if let Some(image) = p.images.get(&c.range.start) {
-				let (w, h) = self.image_size(image, available, size);
-				c.width = w;
-				c.ascent = h;
-				c.descent = 0.;
-				c.background = (h, 0.);
-				c.baseline_shift = 0.;
-				c.glyphs.end = c.glyphs.start;
+				self.shape_image(c, image, available, size);
 			}
 			if let Some(m) = p.math.get(&c.range.start) {
 				c.width = m.width;

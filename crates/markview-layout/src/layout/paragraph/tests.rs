@@ -79,6 +79,58 @@ fn layout(
 }
 
 #[test]
+fn cell_probes_match_painted_height_and_picture_size() {
+	use crate::scene::Draw;
+	let doc = markview_commonmark::parse(concat!(
+		"![A caption that wraps in a narrow cell](picture.png)\n\n",
+		"Words (![preview](picture.png)) and a formula $x^2$.",
+	));
+	let widths = [36., 83., 142., 280.];
+	for greedy in [false, true] {
+		let opts = LayoutOptions {
+			greedy,
+			..options()
+		};
+		with_context(&opts, |context| {
+			for block in doc.blocks() {
+				let crate::document::BlockKind::Paragraph(text) = block.kind()
+				else {
+					unreachable!()
+				};
+				let measured =
+					context.measure_cell_paragraph(text, widths, 18., &opts);
+				for (width, metric) in widths.into_iter().zip(measured) {
+					let mut out = BlockLayout::default();
+					let painted = context.paragraph(
+						text,
+						11.,
+						13.,
+						width,
+						18.,
+						false,
+						CellAlign::Center,
+						false,
+						false,
+						&opts,
+						&mut out,
+					);
+					let gain: f32 = out
+						.draws
+						.iter()
+						.filter_map(|draw| match draw {
+							Draw::Image { rect, .. } => Some(1. + rect.w.ln()),
+							_ => None,
+						})
+						.sum();
+					assert!((metric.height - painted).abs() < 0.001);
+					assert!((metric.image_gain - gain).abs() < 0.001);
+				}
+			}
+		});
+	}
+}
+
+#[test]
 fn leading_empty_line_keeps_the_indent_and_anchors_follow_their_line() {
 	let rich = [
 		inline(InlineKind::Anchor("empty".into())),

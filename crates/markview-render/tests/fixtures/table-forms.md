@@ -11,3 +11,7 @@
 | --- | --- |
 
 Text after a header-only table.
+
+| Preview | Description |
+| :---: | --- |
+| <img src="tiles.png" alt="Color tiles" width="1600"> | The image scales to fit alongside its description. |
