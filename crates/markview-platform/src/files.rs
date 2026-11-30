@@ -60,11 +60,28 @@ pub struct FileVersion {
 	created: Option<std::time::SystemTime>,
 	#[cfg(unix)]
 	unix: (u64, u64, i64, i64),
+	#[cfg(windows)]
+	windows: Option<(u64, [u8; 16])>,
 }
 
 pub fn file_version(path: &Path) -> Option<FileVersion> {
 	#[cfg(unix)]
 	use std::os::unix::fs::MetadataExt;
+	#[cfg(windows)]
+	let file = {
+		use std::os::windows::fs::OpenOptionsExt;
+		use windows_sys::Win32::Storage::FileSystem::{
+			FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
+		};
+		fs::File::options()
+			.access_mode(FILE_READ_ATTRIBUTES)
+			.custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+			.open(path)
+			.ok()?
+	};
+	#[cfg(windows)]
+	let metadata = file.metadata().ok()?;
+	#[cfg(not(windows))]
 	let metadata = fs::metadata(path).ok()?;
 	Some(FileVersion {
 		size: metadata.len(),
@@ -77,7 +94,29 @@ pub fn file_version(path: &Path) -> Option<FileVersion> {
 			metadata.ctime(),
 			metadata.ctime_nsec(),
 		),
+		#[cfg(windows)]
+		windows: windows_file_id(&file),
 	})
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn windows_file_id(file: &fs::File) -> Option<(u64, [u8; 16])> {
+	use std::os::windows::io::AsRawHandle;
+	use windows_sys::Win32::Storage::FileSystem::{
+		FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
+	};
+	let mut info = FILE_ID_INFO::default();
+	// SAFETY: `file` keeps the handle open and `info` is a writable `FILE_ID_INFO`.
+	let ok = unsafe {
+		GetFileInformationByHandleEx(
+			file.as_raw_handle(),
+			FileIdInfo,
+			std::ptr::from_mut(&mut info).cast(),
+			size_of::<FILE_ID_INFO>() as u32,
+		)
+	};
+	(ok != 0).then_some((info.VolumeSerialNumber, info.FileId.Identifier))
 }
 
 /// Metadata suitable for skipping an unchanged directory listing, where supported.
@@ -204,6 +243,35 @@ pub fn system_locale() -> Option<String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[cfg(windows)]
+	#[test]
+	fn file_version_detects_replacement_with_matching_times_and_size() {
+		use std::os::windows::fs::FileTimesExt;
+
+		let dir = markview_test_support::TestDir::new();
+		let path = dir.path().join("note.md");
+		let replacement = dir.path().join("replacement.md");
+		fs::write(&path, "old").unwrap();
+		let before = file_version(&path).unwrap();
+		fs::write(&replacement, "new").unwrap();
+		fs::rename(&replacement, &path).unwrap();
+		let times = fs::FileTimes::new()
+			.set_modified(before.modified.unwrap())
+			.set_created(before.created.unwrap());
+		fs::File::options()
+			.write(true)
+			.open(&path)
+			.unwrap()
+			.set_times(times)
+			.unwrap();
+		let after = file_version(&path).unwrap();
+		assert_eq!(after.size, before.size);
+		assert_eq!(after.modified, before.modified);
+		assert_eq!(after.created, before.created);
+		assert_ne!(after.windows.unwrap(), before.windows.unwrap());
+		assert_ne!(after, before);
+	}
 
 	#[cfg(any(target_os = "windows", target_os = "linux"))]
 	#[test]
