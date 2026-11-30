@@ -315,7 +315,9 @@ test("image priorities follow table panning and overflow clipping", async ({ pag
   await host(page);
   const result = await page.evaluate(async () => {
     const cells = Array.from({ length: 8 }, (_, i) => `![image${i}](image${i})`);
-    window.mv.setMarkdown(`| ${cells.join(" | ")} |\n| ${cells.map(() => "---").join(" | ")} |`);
+    // Keep the table wider than the viewport when the images can shrink.
+    const rows = [cells, cells.map(() => "---"), cells.map(() => "unbreakable".repeat(4))];
+    window.mv.setMarkdown(rows.map((row) => `| ${row.join(" | ")} |`).join("\n"));
     window.mv.setImagesClickable(true);
     await Promise.resolve();
     window.mv.frame();
