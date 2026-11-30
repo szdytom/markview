@@ -1,0 +1,1 @@
+Embed Obsidian note sections and blocks, with more reliable math, footnotes, alerts, and tables. Small dark text is easier to read, and Comrak 1.2.0 hardens parsing.
