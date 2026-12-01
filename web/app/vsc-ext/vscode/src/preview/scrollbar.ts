@@ -13,13 +13,14 @@ export class PreviewScrollbar {
 
   constructor(
     private viewer: Viewer,
+    label: string,
     navigate: (y: number) => void,
   ) {
     const track = this.track;
     track.className = "preview-scrollbar";
     track.tabIndex = 0;
     track.setAttribute("role", "scrollbar");
-    track.setAttribute("aria-label", "预览滚动条");
+    track.setAttribute("aria-label", label);
     track.setAttribute("aria-orientation", "vertical");
     track.setAttribute("aria-controls", "reader");
     track.setAttribute("aria-valuemin", "0");

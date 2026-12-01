@@ -1,6 +1,8 @@
 import type { FontPanelState } from "./font-panel";
+import { webviewText } from "./l10n";
 declare function acquireVsCodeApi(): { postMessage(message: unknown): void };
 const host = acquireVsCodeApi();
+const text = webviewText();
 const send = (action: string, extra = {}) =>
   host.postMessage({ action, ...extra });
 const status = document.querySelector<HTMLElement>("#status")!;
@@ -29,12 +31,20 @@ function element<K extends keyof HTMLElementTagNameMap>(
   node.className = className;
   return node;
 }
+const fontSources = {
+  cache: "fontSourceCache",
+  directory: "fontSourceDirectory",
+  system: "fontSourceSystem",
+} as const;
 function render(state: FontPanelState) {
   downloadable = state.rows.some(
     (row) => !row.match && row.families.some((family) => family.sources > 0),
   );
+  const reading = state.destination === "ui";
   document.querySelector<HTMLElement>("#template")!.textContent =
-    state.template.name;
+    state.template.id === "default" && !state.template.path
+      ? text(reading ? "readingFonts" : "defaultExportStyle")
+      : state.template.name;
   document.querySelector<HTMLButtonElement>(
     '[data-action="template"]',
   )!.hidden = state.destination !== "pdf";
@@ -50,24 +60,32 @@ function render(state: FontPanelState) {
         element("h3", row.definition.id),
         element(
           "span",
-          row.match ? "可用" : "缺失",
+          text(row.match ? "fontAvailable" : "fontMissing"),
           row.match ? "available" : "missing",
         ),
       );
       card.append(
         heading,
-        element("p", `指定字体：${row.definition.lookfor.join(" → ")}`),
+        element(
+          "p",
+          text(
+            "fontCandidates",
+            row.definition.lookfor.join(text("fontCandidateSeparator")),
+          ),
+        ),
       );
       if (row.match) {
-        const source = {
-          cache: "本地已下载",
-          directory: "附加目录",
-          system: "系统已安装",
-        }[row.source];
+        const source = text(fontSources[row.source]);
         card.append(
           element(
             "p",
-            `实际使用：${row.candidate} · ${source}${row.candidate !== row.definition.lookfor[0] ? "（回退字体）" : ""}`,
+            text(
+              row.candidate === row.definition.lookfor[0]
+                ? "fontUsed"
+                : "fontFallback",
+              row.candidate ?? "",
+              source,
+            ),
           ),
           element("p", row.match.path, "path"),
         );
@@ -76,36 +94,40 @@ function render(state: FontPanelState) {
         if (families.length) {
           const options = element("select", "");
           options.dataset.definition = row.definition.id;
-          options.setAttribute("aria-label", `${row.definition.id} 下载字体`);
+          options.setAttribute(
+            "aria-label",
+            text("fontDownloadOptions", row.definition.id),
+          );
           for (const family of families) {
             const option = element(
               "option",
-              `${family.lookfor[0]} · ${family.license ?? "模板提供"}`,
+              text(
+                "fontDetail",
+                family.lookfor[0],
+                family.license ?? text("fontFromTemplate"),
+              ),
             );
             option.value = family.id;
             options.append(option);
           }
-          const button = element("button", "下载", "primary");
+          const button = element("button", text("download"), "primary");
           button.onclick = () => {
             busy(true);
             send("download", { id: row.definition.id, family: options.value });
           };
           card.append(options, button);
-        } else
-          card.append(
-            element(
-              "p",
-              "模板未提供下载来源；可安装字体或添加本地字体目录。",
-              "path",
-            ),
-          );
+        } else card.append(element("p", text("fontNoSource"), "path"));
       }
       return card;
     }),
   );
   busy(state.busy);
   if (!state.busy)
-    status.textContent = `${state.rows.length} 项字体 · ${state.rows.filter((row) => !row.match).length} 项缺失`;
+    status.textContent = text(
+      "fontCount",
+      state.rows.length,
+      state.rows.filter((row) => !row.match).length,
+    );
 }
 document
   .querySelectorAll<HTMLButtonElement>("[data-action]")

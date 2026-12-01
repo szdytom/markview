@@ -3,6 +3,7 @@ import { FontPanel } from "./shared/font-panel";
 import { activate as activatePreview } from "./preview/extension";
 import { activate as activateExport } from "./export";
 import { Services } from "./shared/service";
+import { text } from "./shared/host-l10n";
 
 export function activate(context: vscode.ExtensionContext) {
   const services = new Services(context);
@@ -35,7 +36,9 @@ export function activate(context: vscode.ExtensionContext) {
         if (!panel || panel.disposed) panel = new FontPanel(services);
         await panel.show(undefined, "ui", document);
       } catch (error) {
-        void vscode.window.showErrorMessage(`Markview: ${String(error)}`);
+        void vscode.window.showErrorMessage(
+          text("errorNotification", String(error)),
+        );
       }
     }),
   );

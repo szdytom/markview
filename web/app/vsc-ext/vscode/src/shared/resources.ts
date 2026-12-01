@@ -1,12 +1,13 @@
 import * as vscode from "vscode";
 import path from "node:path";
+import { text as translate } from "./host-l10n";
 
 export async function resourceDirectory(
   document: vscode.TextDocument,
   text: string,
 ): Promise<string | undefined> {
   if (!["file", "untitled"].includes(document.uri.scheme))
-    throw new Error("首版只支持本地工作区的 Markdown 文档");
+    throw new Error(translate("localDocumentOnly"));
   if (
     document.uri.scheme === "file" ||
     (document.isUntitled && path.isAbsolute(document.uri.fsPath))
@@ -29,7 +30,7 @@ export async function resourceDirectory(
   if (folders.length > 1)
     return (
       await vscode.window.showWorkspaceFolderPick({
-        placeHolder: "选择图片等相对资源所在的工作区",
+        placeHolder: translate("pickResourceWorkspace"),
       })
     )?.uri.fsPath;
   return (
@@ -37,7 +38,7 @@ export async function resourceDirectory(
       canSelectFiles: false,
       canSelectFolders: true,
       canSelectMany: false,
-      title: "选择相对资源基准目录",
+      title: translate("pickResourceDirectory"),
     })
   )?.[0].fsPath;
 }

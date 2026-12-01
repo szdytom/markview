@@ -21,6 +21,10 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+### Changed
+
+- Show the VS Code extension interface in English, Simplified Chinese, Traditional Chinese or Japanese according to the editor's display language, with externalized translations for commands, settings, notifications and webviews.
+
 ### Fixed
 
 - Give dark text clearer strokes on light pages, including at high display scales (#102).

@@ -53,6 +53,7 @@ function preview(content = 2000, height = 600) {
       reader: { markview: engine },
       element: { clientHeight: height, parentElement: { append() {} } },
     },
+    "Preview scrollbar",
     (y) => {
       state.y = Math.max(0, Math.min(engine.maxScroll(), y));
       scrollbar.update();
@@ -64,6 +65,7 @@ function preview(content = 2000, height = 600) {
 
 test("the thumb represents visible content and shrinks in the blank tail", () => {
   const { scrollbar, state, track, thumb } = preview();
+  assert.equal(track.attributes["aria-label"], "Preview scrollbar");
   for (const [y, start, height] of [
     [0, 0, 180],
     [1400, 420, 180],

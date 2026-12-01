@@ -11,6 +11,13 @@ test("installed vsce preserves the package allowlist with the patched glob match
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const included = [
     "package.json",
+    "package.nls.json",
+    "package.nls.zh-cn.json",
+    "package.nls.zh-tw.json",
+    "package.nls.ja.json",
+    "l10n/bundle.l10n.zh-cn.json",
+    "l10n/bundle.l10n.zh-tw.json",
+    "l10n/bundle.l10n.ja.json",
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
@@ -20,7 +27,12 @@ test("installed vsce preserves the package allowlist with the patched glob match
     "media/.hidden.css",
     "bin/markview",
   ];
-  const excluded = ["src/extension.ts", "dist/extension.cjs.map", ".env"];
+  const excluded = [
+    "src/extension.ts",
+    "dist/extension.cjs.map",
+    "l10n/messages.json",
+    ".env",
+  ];
   await Promise.all(
     [...included, ...excluded].map(async (file) => {
       const target = path.join(cwd, file);

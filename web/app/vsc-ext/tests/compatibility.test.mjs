@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
-import { readFile } from "node:fs/promises";
+import { readExtensionJson } from "./localization-fixture.mjs";
 const bundle = await build({
   entryPoints: ["vscode/src/shared/compatibility.ts"],
   bundle: true,
@@ -51,10 +51,12 @@ test("legacy reading values never override an explicit modern value, including f
   );
 });
 test("upgrade manifest retains Marketplace identity and hidden command aliases", async () => {
-  const p = JSON.parse(await readFile("vscode/package.json", "utf8"));
+  const [p, messages] = await Promise.all(
+    ["package.json", "package.nls.json"].map(readExtensionJson),
+  );
   assert.equal(p.publisher, "Stevvven");
   assert.equal(p.name, "markview-export");
-  assert.equal(p.displayName, "Markview Integration");
+  assert.equal(messages[p.displayName.slice(1, -1)], "Markview Integration");
   for (const prefix of ["markviewExport", "markview"])
     for (const name of ["exportPdf", "exportPng", "exportWithTemplate"]) {
       const id = `${prefix}.${name}`;

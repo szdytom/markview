@@ -5,6 +5,7 @@ import { FontClient } from "./font-client";
 import { FontIndex } from "./fonts";
 import { explicit, legacyTemplate } from "./compatibility";
 import { TemplateSettings } from "./template-settings";
+import { text } from "./host-l10n";
 import type { Template } from "./types";
 
 export class Services extends FontClient implements vscode.Disposable {
@@ -87,7 +88,7 @@ export class Services extends FontClient implements vscode.Disposable {
     const choice = await vscode.window.showQuickPick(
       [
         {
-          label: ui ? "跟随 VS Code 主题" : "默认导出样式",
+          label: text(ui ? "followVsCodeTheme" : "defaultExportStyle"),
           template: { id: "default", name: "Default" } as Template,
         },
         ...templates
@@ -97,16 +98,16 @@ export class Services extends FontClient implements vscode.Disposable {
             description: template.id,
             template,
           })),
-        { label: "自定义 .mvss.toml…", template: undefined },
+        { label: text("customTemplate"), template: undefined },
       ],
-      { title: ui ? "选择阅读模板" : "选择导出模板" },
+      { title: text(ui ? "chooseReadingTemplate" : "chooseExportTemplate") },
     );
     if (!choice) return;
     if (choice.template) return choice.template;
     const files = await vscode.window.showOpenDialog({
       canSelectMany: false,
       filters: { MVSS: ["mvss.toml", "toml"] },
-      title: "选择 MVSS 模板",
+      title: text("chooseMvssTemplate"),
     });
     return files?.[0]
       ? {

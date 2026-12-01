@@ -4,17 +4,17 @@ Preview Markdown with Markview's native typography engine and export PDF or PNG 
 
 ## Preview Markdown
 
-Open a Markdown file and click the **M** icon at the top right of the editor, or run **Markview: 打开侧边预览**. The preview uses Markview's Rust engine compiled to WebAssembly, drawing text onto a canvas. It supports unsaved edits, selection and copy, images, links, synchronized scrolling and restored reading positions after Reload Window.
+Open a Markdown file and click the **M** icon at the top right of the editor, or run **Markview: Open Side Preview**. The preview uses Markview's Rust engine compiled to WebAssembly, drawing text onto a canvas. It supports unsaved edits, selection and copy, images, links, synchronized scrolling and restored reading positions after Reload Window.
 
 ## Export PDF and PNG
 
-Right-click a Markdown editor and choose **Markview: 导出 PDF…**, **导出 PNG…**, or **使用模板导出…**. Choose a destination; the suggested filename matches the source document. Export uses the current editor buffer, including unsaved changes, and the native engine included in the platform-specific extension.
+Right-click a Markdown editor and choose **Markview: Export PDF…**, **Export PNG…**, or **Export with Template…**. Choose a destination. The suggested filename matches the source document. Export uses the current editor buffer, including unsaved changes, and the native engine included in the platform-specific extension.
 
 The template command lets you select a bundled design or a custom `.mvss.toml` file, then choose PDF or PNG. No template installation is required. Export progress supports cancellation.
 
 ## Templates and settings
 
-Choose a reading template with **Markview: 选择阅读模板…**. Reading and export can use independent defaults:
+Choose a reading template with **Markview: Choose Reading Template…**. Reading and export can use independent defaults:
 
 ```jsonc
 {
@@ -40,7 +40,7 @@ Settings inherit from the nearest directory with a template choice, including pa
 
 ## Fonts
 
-Run **Markview: 字体管理…** to inspect the fonts required by a template, add a font directory, or download missing families. Available sources and license information appear in the panel. Downloads stay in extension storage and do not install fonts system-wide. Family availability does not guarantee coverage of every character.
+Run **Markview: Font Manager…** to inspect the fonts required by a template, add a font directory, or download missing families. Available sources and license information appear in the panel. Downloads stay in extension storage and do not install fonts system-wide. Family availability does not guarantee coverage of every character.
 
 ## Upgrading from Better markdown PDF or Markview4vsc
 
@@ -50,6 +50,10 @@ Run **Markview: 字体管理…** to inspect the fonts required by a template, a
 - `markview.columnWidth` and `markview.codeblockWrap` remain fallbacks for `markview.width` and `markview.codeWrap`.
 
 ## Requirements
+
+The interface follows VS Code's display language, with English, Simplified Chinese,
+Traditional Chinese and Japanese support, matching the native Markview reader.
+Other display languages fall back to English.
 
 A local, trusted VS Code workspace is required. Packages are available for Apple Silicon macOS, Windows (x64 and ARM64), and Linux (x64 and ARM64). Intel macOS is not supported in this release. Linux requires glibc 2.35 or newer, fontconfig and a working Vulkan driver for native PNG export. Browser-only VS Code and remote/virtual workspaces are not supported in this release.
 

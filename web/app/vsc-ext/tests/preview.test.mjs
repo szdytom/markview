@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
+import { vscodeLocale } from "./localization-fixture.mjs";
 let mockedModules = 0;
 const bundle = await build({
   entryPoints: ["vscode/src/extension.ts"],
@@ -77,6 +78,7 @@ test("side preview publishes unsaved edits, changes theme, deduplicates panels a
     dispose: () => close(),
   };
   const vscode = {
+    ...vscodeLocale("zh-cn"),
     Uri: {
       file: uri,
       joinPath: (base, file) => uri(`${base.fsPath}/${file}`),
@@ -163,6 +165,7 @@ test("side preview publishes unsaved edits, changes theme, deduplicates panels a
   assert.ok(commands.has("markview.export.pdf"), "Export remains registered");
   await commands.get("markview.preview.open")();
   assert.match(panel.webview.html, /wasm-unsafe-eval/);
+  assert.match(panel.webview.html, /<html lang="zh-cn"/);
   assert.match(panel.webview.html, /<span id="status" role="status"><\/span>/);
   await receive({ type: "ready" });
   await new Promise((resolve) => setImmediate(resolve));
