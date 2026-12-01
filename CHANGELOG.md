@@ -21,6 +21,10 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+### Fixed
+
+- Give dark text clearer strokes on light pages, including at high display scales (#102).
+
 ## 0.6.1 - 2026-11-30
 
 This release adds Obsidian note sections and blocks to embedded notes, so a `![[Note#Heading]]` reference follows that section and updates when the source note changes. Math, footnotes, alerts, and tables with images render more reliably, small dark text is easier to read (#102), and Comrak 1.2.0 closes a parsing-time vulnerability.

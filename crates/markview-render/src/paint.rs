@@ -46,9 +46,10 @@ fn device_aligned_rule(rect: Rect, scale: f32) -> Rect {
 /// Dark, small text loses the most edge contrast in linear-light blending.
 fn glyph_coverage_boost(color: [f32; 4], physical_size: f32) -> f32 {
 	let luma = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2];
-	let darkness = 1.0 - luma;
-	let size_weight = ((30.0 - physical_size) / 12.0).clamp(0.0, 1.0);
-	0.6 * darkness * darkness * size_weight
+	// Near-full correction at 18 device pixels matches the stroke contrast
+	// of Chromium and Pango/Cairo in the light-theme body text sample.
+	let dark_ink = (1.0 - (2.0 * luma).powi(2)).max(0.0);
+	dark_ink * (18.0 / physical_size).min(0.98)
 }
 
 impl Renderer {

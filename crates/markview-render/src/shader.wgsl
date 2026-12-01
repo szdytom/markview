@@ -25,7 +25,8 @@ fn linear(c: vec3<f32>) -> vec3<f32> {
 }
 @fragment fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     let a = textureSample(atlas, atlas_sampler, in.uv).r;
-    let coverage = a + in.coverage_boost * a * (1.0 - a);
+    // Interpolate from raw coverage to 1 - (1 - a)^3 for dark ink.
+    let coverage = a + in.coverage_boost * a * (1.0 - a) * (2.0 - a);
     return vec4<f32>(in.color.rgb, in.color.a * coverage);
 }
 @fragment fn image_fs(in: VertexOut) -> @location(0) vec4<f32> {

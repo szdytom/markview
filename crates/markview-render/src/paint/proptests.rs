@@ -3,6 +3,20 @@ use proptest::prelude::*;
 
 proptest! {
 	#[test]
+	fn glyph_correction_stays_bounded_and_fades_with_size_and_ink_lightness(
+		rgb in any::<[u8; 3]>(), size in 1u16..512, scale in 1u8..8,
+	) {
+		let [r, g, b] = rgb.map(|c| f32::from(c) / 255.0);
+		let ink = [r, g, b, 1.0];
+		let light_ink = [0.5 + 0.5 * r, 0.5 + 0.5 * g, 0.5 + 0.5 * b, 1.0];
+		let size = f32::from(size);
+		let boost = glyph_coverage_boost(ink, size);
+		prop_assert!((0.0..=0.98).contains(&boost));
+		prop_assert!(glyph_coverage_boost(ink, size * f32::from(scale)) <= boost);
+		prop_assert_eq!(glyph_coverage_boost(light_ink, size), 0.0);
+	}
+
+	#[test]
 	fn image_and_rule_alignment_follow_the_device_grid_with_minimum_pixel_sizes(
 		x in -256i16..257, y in -256i16..257, width in 1u16..1025, height in 1u16..1025, scale in 0usize..8,
 	) {

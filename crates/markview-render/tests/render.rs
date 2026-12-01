@@ -142,11 +142,13 @@ fn small_dark_glyph_edges_gain_contrast_in_linear_light() -> anyhow::Result<()>
 	let doc = markview_commonmark::parse("Thin strokes and rounded letters.");
 	let mut renderer = pollster::block_on(Renderer::new(None))?;
 	let horizontal = HashMap::new();
-	for scale in [1.0, 1.25, 2.0] {
+	for (scale, edge_gain) in
+		[(1.0, 0.28..0.35), (1.25, 0.23..0.29), (2.0, 0.13..0.19)]
+	{
 		let view = view(Theme::Light, scale, &horizontal);
 		let target = renderer.offscreen(view.width, view.height);
 		let mut frames = Vec::new();
-		for (fg, bg) in [("000000", "FFFFFF"), ("FFFFFF", "000000")] {
+		for (fg, bg) in [("283343", "F9FAFC"), ("FFFFFF", "000000")] {
 			let mut sheet = (*Stylesheet::bundled(false)).clone();
 			sheet.merge(&Stylesheet::parse(&format!(
 				"format_version=3\nversion=1\n[[rule]]\nwhen=['body']\ncolor='#{fg}'\nbackground='#{bg}'"
@@ -173,25 +175,31 @@ fn small_dark_glyph_edges_gain_contrast_in_linear_light() -> anyhow::Result<()>
 			frames.push(renderer.read_pixels(&target)?.rgba);
 		}
 		let mut edge_pixels = 0;
-		for (black, white) in frames[0]
+		let paper = linear(0xf9);
+		let ink = linear(0x28);
+		for (dark, white) in frames[0]
 			.as_chunks::<4>()
 			.0
 			.iter()
 			.zip(frames[1].as_chunks::<4>().0)
 		{
-			// Opposite inks have complementary intensities before compensation.
-			let boost = 1.0 - linear(black[0]) - linear(white[0]);
-			if scale == 2.0 || white[0] == 0 || white[0] == 255 {
-				assert!(boost.abs() < 0.012, "{scale}×: {black:?} {white:?}");
+			// White on black exposes the raw mask. The light reader palette
+			// exposes its corrected coverage through the same linear blend.
+			let coverage = linear(white[0]);
+			let boost = (paper - linear(dark[0])) / (paper - ink) - coverage;
+			if white[0] == 0 || white[0] == 255 {
+				assert!(boost.abs() < 0.012, "{scale}×: {dark:?} {white:?}");
 			} else {
-				assert!(boost > -0.012, "{scale}×: {black:?} {white:?}");
-				edge_pixels += usize::from(boost > 0.06);
+				assert!(boost > -0.012, "{scale}×: {dark:?} {white:?}");
+				// A half-covered stroke should gain appreciable contrast at
+				// every scale, with a gentler adjustment on denser displays.
+				if (0.45..0.55).contains(&coverage) {
+					assert!(edge_gain.contains(&boost), "{scale}×: {boost}");
+					edge_pixels += 1;
+				}
 			}
 		}
-		assert!(
-			scale == 2.0 || edge_pixels > 10,
-			"{scale}×: {edge_pixels} edges"
-		);
+		assert!(edge_pixels > 10, "{scale}×: {edge_pixels} edges");
 	}
 	Ok(())
 }
