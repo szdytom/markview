@@ -23,6 +23,7 @@ at the same level, without `[brackets]`.
 
 ### Fixed
 
+- Preserve vector shapes and lettering in PDF exports of SVG images and Mermaid diagrams so they stay sharp when zoomed or printed (#105).
 - Give dark text clearer strokes on light pages, including at high display scales (#102).
 
 ## 0.6.1 - 2026-11-30

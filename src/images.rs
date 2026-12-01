@@ -1053,16 +1053,21 @@ impl Images {
 						if job.cancel.is_cancelled() {
 							anyhow::bail!("Cancelled");
 						}
+						let fonts = rasterizer_fonts(
+							&job.source,
+							diagram.as_ref(),
+							&theme,
+						);
+						let generics = theme.generic_font_families();
+						if job.pdf && image::guess_format(&bytes).is_err() {
+							return decode::pdf_svg(&bytes, fonts, generics);
+						}
 						let decoded = decode::decode_with_metadata(
 							&bytes,
 							job.target,
 							job.initial_width,
-							rasterizer_fonts(
-								&job.source,
-								diagram.as_ref(),
-								&theme,
-							),
-							theme.generic_font_families(),
+							fonts,
+							generics,
 							|size, svg| {
 								if publish_metadata
 									&& !job.cancel.is_cancelled()
@@ -1247,7 +1252,7 @@ impl Images {
 		self.schedule();
 	}
 
-	/// Only encoded resources survive a PDF load, shared by all source aliases.
+	/// Prepared PDF resources are retained, shared by all source aliases.
 	pub fn pdf_images(
 		&self,
 	) -> HashMap<(String, u64), markview_pdf::PreparedImage> {

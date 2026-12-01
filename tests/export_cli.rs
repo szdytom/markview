@@ -118,17 +118,73 @@ fn stdin_pdf_keeps_all_text_pagination_and_relative_images() {
 		text.contains("First snapshot") && text.contains("Last snapshot"),
 		"{text}"
 	);
-	assert!(
-		pdf.objects
-			.values()
-			.any(|object| object.as_stream().is_ok_and(|stream| stream
+	assert!(pdf_bitmaps(&pdf).next().is_some());
+}
+fn export_svg(svg: &str) -> lopdf::Document {
+	let dir = markview_test_support::TestDir::new();
+	std::fs::write(dir.path().join("image.svg"), svg).unwrap();
+	let output = dir.path().join("output.pdf");
+	success(run(
+		&[
+			"--output",
+			output.to_str().unwrap(),
+			"--base-dir",
+			dir.path().to_str().unwrap(),
+			"--document-trust",
+			"trusted",
+		],
+		"![svg](image.svg)",
+	));
+	lopdf::Document::load(output).unwrap()
+}
+
+fn pdf_bitmaps(pdf: &lopdf::Document) -> impl Iterator<Item = &lopdf::Stream> {
+	pdf.objects
+		.values()
+		.filter_map(|o| o.as_stream().ok())
+		.filter(|stream| {
+			stream
 				.dict
 				.get(b"Subtype")
-				.is_ok_and(|kind| kind
-					.as_name()
-					.is_ok_and(|name| name == b"Image"))))
+				.and_then(lopdf::Object::as_name)
+				.is_ok_and(|name| name == b"Image")
+		})
+}
+
+#[test]
+fn svg_exports_its_path_to_pdf() {
+	let pdf = export_svg(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 60"><path d="M1 2 C11 12 21 22 31 32" fill="none" stroke="red"/></svg>"#,
+	);
+	let content = lopdf::content::Content::decode(
+		&pdf.get_page_content(pdf.get_pages()[&1]),
+	)
+	.unwrap();
+	assert!(content.operations.iter().any(|op| {
+		op.operator == "c"
+			&& op
+				.operands
+				.iter()
+				.map(lopdf::Object::as_float)
+				.collect::<Result<Vec<_>, _>>()
+				.unwrap()
+				== [11., 12., 21., 22., 31., 32.]
+	}));
+	assert_eq!(pdf_bitmaps(&pdf).count(), 0);
+}
+
+#[test]
+fn svg_additive_blending_preserves_the_composited_color() {
+	let pdf = export_svg(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="red"/><rect width="4" height="4" fill="blue" style="mix-blend-mode:plus-lighter"/></svg>"#,
+	);
+	let blend = pdf_bitmaps(&pdf).next().unwrap();
+	assert_eq!(
+		blend.decompressed_content().unwrap(),
+		[255, 0, 255].repeat(16)
 	);
 }
+
 #[test]
 fn full_png_keeps_first_and_last_images_across_tiles() {
 	let dir = markview_test_support::TestDir::new();

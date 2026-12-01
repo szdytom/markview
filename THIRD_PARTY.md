@@ -14,7 +14,7 @@ or proprietary Android SDK libraries.
 | dom_smoothie / dom_query | Web article extraction and HTML queries | MIT |
 | cssparser / cssparser-macros / selectors / dtoa-short | CSS parsing and selector matching for web articles | MPL-2.0 |
 | codex / chinese-number | Numbering patterns and numeral systems for ordered lists | Apache-2.0 (codex), MIT (chinese-number) |
-| krilla / pdf-writer | PDF content, font subsetting and serialization | MIT OR Apache-2.0 |
+| krilla / krilla-svg / pdf-writer | PDF content, font subsetting and serialization | MIT OR Apache-2.0 |
 | Skrifa / read-fonts | OpenType tables and variable-font instances | Apache-2.0 OR MIT |
 | subsetter | Font subsetting for embedded text | MIT OR Apache-2.0 |
 | Parley / Fontique | Shaping, font matching and Unicode analysis | Apache-2.0 OR MIT |

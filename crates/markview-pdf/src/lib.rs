@@ -38,7 +38,7 @@ pub struct Export<'a> {
 	pub outline: &'a [markview_layout::document::OutlineEntry],
 	pub snapshot: &'a LayoutSnapshot,
 	pub images: &'a ImageSnapshot,
-	/// Precompressed resources keyed by source and version. Standalone callers
+	/// Prepared bitmap and vector resources keyed by source and version. Standalone callers
 	/// can omit these and supply decoded pixels instead.
 	pub prepared_images:
 		Option<&'a std::collections::HashMap<(String, u64), PreparedImage>>,
