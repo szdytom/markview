@@ -177,24 +177,20 @@ pub fn decode_with_metadata(
 	mut metadata: impl FnMut((u32, u32), bool),
 ) -> Result<Decoded> {
 	let Some(format) = image::guess_format(bytes).ok() else {
-		return decode_svg(
-			bytes,
-			target,
-			fonts,
-			generic_families,
-			&mut metadata,
-		);
+		let tree = parse_svg(bytes, fonts, generic_families)?;
+		let size = tree.size().to_int_size();
+		metadata((size.width(), size.height()), true);
+		return rasterize_svg(&tree, target);
 	};
 	decode_bitmap(bytes, format, target, initial_width, &mut metadata)
 }
 
-fn decode_svg(
+/// Parses an SVG with the reader's resource, font and intrinsic size policies.
+pub fn parse_svg(
 	bytes: &[u8],
-	target: Option<(u32, u32)>,
 	fonts: Option<(&dyn SvgFonts, &str)>,
 	generic_families: &[(String, Vec<String>)],
-	metadata: &mut dyn FnMut((u32, u32), bool),
-) -> Result<Decoded> {
+) -> Result<resvg::usvg::Tree> {
 	let mut options = resvg::usvg::Options::default();
 	options.image_href_resolver.resolve_string = Box::new(|_, _| None);
 	if has_svg_text(bytes) {
@@ -207,7 +203,15 @@ fn decode_svg(
 		.context("Unsupported or invalid image/SVG")?;
 	let intrinsic = tree.size().to_int_size();
 	dimensions(intrinsic.width(), intrinsic.height())?;
-	metadata((intrinsic.width(), intrinsic.height()), true);
+	Ok(tree)
+}
+
+/// Renders a parsed SVG at its intrinsic or requested size.
+pub fn rasterize_svg(
+	tree: &resvg::usvg::Tree,
+	target: Option<(u32, u32)>,
+) -> Result<Decoded> {
+	let intrinsic = tree.size().to_int_size();
 	let (w, h) = target.unwrap_or((intrinsic.width(), intrinsic.height()));
 	dimensions(w, h)?;
 	let mut pixmap =
@@ -217,7 +221,7 @@ fn decode_svg(
 	let rendered =
 		std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 			resvg::render(
-				&tree,
+				tree,
 				resvg::tiny_skia::Transform::from_scale(
 					w as f32 / tree.size().width(),
 					h as f32 / tree.size().height(),

@@ -2,6 +2,8 @@
 //! fuzz harness.
 mod decode;
 
-pub use decode::{Decoded, SvgFonts, decode, decode_with_metadata};
+pub use decode::{
+	Decoded, SvgFonts, decode, decode_with_metadata, parse_svg, rasterize_svg,
+};
 pub use image;
 pub use resvg;

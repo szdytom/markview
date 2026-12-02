@@ -735,7 +735,9 @@ impl Painter<'_> {
 					rect.left(),
 					rect.top(),
 				));
-				surface.draw_image(image, size);
+				if let Err(error) = image.draw(surface, size) {
+					self.image_error.get_or_insert(error);
+				}
 				surface.pop();
 			}
 			Draw::Box {

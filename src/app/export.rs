@@ -1505,7 +1505,7 @@ mod security_tests {
 	}
 
 	#[test]
-	fn mermaid_diagrams_export_as_pictures() {
+	fn mermaid_diagrams_export_as_vector_paths() {
 		let dir = crate::test_support::TestDir::new();
 		let source = dir.path().join("diagram.md");
 		std::fs::write(
@@ -1542,7 +1542,15 @@ mod security_tests {
 				})
 			})
 			.count();
-		assert_eq!(images, 1);
+		assert_eq!(images, 0);
+		let page = pdf.get_pages()[&1];
+		let content =
+			lopdf::content::Content::decode(&pdf.get_page_content(page))
+				.unwrap();
+		assert!(
+			content.operations.iter().any(|op| op.operator == "c"),
+			"the diagram must paint its curved paths"
+		);
 	}
 
 	#[test]
