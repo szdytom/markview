@@ -82,20 +82,30 @@ the user's confirmation, and confirmation does not replace passing CI.
 ## WinGet submission
 
 For stable releases, `Release` automatically runs the WinGet job and uploads
-`winget-<version>`. Download that artifact from the Release run with `gh run download`;
-do not trigger `winget.yml` again. Only for backfilling an existing release without
-an artifact, run `gh workflow run winget.yml --repo szdytom/markview -f tag=v<version>`.
+`winget-<version>`. Use that Release run's artifact. Only for backfilling an existing
+release without an artifact, run
+`gh workflow run winget.yml --repo szdytom/markview -f tag=v<version>`.
 Prereleases skip WinGet.
 
 Use the local `gh` login to submit the generated manifests; no `WINGET_TOKEN` is needed
 in Actions. Check for an existing upstream version or update PR before submitting.
-Verify the version, MSI URL and SHA-256 against the release asset metadata. On a new
-branch in the publisher's `winget-pkgs` fork, add only the three generated YAML files
-under `manifests/s/szdytom/Markview/<version>/`, preserving older versions. Review the
-diff, then use `gh pr create --repo microsoft/winget-pkgs --base master` with the fork
-branch and title `New version: szdytom.Markview version <version>`. Return the PR URL
-and check status; submission is complete while upstream review and source sync remain
-pending.
+The `winget-<version>` artifact starts at `s/szdytom/Markview/<version>/` because the
+workflow archives the contents of `manifests/`. Create a branch in the publisher's
+`winget-pkgs` fork and run this from the checkout root.
+
+```sh
+gh run download <run-id> --repo szdytom/markview --name winget-<version> --dir manifests
+```
+
+This restores the prefix required by upstream. A root-level `s/` triggers `Manifest-Path-Error`.
+
+Verify the version, MSI URLs and SHA-256 hashes against the release asset metadata.
+Confirm that the branch diff against upstream `master` adds exactly the three YAML files under
+`manifests/s/szdytom/Markview/<version>/`. Then use
+`gh pr create --repo microsoft/winget-pkgs --base master` with the fork branch and
+title `New version: szdytom.Markview version <version>`. Check the upstream file list
+with `gh pr diff <pr-number> --repo microsoft/winget-pkgs --name-only` and return the
+PR URL and check status. Upstream review and source sync may remain pending.
 
 Keep the WinGet PR body to this single line, substituting the tool used to submit
 the PR and the release version; omit checklists and validation narratives:
