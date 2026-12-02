@@ -1,0 +1,1 @@
+The VS Code extension interface now follows the editor's display language, available in multiple languages. SVG images and Mermaid diagrams stay sharp in PDF exports and reopen at a consistent size, and dark text on light pages is easier to read.

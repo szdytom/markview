@@ -21,6 +21,10 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+## 0.6.2 - 2026-12-02
+
+This release localizes the VS Code extension interface into multiple languages according to the editor's display language, keeps SVG images and Mermaid diagrams sharp in PDF exports and steady when reopened, and draws clearer strokes for dark text on light pages at high display scales.
+
 ### Changed
 
 - Show the VS Code extension interface in English, Simplified Chinese, Traditional Chinese or Japanese according to the editor's display language, with externalized translations for commands, settings, notifications and webviews.
