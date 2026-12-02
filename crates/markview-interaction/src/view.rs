@@ -5,7 +5,8 @@ use crate::{
 };
 use markview_layout::{
 	scene::{
-		LayoutSnapshot, LinkTarget, Rect, Scrollbar, ScrollbarMetrics, Viewport,
+		ImagePlacement, LayoutSnapshot, LinkTarget, Rect, Scrollbar,
+		ScrollbarMetrics, Viewport,
 	},
 	text::TextSelection,
 };
@@ -92,10 +93,10 @@ impl<'a> DocumentView<'a> {
 			.link_ref(self.local(point))
 			.map(|link| link.target.clone())
 	}
-	pub fn image(&self, point: Point) -> Option<(String, Rect)> {
+	pub fn image(&self, point: Point) -> Option<(String, ImagePlacement)> {
 		self.context
 			.image(self.local(point))
-			.map(|(src, rect, _)| (src.to_owned(), rect))
+			.map(|(src, placement, _)| (src.to_owned(), placement))
 	}
 	pub fn hover(&self, point: Point, holding: bool) -> Hover {
 		self.context.hover(self.local(point), holding, true)
@@ -225,7 +226,7 @@ pub enum ViewAction {
 	Link(LinkTarget),
 	Image {
 		source: String,
-		rect: Rect,
+		placement: ImagePlacement,
 	},
 	/// Tracks a dragged scrollbar immediately.
 	JumpTo(f32),
@@ -299,7 +300,7 @@ pub struct ViewState {
 	drag: Option<Drag>,
 	dragged: bool,
 	last_click: Option<(Instant, Point, u8)>,
-	image: Option<(String, Rect, Point)>,
+	image: Option<(String, ImagePlacement, Point)>,
 	bar: Option<BarDrag>,
 	pressed: bool,
 }
@@ -394,7 +395,7 @@ impl ViewState {
 		}
 		self.image = view
 			.image(point)
-			.map(|(source, rect)| (source, rect, point));
+			.map(|(source, placement)| (source, placement, point));
 		view.press_selection(self, at);
 		ViewUpdate::handled(None)
 	}
@@ -447,9 +448,9 @@ impl ViewState {
 		if self.dragged {
 			return None;
 		}
-		let (source, rect, _) = self.image.take()?;
+		let (source, placement, _) = self.image.take()?;
 		(view.image(point)?.0 == source)
-			.then_some(ViewAction::Image { source, rect })
+			.then_some(ViewAction::Image { source, placement })
 	}
 	pub fn auto_scroll(
 		&self,

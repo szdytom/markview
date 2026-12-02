@@ -1,11 +1,17 @@
 use super::*;
 use markview_layout::{
 	document::{BlockId, FieldId, LinkOccurrenceId},
+	image::ImageDimensions,
 	scene::{BlockLayout, Draw, LinkRect, Overflow, Paint, PlacedBlock},
 	text::{TextCluster, TextNode},
 };
 use proptest::prelude::*;
 use std::sync::Arc;
+
+const IMAGE_DIMENSIONS: ImageDimensions = ImageDimensions {
+	width: Some(80),
+	height: None,
+};
 
 pub(crate) fn fixture(y: f32, content_width: f32) -> LayoutSnapshot {
 	let text_rect = Rect {
@@ -48,6 +54,7 @@ pub(crate) fn fixture(y: f32, content_width: f32) -> LayoutSnapshot {
 						version: 7,
 						rect: image_rect,
 						title: "Image title".to_owned(),
+						dimensions: Some(Arc::new(IMAGE_DIMENSIONS)),
 					},
 				]
 				.into(),
@@ -113,7 +120,11 @@ proptest! {
 				prop_assert!(rect.x >= 0.0 && rect.y >= f32::from(top));
 				prop_assert!(rect.x + rect.w <= 200.0 && rect.y + rect.h <= 224.0);
 			}
-			prop_assert_eq!(context.image(point), image.then_some(("image", Rect { x: 50.0, y: 5.0, w: 50.0, h: 20.0 }, "Image title")));
+			let placement = ImagePlacement {
+				rect: Rect { x: 50.0, y: 5.0, w: 50.0, h: 20.0 },
+				dimensions: IMAGE_DIMENSIONS,
+			};
+			prop_assert_eq!(context.image(point), image.then_some(("image", placement, "Image title")));
 			for links_clickable in [false, true] {
 				for images_clickable in [false, true] {
 					let cursor = if (link && links_clickable) || (image && images_clickable) { Cursor::Pointer } else if text { Cursor::Text } else { Cursor::Default };

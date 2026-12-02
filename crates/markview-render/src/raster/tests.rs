@@ -421,6 +421,7 @@ fn prewarming_leaves_the_visible_image_demand_alone() {
 					h: 40.,
 				},
 				title: String::new(),
+				dimensions: None,
 			}]
 			.into(),
 			height: 40.,

@@ -433,6 +433,7 @@ fn hash_draw(draw: &Draw, h: &mut Hashers) {
 			version,
 			rect,
 			title,
+			..
 		} => {
 			hash3(h, &(1u8, hash_rect(*rect), &src, *version, &**title));
 		}

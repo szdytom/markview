@@ -2396,9 +2396,8 @@ fn a_scrollbar_a_selection_or_a_viewer_drag_owns_the_pan_input() {
 		.viewer
 		.send(crate::app::viewer::Message::Open {
 			src: String::new(),
-			pixels: (10.0, 10.0),
-			intrinsic: None,
-			decoded: true,
+			placement: Default::default(),
+			size: Some(crate::app::viewer::SourceSize::Bitmap((10, 10))),
 			scale: 1.0,
 		});
 	app.interaction

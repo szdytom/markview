@@ -319,6 +319,7 @@ mod tests {
 				h: 10.,
 			},
 			title: String::new(),
+			dimensions: None,
 		};
 		let block = |draws: Vec<Draw>| PlacedBlock {
 			flow: Default::default(),
@@ -378,6 +379,7 @@ mod tests {
 				h: 10.,
 			},
 			title: String::new(),
+			dimensions: None,
 		};
 		let snapshot = LayoutSnapshot {
 			images: images.snapshot.clone(),

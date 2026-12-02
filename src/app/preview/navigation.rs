@@ -4,7 +4,7 @@ use markview_document::{
 	BlockId, ContentKey, FieldId, FieldText, LinkOccurrenceId,
 	inline_link_origins,
 };
-use markview_layout::scene::{LinkId, LinkTarget};
+use markview_layout::scene::{ImagePlacement, LinkId, LinkTarget};
 
 #[derive(Clone)]
 enum Location {
@@ -143,7 +143,7 @@ enum Activation {
 	},
 	Image {
 		source: markview_layout::image::ImageSource,
-		rect: Rect,
+		placement: ImagePlacement,
 	},
 }
 
@@ -186,7 +186,7 @@ impl<P: super::super::SendEvent> App<P> {
 	pub(super) fn activate_file_preview_image(
 		&mut self,
 		alias: &str,
-		rect: Rect,
+		placement: ImagePlacement,
 	) {
 		let images = &self.file_preview_document().0.snapshot.images;
 		let source = images
@@ -195,7 +195,10 @@ impl<P: super::super::SendEvent> App<P> {
 			.find(|(_, key)| key.as_str() == alias)
 			.map(|(source, _)| source.clone())
 			.expect("preview images have resource keys");
-		self.activate_file_preview_action(Activation::Image { source, rect });
+		self.activate_file_preview_action(Activation::Image {
+			source,
+			placement,
+		});
 	}
 
 	fn activate_file_preview_action(&mut self, action: Activation) {
@@ -269,7 +272,7 @@ impl<P: super::super::SendEvent> App<P> {
 				let link = location.resolve(source, &mut target);
 				self.apply_preview_link(link, target, expanded);
 			}
-			Activation::Image { source, rect } => {
+			Activation::Image { source, placement } => {
 				let key = self
 					.readers
 					.session
@@ -279,7 +282,7 @@ impl<P: super::super::SendEvent> App<P> {
 					.key(&source)
 					.expect("matching content retains the clicked image")
 					.to_owned();
-				self.open_viewer_image(key, rect);
+				self.open_viewer_image(key, placement);
 			}
 		}
 	}

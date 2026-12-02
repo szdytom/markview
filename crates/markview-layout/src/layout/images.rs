@@ -7,6 +7,7 @@ use crate::{
 	style::{ColorField, Condition, Rule, TextAppearance},
 	text::{TextCluster, TextNode},
 };
+use std::sync::Arc;
 
 impl BlockContext<'_> {
 	/// The image box scaled into the paragraph measure, like `max-width: 100%`.
@@ -134,6 +135,8 @@ impl BlockContext<'_> {
 			version: info.map_or(0, |i| i.version),
 			rect: content,
 			title: image.title.clone(),
+			dimensions: (image.width.is_some() || image.height.is_some())
+				.then(|| Arc::new(image.into())),
 		});
 		out.draws.push(Draw::Box {
 			rect,

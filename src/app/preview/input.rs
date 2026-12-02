@@ -194,12 +194,12 @@ impl<P: super::super::SendEvent> App<P> {
 					self.open_link_target(&target, false);
 				}
 			}
-			ViewAction::Image { source, rect } => {
+			ViewAction::Image { source, placement } => {
 				if file {
-					self.activate_file_preview_image(&source, rect);
+					self.activate_file_preview_image(&source, placement);
 				} else {
 					self.dismiss_preview();
-					self.open_viewer_image(source, rect);
+					self.open_viewer_image(source, placement);
 				}
 			}
 			ViewAction::Scroll(_)

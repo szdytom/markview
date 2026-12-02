@@ -6,8 +6,8 @@ use crate::Point;
 use markview_layout::{
 	layout::LayoutSnapshot,
 	scene::{
-		LinkId, LinkRef, LinkTarget, Rect, Scrollbar, ScrollbarMetrics,
-		Viewport,
+		ImagePlacement, LinkId, LinkRef, LinkTarget, Rect, Scrollbar,
+		ScrollbarMetrics, Viewport,
 	},
 	text::SemanticPosition,
 };
@@ -126,7 +126,7 @@ impl DocumentInteraction<'_> {
 				.intersect(self.viewport.clip())
 		})
 	}
-	pub fn image(&self, point: Point) -> Option<(&str, Rect, &str)> {
+	pub fn image(&self, point: Point) -> Option<(&str, ImagePlacement, &str)> {
 		if !self.contains(point) {
 			return None;
 		}
@@ -134,7 +134,7 @@ impl DocumentInteraction<'_> {
 		self.snapshot
 			.image_at(x, y, self.horizontal)
 			.filter(|(src, _, _, _)| !src.is_empty())
-			.map(|(src, _, rect, title)| (src, rect, title))
+			.map(|(src, _, placement, title)| (src, placement, title))
 	}
 	pub fn overflow_bar(
 		&self,

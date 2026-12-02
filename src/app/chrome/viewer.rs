@@ -34,6 +34,7 @@ pub(in crate::app) fn draw_viewer(
 			version: version(snapshot, viewer.src()),
 			rect: viewer.rect(window),
 			title: String::new(),
+			dimensions: None,
 		},
 	]
 }
