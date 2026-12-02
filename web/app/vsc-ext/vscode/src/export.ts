@@ -3,6 +3,7 @@ import path from "node:path";
 import { resourceDirectory } from "./shared/resources";
 import { Services } from "./shared/service";
 import { exportSnapshot } from "./shared/export-snapshot";
+import { progressText, text as translate } from "./shared/host-l10n";
 import type { Template } from "./shared/types";
 
 export function activate(
@@ -19,7 +20,7 @@ export function activate(
       ? await vscode.workspace.openTextDocument(uri)
       : vscode.window.activeTextEditor?.document;
     if (!document || document.languageId !== "markdown") {
-      await vscode.window.showWarningMessage("请先打开 Markdown 文档");
+      await vscode.window.showWarningMessage(translate("openMarkdownFirst"));
       return;
     }
     const text = document.getText();
@@ -32,7 +33,7 @@ export function activate(
       const chosen =
         format ??
         (await vscode.window.showQuickPick(["PDF", "PNG"], {
-          title: "选择导出格式",
+          title: translate("chooseExportFormat"),
         }));
       if (!chosen) return;
       const extension = chosen.toLowerCase();
@@ -48,11 +49,12 @@ export function activate(
           filters: { [extension.toUpperCase()]: [extension] },
         }));
       if (!output) return;
-      if (output.scheme !== "file") throw new Error("首版只支持保存到本地文件");
+      if (output.scheme !== "file")
+        throw new Error(translate("exportLocalOnly"));
       await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: `导出 ${extension.toUpperCase()}`,
+          title: translate("exporting", extension.toUpperCase()),
           cancellable: true,
         },
         async (progress, token) => {
@@ -73,7 +75,7 @@ export function activate(
               (event) => {
                 const next = Math.max(percent, (event.fraction ?? 0) * 100);
                 progress.report({
-                  message: event.message ?? event.phase,
+                  message: progressText(event),
                   increment: next - percent,
                 });
                 percent = next;
@@ -90,12 +92,14 @@ export function activate(
         },
       );
       if (destination) return;
-      void vscode.window.showInformationMessage(`已导出 ${output.fsPath}`);
+      void vscode.window.showInformationMessage(
+        translate("exported", output.fsPath),
+      );
       try {
         await vscode.commands.executeCommand("revealFileInOS", output);
       } catch (error) {
         await vscode.window.showWarningMessage(
-          `文件已导出，但无法在文件管理器中显示：${String(error)}`,
+          translate("revealExportFailed", String(error)),
         );
       }
     });

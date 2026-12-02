@@ -43,7 +43,7 @@ MARKVIEW_BINARY=/absolute/path/to/markview npm run package
 ```
 
 Install the generated platform-specific VSIX from `artifacts/vscode`, then open
-**Markview: 字体管理…**. The CLI binary must support `fonts catalog` and `fonts download --json`.
+**Markview: Font Manager…**. The CLI binary must support `fonts catalog` and `fonts download --json`.
 Browser tests exercise the production panel host and DOM with mocked VS Code
 services; native transport tests exercise the real CLI separately.
 
@@ -76,6 +76,19 @@ MARKVIEW_BINARY=/absolute/path/to/markview npm run package
 
 VSIX output is written to `artifacts/vscode`. Build WASM and the native binary
 from the same checkout before packaging.
+
+## Localization
+
+The interface follows VS Code's display language and supports the same languages
+as the native reader: English, Simplified Chinese (`zh-cn`), Traditional Chinese
+(`zh-tw`) and Japanese (`ja`). Unsupported languages fall back to English.
+
+Edit command titles and settings descriptions in `vscode/package.nls.json`.
+Runtime English messages live in `vscode/l10n/messages.json`. Each locale uses
+`vscode/package.nls.<locale>.json` for the manifest and
+`vscode/l10n/bundle.l10n.<locale>.json` for runtime messages. Runtime translation
+keys are the English messages, including any numbered placeholders. Webviews
+use the translation bundle loaded by the extension host.
 
 ## Markview Integration delivery
 

@@ -5,7 +5,7 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "lint": "npm run typecheck && prettier --check \"vscode/src/**/*.ts\" \"tests/**/*.mjs\" \"*.mjs\" \"*.json\"",
+    "lint": "npm run typecheck && prettier --check \"vscode/src/**/*.ts\" \"vscode/package*.json\" \"vscode/l10n/*.json\" \"tests/**/*.mjs\" \"*.mjs\" \"*.json\"",
     "test": "npm run build && node --test tests/*.test.mjs",
     "test:browser": "npm run build && playwright test",
     "package": "node package.mjs"

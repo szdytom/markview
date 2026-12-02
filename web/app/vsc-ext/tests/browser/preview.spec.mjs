@@ -3,14 +3,15 @@ import { build } from "esbuild";
 import { runInNewContext } from "node:vm";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { vscodeLocale } from "../localization-fixture.mjs";
 const root = process.cwd();
-async function open(page, restoredOffset = 0) {
+async function open(page, restoredOffset = 0, language = "en") {
   await page.route("http://markview.test/**", async (route) => {
     const name = new URL(route.request().url()).pathname.slice(1);
     if (!name)
       return route.fulfill({
         contentType: "text/html",
-        body: `<!doctype html><link rel="stylesheet" href="/preview.css"><span id="status"></span><main id="reader"></main><script>window.messages=[];window.markviewHost={postMessage:message=>{messages.push(message);window.scrollHost?.(message)},setState:state=>window.saved=state};</script><script type="module" src="/preview.js" data-wasm="/markview_web_bg.wasm"></script>`,
+        body: `<!doctype html><meta charset="UTF-8"><link rel="stylesheet" href="/preview.css"><span id="status"></span><main id="reader"></main><script>document.documentElement.dataset.l10n=JSON.stringify(${JSON.stringify(vscodeLocale(language).l10n.bundle ?? {})});window.messages=[];window.markviewHost={postMessage:message=>{messages.push(message);window.scrollHost?.(message)},setState:state=>window.saved=state};</script><script type="module" src="/preview.js" data-wasm="/markview_web_bg.wasm"></script>`,
       });
     const file =
       name === "font.otf"
@@ -75,6 +76,35 @@ async function rendered(page, version) {
     ),
   ).toEqual([]);
 }
+
+for (const [language, scrollbar, missing] of [
+  [
+    "en",
+    "Preview scrollbar",
+    "No reading fonts found. Configure Markview font directories.",
+  ],
+  ["zh-cn", "预览滚动条", "未找到阅读字体，请配置 Markview 字体目录。"],
+  ["zh-tw", "預覽捲軸", "找不到閱讀字型，請設定 Markview 字型目錄。"],
+  [
+    "ja",
+    "プレビューのスクロールバー",
+    "閲覧用フォントが見つかりません。Markview のフォントディレクトリを設定してください。",
+  ],
+]) {
+  test(`preview localizes accessibility and missing-font guidance in ${language}`, async ({
+    page,
+  }) => {
+    const message = await open(page, 0, language);
+    await rendered(page, 1);
+    await expect(
+      page.getByRole("scrollbar", { name: scrollbar, exact: true }),
+    ).toBeVisible();
+    await expect(page.locator("#status")).toBeEmpty();
+    await publish(page, { ...message, version: 2, fonts: [] });
+    await expect(page.locator("#status")).toHaveText(missing);
+  });
+}
+
 test("real MVaaC renders edits, keeps balanced margins and supports scrollbar/theme updates", async ({
   page,
 }) => {

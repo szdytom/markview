@@ -3,6 +3,7 @@ import { build } from "esbuild";
 import { runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { vscodeLocale } from "../localization-fixture.mjs";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const bundle = await build({
   entryPoints: [`${root}vscode/src/shared/font-panel.ts`],
@@ -20,7 +21,10 @@ const available = {
   families: [],
 };
 const missing = {
-  definition: { id: "sans-serif", lookfor: ["<Missing Font>"] },
+  definition: {
+    id: "sans-serif",
+    lookfor: ["<Missing Font>", "Secondary Font"],
+  },
   source: "system",
   families: [
     {
@@ -32,7 +36,12 @@ const missing = {
   ],
 };
 
-async function manager(page, extraRows = [], holdDownload = false) {
+async function manager(
+  page,
+  extraRows = [],
+  holdDownload = false,
+  language = "zh-cn",
+) {
   const downloaded = new Set();
   const ids = [];
   let receive,
@@ -67,6 +76,7 @@ async function manager(page, extraRows = [], holdDownload = false) {
     },
   };
   const vscode = {
+    ...vscodeLocale(language),
     Uri: { joinPath: (_base, file) => `/font-media/${file}` },
     ViewColumn: { Active: -1 },
     ConfigurationTarget: { Global: 1 },
@@ -90,7 +100,7 @@ async function manager(page, extraRows = [], holdDownload = false) {
   const services = {
     template: async (_destination, document) => {
       expect(document?.fsPath).toBe("/project/chapter/draft.md");
-      return { id: "default", name: "阅读字体" };
+      return { id: "default", name: "default" };
     },
     context: { extensionUri: "/extension" },
     changed: {
@@ -128,7 +138,7 @@ async function manager(page, extraRows = [], holdDownload = false) {
       expect(destination).toBe("ui");
       ids.push(id);
       controller = signal;
-      progress({ fraction: 0.4, message: "下载 40%" });
+      progress({ fraction: 0.4, phase: "Downloading" });
       await new Promise((resolve, reject) => {
         const timer = holdDownload ? undefined : setTimeout(resolve, 100);
         signal.addEventListener(
@@ -201,9 +211,14 @@ test("font manager uses production host and UI for status, progress, retry, temp
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const app = await manager(page);
+  await expect(page.locator("html")).toHaveAttribute("lang", "zh-cn");
+  await expect(page.locator("#template")).toHaveText("阅读字体");
   await expect(
-    page.getByText("<Missing Font>", { exact: false }),
+    page.getByText("指定字体：<Missing Font> → Secondary Font"),
   ).toBeVisible();
+  await expect(
+    page.getByRole("option", { name: "Download Font · OFL-1.1" }),
+  ).toHaveCount(1);
   await expect(page.locator("article img")).toHaveCount(0);
   await expect(
     page.getByText("实际使用：Example Serif · 系统已安装"),
@@ -237,11 +252,87 @@ test("font manager uses production host and UI for status, progress, retry, temp
   app.instance.dispose();
 });
 
+test("font manager falls back to English when the display language has no bundle", async ({
+  page,
+}) => {
+  await manager(page, [], false, "fr");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expect(
+    page.getByRole("heading", { name: "Font Manager" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Using: Example Serif · Installed on system"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Download", exact: true }),
+  ).toBeVisible();
+});
+
+for (const [
+  language,
+  heading,
+  reading,
+  download,
+  downloading,
+  cancel,
+  cancelled,
+] of [
+  [
+    "en",
+    "Font Manager",
+    "Reading Fonts",
+    "Download",
+    "Downloading…",
+    "Cancel Download",
+    "Download cancelled",
+  ],
+  [
+    "zh-tw",
+    "字型管理",
+    "閱讀字型",
+    "下載",
+    "正在下載…",
+    "取消下載",
+    "已取消下載",
+  ],
+  [
+    "ja",
+    "フォント管理",
+    "閲覧用フォント",
+    "ダウンロード",
+    "ダウンロード中…",
+    "ダウンロードをキャンセル",
+    "ダウンロードをキャンセルしました",
+  ],
+]) {
+  test(`font manager localizes host labels, dynamic rows and download progress in ${language}`, async ({
+    page,
+  }) => {
+    const app = await manager(page, [], true, language);
+    await expect(page.locator("html")).toHaveAttribute("lang", language);
+    await expect(
+      page.getByRole("heading", { name: heading, exact: true }),
+    ).toBeVisible();
+    await expect(page.locator("#template")).toHaveText(reading);
+    await page.getByRole("button", { name: download, exact: true }).click();
+    await expect(page.locator("#status")).toHaveText(
+      `1/1 Download Font · ${downloading}`,
+    );
+    await page.getByRole("button", { name: cancel, exact: true }).click();
+    await expect(page.locator("#status")).toHaveText(cancelled);
+    expect(app.signal().aborted).toBe(true);
+    app.instance.dispose();
+  });
+}
+
 test("font manager cancels downloads and aborts them when closed", async ({
   page,
 }) => {
   const app = await manager(page, [], true);
   await page.getByRole("button", { name: "下载", exact: true }).click();
+  await expect(page.locator("#status")).toHaveText(
+    "1/1 Download Font · 正在下载…",
+  );
   await page.getByRole("button", { name: "取消下载", exact: true }).click();
   await expect(page.locator("#status")).toHaveText("下载已取消");
   expect(app.signal().aborted).toBe(true);

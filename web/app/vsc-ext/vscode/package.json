@@ -16,6 +16,7 @@
     "ui"
   ],
   "main": "./dist/extension.cjs",
+  "l10n": "./l10n",
   "icon": "icon.png",
   "scripts": {
     "vscode:prepublish": "node ../build.mjs"
@@ -24,22 +25,22 @@
     "virtualWorkspaces": false,
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "Markview reads local fonts and launches its packaged exporter."
+      "description": "%workspaceTrust.description%"
     }
   },
   "name": "markview-export",
-  "displayName": "Markview Integration",
-  "description": "Markview font management, Markdown preview and export.",
+  "displayName": "%extension.name%",
+  "description": "%extension.description%",
   "contributes": {
     "commands": [
       {
         "command": "markview.fonts",
-        "title": "字体管理…",
+        "title": "%command.fonts.title%",
         "category": "Markview"
       },
       {
         "command": "markview.preview.open",
-        "title": "打开侧边预览",
+        "title": "%command.preview.title%",
         "category": "Markview",
         "icon": {
           "light": "media/preview-light.svg",
@@ -48,62 +49,62 @@
       },
       {
         "command": "markview.export.pdf",
-        "title": "导出 PDF…",
+        "title": "%command.export.pdf.title%",
         "category": "Markview"
       },
       {
         "command": "markview.export.png",
-        "title": "导出 PNG…",
+        "title": "%command.export.png.title%",
         "category": "Markview"
       },
       {
         "command": "markview.export.template",
-        "title": "使用模板导出…",
+        "title": "%command.export.template.title%",
         "category": "Markview"
       },
       {
         "command": "markview.preview.template",
-        "title": "选择阅读模板…",
+        "title": "%command.preview.template.title%",
         "category": "Markview"
       },
       {
         "command": "markviewExport.exportPdf",
-        "title": "导出 PDF…",
+        "title": "%command.export.pdf.title%",
         "category": "Markview"
       },
       {
         "command": "markviewExport.exportPng",
-        "title": "导出 PNG…",
+        "title": "%command.export.png.title%",
         "category": "Markview"
       },
       {
         "command": "markviewExport.exportWithTemplate",
-        "title": "使用模板导出…",
+        "title": "%command.export.template.title%",
         "category": "Markview"
       },
       {
         "command": "markview.exportPdf",
-        "title": "导出 PDF…",
+        "title": "%command.export.pdf.title%",
         "category": "Markview"
       },
       {
         "command": "markview.exportPng",
-        "title": "导出 PNG…",
+        "title": "%command.export.png.title%",
         "category": "Markview"
       },
       {
         "command": "markview.exportWithTemplate",
-        "title": "使用模板导出…",
+        "title": "%command.export.template.title%",
         "category": "Markview"
       },
       {
         "command": "markview.openPreview",
-        "title": "打开侧边预览",
+        "title": "%command.preview.title%",
         "category": "Markview"
       }
     ],
     "configuration": {
-      "title": "Markview Integration",
+      "title": "%extension.name%",
       "properties": {
         "markview.fontDirectories": {
           "type": "array",
@@ -111,31 +112,31 @@
             "type": "string"
           },
           "default": [],
-          "description": "Additional local font directories."
+          "description": "%settings.fontDirectories.description%"
         },
         "markview.previewStyleFile": {
           "type": "string",
           "default": "",
-          "description": "Custom MVSS reading stylesheet. In directory settings, relative paths resolve from the directory containing .vscode. Use an absolute path in user settings.",
+          "description": "%settings.previewStyleFile.description%",
           "scope": "resource"
         },
         "markview.exportTemplate": {
           "type": "string",
           "default": "default",
-          "description": "Default export template ID.",
+          "description": "%settings.exportTemplate.description%",
           "scope": "resource"
         },
         "markview.exportFontSize": {
           "type": "number",
           "default": 16,
           "minimum": 1,
-          "description": "Export font size in pixels."
+          "description": "%settings.exportFontSize.description%"
         },
         "markview.exportScale": {
           "type": "number",
           "default": 2,
           "minimum": 0.1,
-          "description": "PNG output scale."
+          "description": "%settings.exportScale.description%"
         },
         "markview.previewTemplate": {
           "type": "string",
@@ -149,7 +150,7 @@
             "8-bit"
           ],
           "default": "default",
-          "description": "Bundled reading template. Default follows the VS Code theme; previewStyleFile takes precedence.",
+          "description": "%settings.previewTemplate.description%",
           "scope": "resource"
         },
         "markview.fontSize": {
@@ -157,7 +158,7 @@
           "default": 18,
           "minimum": 1,
           "maximum": 200,
-          "description": "Reading font size in pixels.",
+          "description": "%settings.fontSize.description%",
           "scope": "language-overridable"
         },
         "markview.width": {
@@ -165,19 +166,19 @@
           "default": 760,
           "minimum": 100,
           "maximum": 8192,
-          "description": "Maximum reading column width in pixels.",
+          "description": "%settings.width.description%",
           "scope": "language-overridable"
         },
         "markview.justify": {
           "type": "boolean",
           "default": true,
-          "description": "Justify reading paragraphs.",
+          "description": "%settings.justify.description%",
           "scope": "language-overridable"
         },
         "markview.hyphenate": {
           "type": "boolean",
           "default": true,
-          "description": "Hyphenate words at line breaks.",
+          "description": "%settings.hyphenate.description%",
           "scope": "language-overridable"
         },
         "markview.paragraphIndent": {
@@ -185,48 +186,48 @@
           "default": 0,
           "minimum": 0,
           "maximum": 10,
-          "description": "First-line reading paragraph indent in em.",
+          "description": "%settings.paragraphIndent.description%",
           "scope": "language-overridable"
         },
         "markview.codeWrap": {
           "type": "boolean",
           "default": false,
-          "description": "Wrap long code-block lines in the preview.",
+          "description": "%settings.codeWrap.description%",
           "scope": "language-overridable"
         },
         "markview.exportStyleFile": {
           "type": "string",
           "default": "",
           "scope": "resource",
-          "description": "Custom MVSS export stylesheet. In directory settings, relative paths resolve from the directory containing .vscode. Takes precedence over exportTemplate. Use an absolute path in user settings."
+          "description": "%settings.exportStyleFile.description%"
         },
         "markview.template": {
           "type": "string",
           "default": "",
           "scope": "language-overridable",
-          "description": "Compatibility with earlier Markview releases.",
-          "deprecationMessage": "Use markview.previewTemplate / exportTemplate. Explicit new settings take precedence."
+          "description": "%settings.legacy.description%",
+          "deprecationMessage": "%settings.markview.template.deprecated%"
         },
         "markviewExport.template": {
           "type": "string",
           "default": "",
           "scope": "language-overridable",
-          "description": "Compatibility with earlier Markview releases.",
-          "deprecationMessage": "Use markview.exportTemplate. Explicit new settings take precedence."
+          "description": "%settings.legacy.description%",
+          "deprecationMessage": "%settings.markviewExport.template.deprecated%"
         },
         "markview.columnWidth": {
           "type": "number",
           "default": 760,
           "scope": "language-overridable",
-          "description": "Compatibility with earlier Markview releases.",
-          "deprecationMessage": "Use markview.width. Explicit new settings take precedence."
+          "description": "%settings.legacy.description%",
+          "deprecationMessage": "%settings.markview.columnWidth.deprecated%"
         },
         "markview.codeblockWrap": {
           "type": "boolean",
           "default": false,
           "scope": "language-overridable",
-          "description": "Compatibility with earlier Markview releases.",
-          "deprecationMessage": "Use markview.codeWrap. Explicit new settings take precedence."
+          "description": "%settings.legacy.description%",
+          "deprecationMessage": "%settings.markview.codeblockWrap.deprecated%"
         }
       }
     },
