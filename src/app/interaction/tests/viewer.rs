@@ -44,6 +44,17 @@ fn touch(app: &mut App<StubProxy>, id: u64, phase: TouchPhase, at: (f32, f32)) {
 	);
 }
 
+fn trackpad_pinch(app: &mut App<StubProxy>, phase: TouchPhase, delta: f64) {
+	event(
+		app,
+		WindowEvent::PinchGesture {
+			device_id: DeviceId::from_raw(0),
+			delta,
+			phase,
+		},
+	);
+}
+
 fn image_reader(source: &str, src: &str, loaded: bool) -> App<StubProxy> {
 	image_reader_like(source, src, loaded, false, (400, 400), (400, 400))
 }
@@ -492,6 +503,76 @@ fn touch_pinch_zooms_about_its_midpoint_without_closing_on_release() {
 	touch(&mut app, 1, TouchPhase::Started, (600.0, 400.0));
 	touch(&mut app, 1, TouchPhase::Ended, (600.0, 400.0));
 	assert!(!app.interaction.overlays.viewer_open());
+}
+
+#[test]
+fn trackpad_pinch_zooms_images_and_mermaid_about_the_pointer() {
+	for (source, src, svg) in [
+		("![](a.png)", "a.png", false),
+		(
+			"```mermaid\ngraph TD\nA-->B\n```",
+			"diagram:mermaid:test",
+			true,
+		),
+	] {
+		let mut app =
+			image_reader_like(source, src, true, svg, (1024, 512), (256, 128));
+		open(&mut app);
+		let before = viewer_image(&mut app).0;
+		let (x, y) = (650., 430.);
+		move_to(&mut app, (x, y));
+		trackpad_pinch(&mut app, TouchPhase::Started, 0.);
+		trackpad_pinch(&mut app, TouchPhase::Moved, 1.);
+		trackpad_pinch(&mut app, TouchPhase::Moved, 1.);
+		let zoomed = viewer_image(&mut app).0;
+		assert_eq!((zoomed.w, zoomed.h), (before.w * 4., before.h * 4.));
+		assert_eq!(
+			(x - zoomed.x, y - zoomed.y),
+			((x - before.x) * 4., (y - before.y) * 4.)
+		);
+		trackpad_pinch(&mut app, TouchPhase::Moved, -0.5);
+		assert_eq!(viewer_image(&mut app).0.w, before.w * 2.);
+		trackpad_pinch(&mut app, TouchPhase::Ended, -0.5);
+		assert_eq!(viewer_image(&mut app).0, before);
+	}
+}
+
+#[test]
+fn trackpad_pinch_only_zooms_an_open_viewer() {
+	let source = format!("![](a.png)\n\n{}", "Filler.\n\n".repeat(80));
+	let mut app = image_reader(&source, "a.png", true);
+	let layout = app.readers.session.display.snapshot.blocks[0]
+		.layout
+		.clone();
+	trackpad_pinch(&mut app, TouchPhase::Started, 0.);
+	trackpad_pinch(&mut app, TouchPhase::Moved, 1.);
+	trackpad_pinch(&mut app, TouchPhase::Ended, 0.);
+	assert!(!app.interaction.overlays.viewer_open());
+	assert_eq!(app.readers.session.scrolling.offset, 0.);
+	assert!(Arc::ptr_eq(
+		&app.readers.session.display.snapshot.blocks[0].layout,
+		&layout
+	));
+
+	open(&mut app);
+	let before = viewer_image(&mut app).0;
+	event(
+		&mut app,
+		WindowEvent::CursorLeft {
+			device_id: DeviceId::from_raw(0),
+		},
+	);
+	trackpad_pinch(&mut app, TouchPhase::Started, 0.);
+	trackpad_pinch(&mut app, TouchPhase::Moved, 3.);
+	let zoomed = viewer_image(&mut app).0;
+	assert_eq!((zoomed.w, zoomed.h), (before.w * 4., before.h * 4.));
+	assert_eq!(
+		(zoomed.x + zoomed.w / 2., zoomed.y + zoomed.h / 2.),
+		(600., 400.)
+	);
+	trackpad_pinch(&mut app, TouchPhase::Moved, f64::NAN);
+	trackpad_pinch(&mut app, TouchPhase::Cancelled, -0.5);
+	assert_eq!(viewer_image(&mut app).0, zoomed);
 }
 
 #[test]
