@@ -644,6 +644,39 @@ fn android_variable_font_draws_mermaid_labels() {
 }
 
 #[test]
+fn mermaid_html_labels_keep_their_text_and_inline_colors() {
+	let sheet = Stylesheet::parse(
+		"format_version=3\nversion=1\n[mermaid]\nfont_family=['Noto Sans CJK SC']",
+	)
+	.unwrap();
+	let theme = diagram::resolve(&sheet);
+	let fonts = DiagramFonts::get(&crate::test_support::fonts(), &[]);
+	let source = "flowchart LR\n A[\"中文<br/>字体\"] --> B[\"Layout\"]\n style A color:#ff0000\n style B color:#0000ff\n";
+	let markup =
+		diagram::svg(source, &theme.with_fonts(fonts.clone())).unwrap();
+	assert!(!markup.contains("<foreignObject"));
+	assert!(
+		markup.contains("<text")
+			&& markup.contains("中文")
+			&& markup.contains("字体")
+	);
+	let decoded = decode_image(
+		markup.as_bytes(),
+		None,
+		None,
+		Some((&fonts, theme.font_family())),
+		&[],
+	)
+	.unwrap();
+	for color in [[255, 0, 0, 255], [0, 0, 255, 255]] {
+		assert!(
+			decoded.pixels.rgba.as_chunks::<4>().0.contains(&color),
+			"no label ink in {color:?}"
+		);
+	}
+}
+
+#[test]
 fn a_new_font_configuration_reaches_the_diagrams() {
 	let initial = FontConfig {
 		ignore_system_fonts: true,

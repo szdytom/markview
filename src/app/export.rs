@@ -1510,7 +1510,8 @@ mod security_tests {
 		let source = dir.path().join("diagram.md");
 		std::fs::write(
 			&source,
-			"```mermaid\ngraph TD\n A[Start] --> B[End]\n```\n",
+			"```mermaid\ngraph TD\n A[Start] --> B[End]\n```\n\n\
+			 ```mermaid\nsequenceDiagram\n Reader->>Layout: Draw\n```\n",
 		)
 		.unwrap();
 		let output = dir.path().join("diagram.pdf");

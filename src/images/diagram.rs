@@ -446,6 +446,27 @@ mod tests {
 	}
 
 	#[test]
+	fn host_font_widths_change_the_cjk_label_layout() {
+		let theme = theme("font_family=['Noto Sans Mono CJK SC']");
+		let fonts = DiagramFonts::get(
+			&crate::test_support::fonts(),
+			&["Noto Sans CJK SC".into()],
+		);
+		let code =
+			"flowchart LR\nA[\"iiiiiiiiiiiiiiiiiiii 中文\"] --> B[\"字体\"]\n";
+		let measure_width = |theme| {
+			let markup = svg(code, theme).unwrap();
+			resvg::usvg::Tree::from_str(&markup, &Default::default())
+				.unwrap()
+				.size()
+				.width()
+		};
+		let estimated = measure_width(&theme);
+		let measured = measure_width(&theme.with_fonts(fonts));
+		assert!(measured > estimated, "{measured} <= {estimated}");
+	}
+
+	#[test]
 	fn malformed_source_is_an_error() {
 		assert!(svg("flowchart LR\n--> B\n", &default_theme()).is_err());
 	}
