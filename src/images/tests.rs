@@ -5,7 +5,6 @@ use super::{
 };
 use base64::Engine;
 use image::{Rgb, RgbImage, Rgba, RgbaImage};
-use mermaid_rs_renderer::TextMetrics as _;
 use std::{fs, io::Cursor};
 
 /// Decodes with the pinned SVG font database, as a standalone image does.
@@ -15,7 +14,7 @@ fn decode(bytes: &[u8], target: Option<(u32, u32)>) -> Result<Decoded> {
 
 /// The diagram theme a test that never switches stylesheets renders with.
 fn diagram_theme() -> diagram::DiagramTheme {
-	diagram::resolve(&Stylesheet::default(), None)
+	diagram::resolve(&Stylesheet::default())
 }
 
 fn png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
@@ -975,14 +974,6 @@ fn broken_mermaid_diagram_becomes_an_error_placeholder() {
 	let key = resource_key(specs[0], Path::new("note.md"));
 	assert!(images.snapshot.entries[&key].error.is_none());
 	assert!(images.snapshot.decoded().contains_key(&key));
-}
-
-#[test]
-fn diagram_graph_budget_accepts_the_limit_and_rejects_one_more() {
-	assert!(diagram::within_graph_budget(diagram::MAX_GRAPH_ELEMENTS));
-	assert!(!diagram::within_graph_budget(
-		diagram::MAX_GRAPH_ELEMENTS + 1
-	));
 }
 
 #[test]

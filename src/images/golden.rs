@@ -152,7 +152,7 @@ fn svg_snapshot(
 		.flat_map(|(_, names)| names.clone())
 		.collect::<Vec<_>>();
 	let fonts = DiagramFonts::get_for(config, &[], &families, &mappings);
-	let theme = super::diagram::resolve(sheet, None);
+	let theme = super::diagram::resolve(sheet);
 	let mut specs = Vec::new();
 	for block in doc.blocks() {
 		block.images(&mut specs);

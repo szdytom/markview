@@ -23,7 +23,7 @@ or proprietary Android SDK libraries.
 | RaTeX | LaTeX mathematics parsing and layout | MIT |
 | Swash | Glyph rasterization | Apache-2.0 OR MIT |
 | tiny-skia | Mathematical path rasterization | BSD-3-Clause |
-| mermaid-rs-renderer | Mermaid diagram parsing, layout and SVG output | MIT |
+| Merman | Mermaid diagram parsing, layout and SVG output | MIT OR Apache-2.0 |
 | notify | Filesystem observation | CC0-1.0 |
 | open | Opening links with the system browser | MIT |
 | rfd | Native file dialogs | MIT |

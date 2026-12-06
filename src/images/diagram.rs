@@ -1,60 +1,38 @@
 //! Mermaid diagrams, rendered to SVG on the image workers.
-//!
-//! Parsing a diagram does not depend on how it is drawn, so the two are cached
-//! apart: one parse per source, and one SVG per source and theme. Switching
-//! themes therefore lays out and renders again, but never parses again.
-//!
-//! `mermaid-rs-renderer` discovers system fonts lazily on its first text
-//! measurement, so importing it costs nothing until a diagram is rendered.
+
+use super::fonts::DiagramFonts;
 use anyhow::{Result, anyhow, bail};
 use markview_layout::style::{Color, Stylesheet};
+use merman::{
+	MermaidEngine, OperationControl, ParseOptions, RenderRequest, Renderer,
+	SourcePresentationConfig, SvgEnvironment, SvgRequest,
+	svg::{RenderResourcePolicy, ResourceLimitId, SvgPipeline},
+};
+use serde_json::{Value, json};
 use std::{
-	borrow::Borrow,
 	collections::{HashMap, VecDeque},
 	hash::Hash,
 	sync::{Arc, Mutex, OnceLock},
 };
 
-/// Diagrams kept rendered per process. Diagram source is small, so a count cap
-/// bounds the cached SVGs and parsed graphs while a reflow or a reopened file
-/// never re-renders. Every theme shares both caps, so alternating two themes
-/// through a large document re-renders rather than growing without bound.
+/// Count cap for the SVGs shared by documents and themes.
 const CACHE_CAPACITY: usize = 32;
 
-/// Node, edge and subgraph budget for one diagram. The layout recurses once
-/// per node along a path (its strongly-connected-component DFS, for example),
-/// so a chain of `N` nodes costs about `N` frames. Measured in a debug build
-/// on a default 2 MiB stack, a 2000-node chain fit in 512 KiB but overflowed
-/// 256 KiB, putting one frame between 131 and 262 bytes and the exhaustion
-/// point near 10,000 nodes. A node and an edge count equally here, so a simple
-/// path spends half the budget on nodes and recurses at most 256 times, under
-/// 70 KiB. Subgraphs share the budget because nesting is walked recursively
-/// too.
+/// Maximum semantic model items (nodes, edges and subgraphs in a flowchart).
 pub(super) const MAX_GRAPH_ELEMENTS: usize = 512;
 
-/// Source cap checked before parsing, so an oversized fence costs nothing and
-/// a pathological one cannot abort a worker. It is also the ultimate bound on
-/// the dependency's recursion: a recursive descent consumes at least one byte
-/// per frame to terminate, so no traversal can be deeper than the source is
-/// long. The shared CPU worker stack is sized for that whole range rather than for
-/// one grammar's nesting cost.
+/// Source and label limits checked before parsing.
 pub(super) const MAX_SOURCE_BYTES: usize = 8 * 1024;
-
-/// Brace-nesting cap for label markup. The text normalizer recurses once per
-/// `{...}` group it rewrites, so this bounds that recursion directly and turns
-/// a pathological label into a readable error before any layout runs. Real
-/// diagrams nest a handful of groups; the byte cap would otherwise allow
-/// thousands.
 pub(super) const MAX_LABEL_NESTING: usize = 64;
 
-/// A stylesheet's resolved diagram theme. Two of these are the same theme
-/// exactly when their fingerprints match, so the scheduler can tell a color
-/// change from a repeat without comparing every field.
+/// A stylesheet's resolved Mermaid configuration and canvas color.
+#[derive(Clone)]
 pub(super) struct DiagramTheme {
-	render: mermaid_rs_renderer::Theme,
+	config: Value,
+	background: Color,
+	font_family: String,
 	generic_font_families: Vec<(String, Vec<String>)>,
-	/// The reader's own faces, for the renderer's measurements.
-	metrics: Option<Arc<dyn mermaid_rs_renderer::TextMetrics>>,
+	fonts: Option<Arc<DiagramFonts>>,
 	fingerprint: u64,
 }
 
@@ -62,141 +40,181 @@ impl DiagramTheme {
 	pub(super) fn fingerprint(&self) -> u64 {
 		self.fingerprint
 	}
-	/// The theme's font list, which a rasterizer needs to draw the same faces.
+
+	/// The font list used to lay out and rasterize a diagram.
 	pub(super) fn font_family(&self) -> &str {
-		&self.render.font_family
+		&self.font_family
 	}
+
 	pub(super) fn generic_font_families(&self) -> &[(String, Vec<String>)] {
 		&self.generic_font_families
 	}
-	/// Attach the reader's diagram metrics after the font collection has been
-	/// prepared on an image worker.
-	pub(super) fn with_metrics(
-		&self,
-		metrics: Arc<dyn mermaid_rs_renderer::TextMetrics>,
-	) -> Self {
+
+	pub(super) fn with_fonts(&self, fonts: Arc<DiagramFonts>) -> Self {
 		Self {
-			render: self.render.clone(),
-			generic_font_families: self.generic_font_families.clone(),
-			metrics: Some(metrics),
-			fingerprint: self.fingerprint,
+			fonts: Some(fonts),
+			..self.clone()
 		}
 	}
 }
 
-/// Identity of a resolved theme, which covers every field, including a
-/// `font_family` that a font definition can move without touching the
-/// `[mermaid]` table.
-fn fingerprint(
-	render: &mermaid_rs_renderer::Theme,
-	generic_font_families: &[(String, Vec<String>)],
-) -> u64 {
-	crate::document::fingerprint(&(
-		format!("{render:?}"),
-		generic_font_families,
-	))
-}
-
-/// Resolves the `[mermaid]` table: the named preset, then every field it sets.
-pub(super) fn resolve(
-	sheet: &Stylesheet,
-	metrics: Option<Arc<dyn mermaid_rs_renderer::TextMetrics>>,
-) -> DiagramTheme {
+/// Converts the MVSS preset and overrides to Mermaid site configuration.
+pub(super) fn resolve(sheet: &Stylesheet) -> DiagramTheme {
 	let style = &sheet.mermaid;
-	let generic_font_families = sheet.svg_generic_font_families();
-	let mut render = mermaid_rs_renderer::Theme::from_name(style.preset())
-		.unwrap_or_else(mermaid_rs_renderer::Theme::modern);
-	// A `font_family` whose definitions are all unavailable keeps the preset's
-	// own list.
-	let families = font_families(sheet);
-	if !families.is_empty() {
-		render.font_family = families;
-	}
-	macro_rules! set {
-		($($field:ident),*) => {
-			$(if let Some(value) = style.$field { render.$field = hex(value); })*
+	let preset = style.preset().trim().to_ascii_lowercase();
+	let background = style.background.unwrap_or(Color(if preset == "dark" {
+		0x333333ff
+	} else {
+		0xffffffff
+	}));
+	let (preset, mut vars) = match preset.as_str() {
+		"modern" => ("base", modern_palette()),
+		"mermaid" => ("default", serde_json::Map::new()),
+		name => (name, serde_json::Map::new()),
+	};
+	let font_family = font_families(sheet);
+	vars.insert("fontFamily".into(), json!(font_family));
+	vars.insert("background".into(), json!(hex(background)));
+
+	macro_rules! set_colors {
+		($($field:ident => [$($key:literal),+]),* $(,)?) => {
+			$(if let Some(color) = style.$field {
+				$(vars.insert($key.into(), json!(hex(color)));)+
+			})*
 		};
 	}
-	set!(
-		primary_color,
-		primary_text_color,
-		primary_border_color,
-		line_color,
-		secondary_color,
-		tertiary_color,
-		edge_label_background,
-		cluster_background,
-		cluster_border,
-		background,
-		sequence_actor_fill,
-		sequence_actor_border,
-		sequence_actor_line,
-		sequence_note_fill,
-		sequence_note_border,
-		sequence_activation_fill,
-		sequence_activation_border,
-		text_color,
-		git_commit_label_color,
-		git_commit_label_background,
-		git_tag_label_color,
-		git_tag_label_background,
-		git_tag_label_border,
-		pie_title_text_color,
-		pie_section_text_color,
-		pie_legend_text_color,
-		pie_stroke_color,
-		pie_outer_stroke_color
+	set_colors!(
+		primary_color => ["primaryColor", "mainBkg", "nodeBkg"],
+		primary_text_color => ["primaryTextColor", "nodeTextColor"],
+		primary_border_color => ["primaryBorderColor", "nodeBorder"],
+		line_color => ["lineColor", "defaultLinkColor"],
+		secondary_color => ["secondaryColor"],
+		tertiary_color => ["tertiaryColor"],
+		edge_label_background => ["edgeLabelBackground"],
+		cluster_background => ["clusterBkg"],
+		cluster_border => ["clusterBorder"],
+		sequence_actor_fill => ["actorBkg"],
+		sequence_actor_border => ["actorBorder"],
+		sequence_actor_line => ["actorLineColor"],
+		sequence_note_fill => ["noteBkgColor"],
+		sequence_note_border => ["noteBorderColor"],
+		sequence_activation_fill => ["activationBkgColor"],
+		sequence_activation_border => ["activationBorderColor"],
+		text_color => ["textColor"],
+		git_commit_label_color => ["commitLabelColor"],
+		git_commit_label_background => ["commitLabelBackground"],
+		git_tag_label_color => ["tagLabelColor"],
+		git_tag_label_background => ["tagLabelBackground"],
+		git_tag_label_border => ["tagLabelBorder"],
+		pie_title_text_color => ["pieTitleTextColor"],
+		pie_section_text_color => ["pieSectionTextColor"],
+		pie_legend_text_color => ["pieLegendTextColor"],
+		pie_stroke_color => ["pieStrokeColor"],
+		pie_outer_stroke_color => ["pieOuterStrokeColor"],
 	);
 	macro_rules! set_palette {
-		($($field:ident),*) => {
-			$(if let Some(values) = &style.$field { render.$field = values.map(hex); })*
+		($($field:ident => $prefix:literal, $start:literal);* $(;)?) => {
+			$(if let Some(colors) = style.$field {
+				for (index, color) in ($start..).zip(colors) {
+					vars.insert(format!("{}{index}", $prefix), json!(hex(color)));
+				}
+			})*
 		};
 	}
 	set_palette!(
-		git_colors,
-		git_inv_colors,
-		git_branch_label_colors,
-		pie_colors
+		git_colors => "git", 0;
+		git_inv_colors => "gitInv", 0;
+		git_branch_label_colors => "gitBranchLabel", 0;
+		pie_colors => "pie", 1;
 	);
-	macro_rules! set_number {
-		($($field:ident),*) => {
-			$(if let Some(value) = style.$field { render.$field = value; })*
-		};
+	for (key, size) in [
+		("fontSize", style.font_size),
+		("pieTitleTextSize", style.pie_title_text_size),
+		("pieSectionTextSize", style.pie_section_text_size),
+		("pieLegendTextSize", style.pie_legend_text_size),
+		("pieStrokeWidth", style.pie_stroke_width),
+		("pieOuterStrokeWidth", style.pie_outer_stroke_width),
+	] {
+		if let Some(size) = size {
+			vars.insert(key.into(), json!(format!("{size}px")));
+		}
 	}
-	set_number!(
-		font_size,
-		pie_title_text_size,
-		pie_section_text_size,
-		pie_legend_text_size,
-		pie_stroke_width,
-		pie_outer_stroke_width,
-		pie_opacity
-	);
+	if let Some(opacity) = style.pie_opacity {
+		vars.insert("pieOpacity".into(), json!(opacity));
+	}
+
+	// Class and ER use the top-level `fontFamily` for layout probes.
+	let config = json!({
+		"theme": preset,
+		// Neo's actor shadows become bitmaps in `krilla-svg`.
+		"look": "classic",
+		"fontFamily": font_family,
+		"themeVariables": vars,
+	});
+	let generic_font_families = sheet.svg_generic_font_families();
 	DiagramTheme {
-		fingerprint: fingerprint(&render, &generic_font_families),
-		render,
+		fingerprint: crate::document::fingerprint(&(
+			&config,
+			background,
+			&generic_font_families,
+		)),
+		config,
+		background,
+		font_family,
 		generic_font_families,
-		metrics,
+		fonts: None,
 	}
 }
 
-/// The renderer's font list for the sheet's `[mermaid] font_family`.
-///
-/// The renderer reads the system's own font database, so a definition only
-/// satisfied by `--fonts` or a downloaded file is not visible here and falls
-/// back like any other unavailable candidate.
+fn modern_palette() -> serde_json::Map<String, Value> {
+	[
+		("fontSize", "14px"),
+		("primaryColor", "#f8fafc"),
+		("primaryTextColor", "#0f172a"),
+		("primaryBorderColor", "#94a3b8"),
+		("secondaryColor", "#e2e8f0"),
+		("tertiaryColor", "#ffffff"),
+		("textColor", "#0f172a"),
+		("lineColor", "#64748b"),
+		("edgeLabelBackground", "#ffffff"),
+		("clusterBkg", "#f1f5f9"),
+		("clusterBorder", "#cbd5e1"),
+		("actorBkg", "#f8fafc"),
+		("actorBorder", "#94a3b8"),
+		("actorLineColor", "#64748b"),
+		("noteBkgColor", "#fff7ed"),
+		("noteBorderColor", "#fdba74"),
+		("activationBkgColor", "#e2e8f0"),
+		("activationBorderColor", "#94a3b8"),
+	]
+	.into_iter()
+	.map(|(key, value)| (key.into(), json!(value)))
+	.collect()
+}
+
+/// The candidates loaded for the diagram's layout and SVG text.
 pub(super) fn candidate_families(sheet: &Stylesheet) -> Vec<String> {
 	let configured = sheet.mermaid_font_families();
 	if !configured.is_empty() {
 		return configured.into_iter().map(str::to_owned).collect();
 	}
-	let theme = mermaid_rs_renderer::Theme::from_name(sheet.mermaid.preset())
-		.unwrap_or_else(mermaid_rs_renderer::Theme::modern);
-	theme
-		.font_family
-		.split(',')
-		.map(|family| family.trim().trim_matches(['"', '\'']).to_owned())
-		.filter(|family| !family.is_empty())
+	let defaults =
+		if sheet.mermaid.preset().trim().eq_ignore_ascii_case("modern") {
+			"Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI"
+		} else {
+			"trebuchet ms, verdana, arial"
+		};
+	defaults
+		.split(", ")
+		.chain([
+			"DejaVu Sans",
+			"Liberation Sans",
+			"sans-serif",
+			"Noto Color Emoji",
+			"Apple Color Emoji",
+			"Segoe UI Emoji",
+		])
+		.map(str::to_owned)
 		.collect()
 }
 
@@ -208,9 +226,7 @@ fn font_families(sheet: &Stylesheet) -> String {
 		.join(", ")
 }
 
-/// A family name as a font list spells it. A name with a space is single
-/// quoted; the renderer strips the quotes again for the SVG, where a double
-/// quote would end the `font-family` attribute.
+/// CSS spelling of a family name in the list shared by Merman and SVG.
 fn quote(name: &str) -> String {
 	if name.contains(' ') && !name.contains('\'') {
 		format!("'{name}'")
@@ -246,46 +262,24 @@ impl<K, V> Default for Bounded<K, V> {
 }
 
 impl<K: Eq + Hash + Clone, V> Bounded<K, V> {
-	fn get<Q>(&self, key: &Q) -> Option<&V>
-	where
-		K: Borrow<Q>,
-		Q: Hash + Eq + ?Sized,
-	{
-		self.entries.get(key)
-	}
-
 	fn insert(&mut self, key: K, value: V) {
 		if self.entries.insert(key.clone(), value).is_none() {
 			self.order.push_back(key);
 		}
-		while self.order.len() > CACHE_CAPACITY {
-			if let Some(oldest) = self.order.pop_front() {
-				self.entries.remove(&oldest);
-			}
+		if self.order.len() > CACHE_CAPACITY
+			&& let Some(oldest) = self.order.pop_front()
+		{
+			self.entries.remove(&oldest);
 		}
 	}
 }
 
-/// Parsed diagrams by source, which is what a theme change reuses.
-type ParsedCache = Bounded<String, Arc<mermaid_rs_renderer::ParseOutput>>;
-
-/// Rendered SVGs by theme and source.
-type SvgCache = Bounded<(u64, String), Arc<str>>;
-
-fn parsed_cache() -> &'static Mutex<ParsedCache> {
-	static CACHE: OnceLock<Mutex<ParsedCache>> = OnceLock::new();
-	CACHE.get_or_init(|| Mutex::new(Bounded::default()))
-}
+/// Rendered SVGs by theme, font set and source.
+type SvgCache = Bounded<(u64, Option<u64>, String), Arc<str>>;
 
 fn svg_cache() -> &'static Mutex<SvgCache> {
 	static CACHE: OnceLock<Mutex<SvgCache>> = OnceLock::new();
 	CACHE.get_or_init(|| Mutex::new(Bounded::default()))
-}
-
-/// Whether a parsed diagram of `elements` nodes, edges and subgraphs is small
-/// enough for the layout's recursive traversals.
-pub(super) fn within_graph_budget(elements: usize) -> bool {
-	elements <= MAX_GRAPH_ELEMENTS
 }
 
 /// Whether `code`'s `{...}` nesting stays inside the normalizer's budget. The
@@ -308,31 +302,6 @@ pub(super) fn within_nesting_budget(code: &str) -> bool {
 	deepest <= MAX_LABEL_NESTING
 }
 
-/// The parsed diagram for `code`, parsing it on first use.
-fn parsed(code: &str) -> Result<Arc<mermaid_rs_renderer::ParseOutput>> {
-	if let Some(parsed) =
-		markview_layout::sync::cache(parsed_cache(), "Mermaid parse cache")
-			.get(code)
-	{
-		return Ok(parsed.clone());
-	}
-	let parsed = Arc::new(
-		mermaid_rs_renderer::parse_mermaid_strict(code)
-			.map_err(|e| anyhow!("Mermaid: {e}"))?,
-	);
-	let mut cache =
-		markview_layout::sync::cache(parsed_cache(), "Mermaid parse cache");
-	if let Some(existing) = cache.get(code) {
-		return Ok(existing.clone());
-	}
-	cache.insert(code.to_owned(), parsed.clone());
-	Ok(parsed)
-}
-
-/// Renders through the dependency's stages instead of its `render` wrapper, so
-/// the parsed graph can be bounded before layout walks it. A stack overflow
-/// cannot be caught, so the bounds run first and the recursion runs on a
-/// thread whose stack covers the worst case the byte cap allows.
 fn render_bounded(code: &str, theme: &DiagramTheme) -> Result<String> {
 	if code.len() > MAX_SOURCE_BYTES {
 		bail!(
@@ -343,42 +312,56 @@ fn render_bounded(code: &str, theme: &DiagramTheme) -> Result<String> {
 	if !within_nesting_budget(code) {
 		bail!("Mermaid: label markup nests deeper than {MAX_LABEL_NESTING}");
 	}
-	let parsed = parsed(code)?;
-	let graph = &parsed.graph;
-	let elements =
-		graph.nodes.len() + graph.edges.len() + graph.subgraphs.len();
-	if !within_graph_budget(elements) {
-		bail!(
-			"Mermaid: diagram has {elements} graph elements, \
-			 the limit is {MAX_GRAPH_ELEMENTS}"
+
+	let resources = RenderResourcePolicy::interactive()
+		.with_limit(ResourceLimitId::MaxModelItems, MAX_GRAPH_ELEMENTS)
+		.expect("a positive model item limit");
+	let mut environment =
+		SvgEnvironment::deterministic().with_resource_policy(resources);
+	if let Some(fonts) = &theme.fonts {
+		environment = environment.with_text_measurement_policy(
+			fonts.text_measurement_policy(&theme.font_family),
 		);
 	}
-	let config = mermaid_rs_renderer::LayoutConfig {
-		metrics: theme.metrics.clone(),
-		..Default::default()
-	};
-	let render = &theme.render;
-	{
-		let layout =
-			mermaid_rs_renderer::compute_layout(graph, render, &config);
-		Ok(mermaid_rs_renderer::render_svg(&layout, render, &config))
-	}
+	let [r, g, b, a] = theme.background.0.to_be_bytes();
+	let request = SvgRequest::default()
+		.with_environment(environment)
+		.with_pipeline(SvgPipeline::resvg_safe())
+		.with_background(merman::theme::Color::rgba(r, g, b, a));
+	Renderer::new()
+		.with_presentation_engine(MermaidEngine::new().with_site_config(
+			SourcePresentationConfig::from_value(theme.config.clone()),
+		))
+		.with_parse_options(ParseOptions::strict())
+		.render_svg_data(RenderRequest::svg(
+			code,
+			OperationControl::new(),
+			request,
+		))
+		.map_err(|e| anyhow!("Mermaid: {e}"))?
+		.ok_or_else(|| anyhow!("Mermaid: no diagram detected"))
 }
 
 /// The SVG for a diagram source under one theme, rendering it on first use.
 /// The render runs outside the lock, so independent diagrams do not serialize
 /// on the cache.
 pub(super) fn svg(code: &str, theme: &DiagramTheme) -> Result<Arc<str>> {
-	let key = (theme.fingerprint(), code.to_owned());
+	let key = (
+		theme.fingerprint(),
+		theme.fonts.as_ref().map(|fonts| fonts.key()),
+		code.to_owned(),
+	);
 	if let Some(svg) =
-		markview_layout::sync::cache(svg_cache(), "Mermaid SVG cache").get(&key)
+		markview_layout::sync::cache(svg_cache(), "Mermaid SVG cache")
+			.entries
+			.get(&key)
 	{
 		return Ok(svg.clone());
 	}
 	let svg: Arc<str> = render_bounded(code, theme)?.into();
 	let mut cache =
 		markview_layout::sync::cache(svg_cache(), "Mermaid SVG cache");
-	if let Some(existing) = cache.get(&key) {
+	if let Some(existing) = cache.entries.get(&key) {
 		return Ok(existing.clone());
 	}
 	cache.insert(key, svg.clone());
@@ -397,25 +380,15 @@ mod tests {
 				"format_version=3\nversion=1\n[mermaid]\n{table}"
 			))
 			.unwrap(),
-			None,
 		)
 	}
 
 	fn default_theme() -> DiagramTheme {
-		resolve(&Stylesheet::default(), None)
+		resolve(&Stylesheet::default())
 	}
 
 	fn dark() -> DiagramTheme {
 		theme("theme='dark'")
-	}
-
-	fn cached_parse(code: &str) -> Arc<mermaid_rs_renderer::ParseOutput> {
-		parsed_cache()
-			.lock()
-			.unwrap()
-			.get(code)
-			.cloned()
-			.expect("the parse is cached")
 	}
 
 	#[test]
@@ -428,12 +401,10 @@ mod tests {
 	}
 
 	#[test]
-	fn a_theme_change_reuses_the_parsed_source() {
+	fn svg_cache_keeps_each_theme() {
 		let code = "graph TD\n Reuse[keep]-->Parsed[once]\n";
 		let light = svg(code, &default_theme()).unwrap();
-		let parsed = cached_parse(code);
 		let dark_svg = svg(code, &dark()).unwrap();
-		assert!(Arc::ptr_eq(&parsed, &cached_parse(code)));
 		// The two themes really do draw differently, and both stay cached.
 		assert_ne!(light, dark_svg);
 		assert!(Arc::ptr_eq(&dark_svg, &svg(code, &dark()).unwrap()));
@@ -458,9 +429,9 @@ mod tests {
 			 [mermaid]\nfont_family=['reading', 'emoji', 'monospace']",
 		)
 		.unwrap();
-		let theme = resolve(&sheet, None);
+		let theme = resolve(&sheet);
 		assert_eq!(
-			theme.render.font_family,
+			theme.font_family,
 			"'Noto Serif CJK SC', serif, 'Noto Color Emoji', monospace"
 		);
 		// A `fontdef` the sheet declares but did not select resolves to
@@ -471,7 +442,7 @@ mod tests {
 			 [mermaid]\nfont_family=['serif[cjk]', 'monospace']",
 		)
 		.unwrap();
-		assert_eq!(resolve(&sheet, None).render.font_family, "monospace");
+		assert_eq!(resolve(&sheet).font_family, "monospace");
 	}
 
 	#[test]
@@ -480,14 +451,17 @@ mod tests {
 	}
 
 	#[test]
-	fn over_budget_graph_is_rejected_before_layout() {
-		// 300 edges with 301 nodes is over the element budget but well under
-		// the source cap, so this exercises the graph check on its own.
+	fn model_budget_accepts_the_limit_and_rejects_one_more() {
+		// The chain uses 511 items. Each isolated node adds one item.
 		let mut code = String::from("flowchart TD\n");
-		for i in 0..300 {
+		for i in 0..MAX_GRAPH_ELEMENTS / 2 - 1 {
 			code.push_str(&format!("N{i}-->N{}\n", i + 1));
 		}
-		let error = svg(&code, &default_theme()).unwrap_err().to_string();
-		assert!(error.contains("graph elements"), "{error}");
+		let theme = default_theme();
+		code.push_str("First\n");
+		assert!(svg(&code, &theme).is_ok());
+		code.push_str("Second\n");
+		let error = svg(&code, &theme).unwrap_err().to_string();
+		assert!(error.contains("max_model_items"), "{error}");
 	}
 }

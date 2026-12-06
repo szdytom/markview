@@ -5,6 +5,10 @@
 //! fit the boxes around them. [`DiagramFonts`] resolves only the MVSS-selected
 //! faces through the shaper's collection, and hands them to the rasterizer.
 use markview_layout::fonts::{DiagramFace, DiagramFonts as Policy, FontConfig};
+use merman::svg::{
+	DeterministicTextMeasurer, MeasurementProfileId, TextMeasurementPolicy,
+	TextMeasurementProfile, TextMeasurementProfileIdentity, TextMeasurer,
+};
 use std::{
 	collections::HashMap,
 	sync::{Arc, Mutex, OnceLock},
@@ -190,8 +194,8 @@ impl std::fmt::Debug for DiagramFonts {
 	}
 }
 
-impl mermaid_rs_renderer::TextMetrics for DiagramFonts {
-	fn measure_text_width(
+impl DiagramFonts {
+	pub(super) fn measure_text_width(
 		&self,
 		text: &str,
 		font_size: f32,
@@ -203,9 +207,40 @@ impl mermaid_rs_renderer::TextMetrics for DiagramFonts {
 			font_size,
 		)
 	}
-}
 
-impl DiagramFonts {
+	pub(super) fn key(&self) -> u64 {
+		self.key
+	}
+
+	pub(super) fn text_measurement_policy(
+		self: &Arc<Self>,
+		families: &str,
+	) -> TextMeasurementPolicy {
+		let fonts = self.clone();
+		let families = families.to_owned();
+		let fallback = DeterministicTextMeasurer::default();
+		let measurer = DeterministicTextMeasurer::default()
+			.with_width_callback(move |text, style| {
+				let family = style.font_family.as_deref().unwrap_or(&families);
+				fonts
+					.measure_text_width(text, style.font_size as f32, family)
+					.filter(|width| width.is_finite() && *width >= 0.)
+					.map_or_else(
+						|| fallback.measure(text, style).width,
+						f64::from,
+					)
+			});
+		let identity = TextMeasurementProfileIdentity::new(
+			MeasurementProfileId::new("markview.diagram-fonts")
+				.expect("valid diagram font profile ID"),
+			self.key.to_string(),
+		)
+		.expect("valid diagram font profile revision");
+		TextMeasurementPolicy::uniform(TextMeasurementProfile::new(
+			identity, measurer,
+		))
+	}
+
 	fn resolve_families(&self, families: &str) -> String {
 		families
 			.split(',')
