@@ -23,6 +23,7 @@ at the same level, without `[brackets]`.
 
 ### Added
 
+- Mermaid diagrams use Merman, expanding support to diagram types such as railroad, swimlane, and Venn diagrams.
 - Pinch to zoom in the image viewer on macOS and Wayland, including photos, SVGs and Mermaid diagrams (#104).
 
 ## 0.6.2 - 2026-12-02

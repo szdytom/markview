@@ -1281,7 +1281,7 @@ impl PageStyle {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MermaidStyle {
-	/// Built-in preset: `default`, `dark`, `forest`, `neutral` or `modern`.
+	/// A preset name accepted by MVSS.
 	pub theme: Option<String>,
 	/// Families in priority order. A name that matches a `fontdef` id is that
 	/// definition's families, exactly as in a rule's `font`; any other name is
@@ -1329,13 +1329,12 @@ pub struct MermaidStyle {
 }
 
 impl MermaidStyle {
-	/// The presets the renderer resolves by name. This is the renderer's own
-	/// list; a name outside it is a typo the stylesheet should hear about.
+	/// The preset names supported by MVSS, including legacy aliases.
 	pub const PRESETS: &[&str] = &[
 		"default", "base", "mermaid", "dark", "forest", "neutral", "modern",
 	];
 
-	/// The preset name, or the renderer's default when the table names none.
+	/// The preset name, defaulting to the reader's `modern` palette.
 	pub fn preset(&self) -> &str {
 		self.theme.as_deref().unwrap_or("modern")
 	}
