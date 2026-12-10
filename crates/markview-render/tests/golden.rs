@@ -285,6 +285,119 @@ fn markdown_matches_rendering_baselines() -> Result<()> {
 }
 
 #[test]
+fn sticky_overflow_rendering_baselines_keep_the_bar_inside_the_viewport()
+-> Result<()> {
+	use markview_layout::scene::{
+		BlockLayout, Draw, LayoutSnapshot, Overflow, Paint, PlacedBlock, Rect,
+	};
+	use markview_layout::style::Stylesheet;
+
+	let stylesheet = Arc::new(Stylesheet::parse(
+		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\ntrack='#00FF00'\noverflow_thickness=6\ngutter=10",
+	)?);
+	let snapshot = LayoutSnapshot {
+		width: 100.0,
+		height: 314.0,
+		blocks: vec![PlacedBlock {
+			y: 0.0,
+			id: document::BlockId::new(1).unwrap(),
+			content: Default::default(),
+			flow: Default::default(),
+			layout: Arc::new(BlockLayout {
+				height: 314.0,
+				draws: vec![Draw::Rect(
+					Rect {
+						x: 0.0,
+						y: 303.25,
+						w: 5.0,
+						h: 0.25,
+					},
+					Paint::Text,
+				)]
+				.into(),
+				overflow: vec![Overflow {
+					rect: Rect {
+						x: 0.0,
+						y: 3.25,
+						w: 100.0,
+						h: 300.0,
+					},
+					content_width: 200.0,
+					gutter: 10.0,
+					commands: 0..0,
+				}]
+				.into(),
+				..Default::default()
+			}),
+		}],
+		..Default::default()
+	};
+	let horizontal = HashMap::from([((0, 0), 100.0)]);
+	let mut view = View {
+		width: 120,
+		height: 120,
+		scale: 1.0,
+		scroll: 100.0,
+		left: 10.0,
+		top: 8.0,
+		bottom: 12.0,
+		theme: Theme::Light,
+		horizontal: &horizontal,
+		selection: None,
+		revision: 1,
+		hovered_link: None,
+		held_overflow: None,
+	};
+	let mut renderer = pollster::block_on(Renderer::new(None))?;
+	renderer.set_stylesheet(stylesheet.clone());
+	let thumb = Rgba([255, 0, 255, 255]);
+	let track = Rgba([0, 255, 0, 255]);
+	let frame = capture(&mut renderer, &snapshot, &view, &[])?;
+	assert_eq!(*frame.get_pixel(90, 103), thumb);
+	assert_eq!(*frame.get_pixel(25, 103), track);
+	assert_ne!(*frame.get_pixel(90, 108), thumb);
+
+	let target = renderer.offscreen(view.width, view.height);
+	let submission = renderer.render_with_stylesheet(
+		&snapshot,
+		&view,
+		&[],
+		&[],
+		&target.create_view(&Default::default()),
+		stylesheet,
+	)?;
+	renderer.wait(Some(submission))?;
+	let image = renderer.read_pixels(&target)?;
+	assert!(!image.rgba.as_chunks::<4>().0.contains(&thumb.0));
+
+	view.scroll = 230.0;
+	let frame = capture(&mut renderer, &snapshot, &view, &[])?;
+	assert_eq!(*frame.get_pixel(90, 85), thumb);
+	assert_ne!(*frame.get_pixel(90, 103), thumb);
+
+	view.scale = 4.0;
+	view.width *= 4;
+	view.height *= 4;
+	let origin = capture(&mut renderer, &snapshot, &view, &[])?;
+	let mut translated = snapshot;
+	let offset = (1_u32 << 22) as f32;
+	translated.blocks[0].y += offset;
+	translated.height += offset;
+	view.scroll += offset;
+	let far = capture(&mut renderer, &translated, &view, &[])?;
+	let rows: Vec<_> = origin
+		.rows()
+		.zip(far.rows())
+		.enumerate()
+		.filter_map(|(row, (near, far))| {
+			near.zip(far).any(|(a, b)| a != b).then_some(row)
+		})
+		.collect();
+	assert!(rows.is_empty(), "scrollbar shifted on device rows {rows:?}");
+	Ok(())
+}
+
+#[test]
 fn comparisons_reject_pixel_changes_dimensions_and_missing_baselines()
 -> Result<()> {
 	let dir = markview_test_support::TestDir::new();

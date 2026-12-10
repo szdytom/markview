@@ -202,7 +202,6 @@ fn render_preview(args: LaunchOptions) -> Result<()> {
 		bail!("Cannot render over the source file: {}", path.display());
 	}
 	let mut renderer = pollster::block_on(Renderer::new(None))?;
-	renderer.set_stylesheet(args.options.stylesheet.clone());
 	renderer.set_fonts(args.options.fonts.clone());
 	let services = std::sync::Arc::new(crate::services::Services::new(4));
 	let mut engine = LayoutEngine::with_executor(
@@ -281,26 +280,26 @@ fn render_preview(args: LaunchOptions) -> Result<()> {
 		bottom: 24.0,
 		theme: args.theme.unwrap_or_default(),
 	};
-	let index = renderer.render(
-		&snapshot,
-		&view,
-		&[],
-		&target.create_view(&Default::default()),
-	)?;
-	renderer.wait(Some(index))?;
+	let target_view = target.create_view(&Default::default());
+	let render = |renderer: &mut Renderer, snapshot: &_| {
+		let index = renderer.render_with_stylesheet(
+			snapshot,
+			&view,
+			&[],
+			&[],
+			&target_view,
+			args.options.stylesheet.clone(),
+		)?;
+		renderer.wait(Some(index))
+	};
+	render(&mut renderer, &snapshot)?;
 	// The first frame publishes the actual physical sizes, including DPI
 	// and explicit HTML dimensions. Export the settled vector raster.
 	images.wait();
 	if snapshot.images.entries != images.snapshot.entries {
 		snapshot =
 			engine.layout_with_images(&doc, &args.options, &images.snapshot);
-		let index = renderer.render(
-			&snapshot,
-			&view,
-			&[],
-			&target.create_view(&Default::default()),
-		)?;
-		renderer.wait(Some(index))?;
+		render(&mut renderer, &snapshot)?;
 	}
 	let output = args.output.as_ref().unwrap();
 	save_preview(&renderer, &target, output)?;

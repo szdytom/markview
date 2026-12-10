@@ -417,7 +417,8 @@ pub struct LayoutSnapshot {
 
 impl LayoutSnapshot {
 	/// The furthest this snapshot scrolls, keeping its last visible line at the
-	/// top. A centered picture that still fits has no scrollable tail.
+	/// top and the final overflow gutter reachable. A centered picture that
+	/// still fits has no scrollable tail.
 	pub fn scroll_limit(&self, viewport: f32) -> f32 {
 		if self.centered && self.height <= viewport {
 			return 0.0;
@@ -439,9 +440,13 @@ impl LayoutSnapshot {
 				block.rect(cluster.command, cluster.rect)
 			})
 			.max_by(|a, b| a.y.total_cmp(&b.y));
-		last_line.map_or(block.y.max(bottom), |rect| {
+		let line_limit = last_line.map_or(block.y.max(bottom), |rect| {
 			block.y + rect.y + (rect.h - viewport).max(0.0)
-		})
+		});
+		if viewport < SCROLLBAR_GUTTER {
+			return line_limit;
+		}
+		line_limit.max(block.overflow_bottom(viewport) - viewport)
 	}
 	/// The document y a typed anchor should scroll to, once it has been laid
 	/// out. A prefix snapshot only answers for anchors it already contains.

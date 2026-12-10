@@ -556,6 +556,517 @@ fn overflow_thumb_hover_repaints_without_thickening() {
 }
 
 #[test]
+fn tall_overflows_can_be_dragged_before_their_bottom_is_visible() {
+	let cell = "UnbreakableIdentifier".repeat(8);
+	let table = format!(
+		"| Column | Second |\n| --- | --- |\n{}",
+		format!("| {cell} | {cell} |\n").repeat(60)
+	);
+	let code = format!("```text\n{}```", format!("{cell}\n").repeat(60));
+	let formula = format!(
+		"$$\n\\begin{{aligned}}\n{}x\n\\end{{aligned}}\n$$",
+		format!("{}x \\\\\n", "x+".repeat(30)).repeat(45)
+	);
+	for (kind, source) in [("table", table), ("code", code), ("math", formula)]
+	{
+		let (mut app, _) = reader(&source, 240.0);
+		let viewport = app.view_geometry();
+		let bottom = viewport.height - viewport.bottom;
+		let snapshot = &app.readers.session.display.snapshot;
+		assert_eq!(snapshot.math_errors, 0, "{kind}");
+		let (block, placed) = snapshot
+			.blocks
+			.iter()
+			.enumerate()
+			.find(|(_, block)| !block.layout.overflow.is_empty())
+			.unwrap_or_else(|| panic!("{kind} must overflow"));
+		let content = placed.overflow_rect(0).unwrap();
+		let end = placed.y + content.y + content.h;
+		assert!(end > app.viewport() + 40.0, "{kind} must be tall");
+		let pinned = app.overflow_scrollbar(block, 0).unwrap();
+		assert_eq!(pinned.track.y + pinned.track.h, bottom, "{kind}");
+		let y = pinned.track.y + pinned.track.h / 2.0;
+		app.interaction.pointer.move_to((pinned.thumb.x + 1.0, y));
+		assert!(app.begin_scrollbar_drag(), "{kind}");
+		app.interaction
+			.pointer
+			.move_to((pinned.track.x + pinned.track.w, y));
+		app.drag_scrollbar();
+		assert_eq!(
+			app.readers.session.display.horizontal[&(block, 0)],
+			pinned.max_scroll(),
+			"{kind}"
+		);
+		assert_eq!(app.readers.session.scrolling.offset, 0.0, "{kind}");
+		assert!(
+			app.overflow_scrollbar_at(pinned.thumb.x, bottom + 1.0)
+				.is_none()
+		);
+
+		app.readers.session.scrolling.offset = end - app.viewport() + 40.0;
+		let in_gutter = app.overflow_scrollbar(block, 0).unwrap();
+		assert!((in_gutter.track.y - (bottom - 40.0)).abs() < 0.01, "{kind}");
+		assert!(in_gutter.thumb.x > pinned.thumb.x, "{kind}");
+		assert!(app.overflow_scrollbar_at(pinned.thumb.x, y).is_none());
+	}
+}
+
+fn linked_table_with_a_sticky_scrollbar()
+-> (App<StubProxy>, (f32, f32), (f32, f32)) {
+	let row =
+		format!("| [Jump](#destination) | {} |\n", "unbreakable".repeat(9));
+	let source = format!(
+		"| Link | Value |\n| --- | --- |\n{}\n## Destination\n\nTail.\n",
+		row.repeat(55)
+	);
+	let (mut app, _) = reader(&source, 240.0);
+	let bar = app.overflow_scrollbar(0, 0).unwrap();
+	let y = bar.thumb.y + bar.thumb.h / 2.0;
+	let placed = &app.readers.session.display.snapshot.blocks[0];
+	let links: Vec<_> = placed.links().map(|(_, rect)| rect).collect();
+	let link = links[links.len() / 2];
+	let x = bar.track.x - placed.overflow_rect(0).unwrap().x
+		+ link.x
+		+ link.w / 2.0;
+	app.readers.session.scrolling.offset =
+		placed.y + link.y + link.h / 2.0 + app.view_geometry().top - y;
+	assert!(app.overflow_scrollbar_at(x, y).unwrap().2.on_thumb(x, y));
+	let link_under = |x, y| {
+		app.document_interaction()
+			.link(markview_interaction::Point::new(x, y))
+			== Some("#destination")
+	};
+	assert!(link_under(x, y));
+	let exposed_y = (200..y as i32 - 12)
+		.map(|row| row as f32)
+		.find(|&row| link_under(x, row))
+		.unwrap();
+	(app, (x, y), (x, exposed_y))
+}
+
+#[test]
+fn the_pinned_scrollbar_stops_above_find() {
+	let (mut app, _, _) = linked_table_with_a_sticky_scrollbar();
+	app.readers.session.path = Some(PathBuf::from("wide-table.md"));
+	app.open_search();
+	assert!(app.readers.session.search.open);
+	let bar = app.overflow_scrollbar(0, 0).unwrap();
+	let bottom = app.dimensions().1 - crate::app::search::HEIGHT;
+	assert_eq!(bar.track.y + bar.track.h, bottom);
+	let x = bar.thumb.x + bar.thumb.w / 2.0;
+	for (y, hits) in
+		[(bottom - 0.5, true), (bottom, false), (bottom + 0.5, false)]
+	{
+		app.interaction.pointer.move_to((x, y));
+		app.pointer_pressed();
+		let captured = app.interaction.pointer.scrollbar().is_some();
+		app.pointer_released();
+		assert_eq!(captured, hits, "pointer y={y}, Find begins at {bottom}");
+	}
+}
+
+#[test]
+fn direct_touch_does_not_activate_a_link_under_the_sticky_scrollbar() {
+	let (mut app, covered, exposed) = linked_table_with_a_sticky_scrollbar();
+	let start = app.readers.session.scrolling.offset;
+	send_reader_touch(&mut app, 1, TouchPhase::Started, covered);
+	let covered_hold = app.gestures.preview_deadline();
+	send_reader_touch(&mut app, 1, TouchPhase::Ended, covered);
+	let covered_jump = app.readers.session.jump_origin.take();
+	app.readers.session.scrolling.offset = start;
+	send_reader_touch(&mut app, 2, TouchPhase::Started, exposed);
+	send_reader_touch(&mut app, 2, TouchPhase::Ended, exposed);
+	assert!(app.readers.session.jump_origin.is_some(), "exposed link");
+	assert_eq!((covered_jump, covered_hold), (None, None), "covered link");
+}
+
+fn send_reader_touch(
+	app: &mut App<StubProxy>,
+	id: u64,
+	phase: TouchPhase,
+	(x, y): (f32, f32),
+) {
+	app.handle_touch(Touch {
+		device_id: DeviceId::from_raw(0),
+		id,
+		phase,
+		force: None,
+		location: PhysicalPosition::new(f64::from(x), f64::from(y)),
+	});
+}
+
+#[test]
+fn touch_hold_cancels_if_the_sticky_scrollbar_moves_over_the_link() {
+	for open_find in [false, true] {
+		let (mut app, (x, y), _) = linked_table_with_a_sticky_scrollbar();
+		let inset_delta = super::super::search::bottom(true) - app.bottom();
+		let point = (x, y - inset_delta);
+		app.readers.session.scrolling.offset += inset_delta;
+		app.readers.session.path = Some(PathBuf::from("wide-table.md"));
+		let key = |app: &App<StubProxy>| {
+			let context = app.document_interaction();
+			let link = context
+				.link_ref(markview_interaction::Point::new(point.0, point.1))
+				.unwrap();
+			(context.revision, link.block, link.id)
+		};
+		let original_link = key(&app);
+		assert!(app.overflow_scrollbar_at(point.0, point.1).is_none());
+		send_reader_touch(&mut app, 1, TouchPhase::Started, point);
+		let due = app
+			.gestures
+			.preview_deadline()
+			.expect("exposed link arms a hold");
+		if open_find {
+			app.open_search();
+			assert!(app.overflow_scrollbar_at(point.0, point.1).is_some());
+			assert_eq!(app.gestures.preview_deadline(), Some(due));
+			assert_eq!(key(&app), original_link);
+		}
+		let start = Instant::now();
+		app.preview_tick(due);
+		while app.preview.tracking()
+			&& app.preview.floating().is_none()
+			&& start.elapsed() < Duration::from_secs(2)
+		{
+			std::thread::sleep(Duration::from_millis(1));
+			app.preview_tick(due + start.elapsed());
+		}
+		assert_eq!(
+			app.preview.floating().is_some(),
+			!open_find,
+			"Find open: {open_find}"
+		);
+	}
+}
+
+#[test]
+fn middle_click_does_not_activate_a_link_under_the_sticky_scrollbar() {
+	let (mut app, covered, exposed) = linked_table_with_a_sticky_scrollbar();
+	let middle_press = |app: &mut App<StubProxy>, point| {
+		app.interaction.pointer.move_to(point);
+		app.handle_window_event(
+			&StubLoop,
+			WindowId::from_raw(0),
+			WindowEvent::MouseInput {
+				device_id: DeviceId::from_raw(0),
+				button: MouseButton::Middle,
+				state: ElementState::Pressed,
+			},
+		);
+		app.readers.session.jump_origin.take()
+	};
+	let covered_jump = middle_press(&mut app, covered);
+	assert!(middle_press(&mut app, exposed).is_some(), "exposed link");
+	assert_eq!(covered_jump, None, "covered link");
+}
+
+#[test]
+fn reloading_a_scrollbar_theme_leaves_the_following_link_clickable() {
+	use markview_interaction::Point;
+	use markview_layout::style::Stylesheet;
+
+	let (mut app, _) = reader(
+		"$$\n\\rule{40em}{2em}\n$$\n\n[Following](https://example.test)\n",
+		240.0,
+	);
+	let snapshot = &app.readers.session.display.snapshot;
+	assert_eq!(snapshot.math_errors, 0);
+	let overflow = snapshot.blocks[0].overflow_rect(0).unwrap();
+	let grid_end = snapshot.blocks[0].y + overflow.y + overflow.h;
+	let (mut link, _) = snapshot.blocks[1]
+		.links()
+		.next()
+		.map(|(link, rect)| (rect, link))
+		.unwrap();
+	link.y += snapshot.blocks[1].y;
+	let distance = link.y - grid_end;
+	assert!((8.0..61.0).contains(&distance));
+	let link = app.view_geometry().window_rect(link);
+	let point = Point::new(link.x + link.w / 2.0, link.y + 1.0);
+	let span =
+		|app: &App<StubProxy>| app.document_interaction().snapshot.blocks[1].y;
+	let before = span(&app);
+	assert!(app.link_target_at(point.x, point.y).is_some());
+	let sheet = Stylesheet::parse(
+		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness=64",
+	).unwrap();
+	app.preferences.values.stylesheet = Arc::new(sheet);
+	assert_eq!(span(&app), before);
+	assert!(app.document_interaction().link_ref(point).is_some());
+	assert!(app.link_target_at(point.x, point.y).is_some());
+	assert!(app.overflow_scrollbar_at(point.x, point.y).is_none());
+}
+
+#[test]
+fn a_touch_swipe_on_a_pinned_gutter_pans_the_wide_block() {
+	use markview_interaction::Point;
+	use markview_layout::style::Stylesheet;
+
+	let row = format!("| Label | {} |\n", "Unbreakable".repeat(40));
+	let source = format!(
+		"# Contents target\n\n| Label | Value |\n| --- | --- |\n{}",
+		row.repeat(40)
+	);
+	let (mut app, document) = reader(&source, 360.0);
+	let stylesheet = Arc::new(Stylesheet::parse(
+		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\ngutter=180\noverflow_thickness=8",
+	).unwrap());
+	app.preferences.values.stylesheet = stylesheet.clone();
+	app.readers.session.display.snapshot = LayoutEngine::new().layout(
+		&document,
+		&LayoutOptions {
+			width: 360.0,
+			stylesheet,
+			..app.options()
+		},
+	);
+	let index = app.readers.session.display.snapshot.blocks.len() - 1;
+	let block = &app.readers.session.display.snapshot.blocks[index];
+	let overflow = block.overflow_rect(0).expect("the table overflows");
+	let content_end = block.y + overflow.y + overflow.h;
+	app.readers.session.scrolling.offset = content_end - app.viewport() + 40.0;
+	let bar = app.overflow_scrollbar(index, 0).unwrap();
+	let thumb = bar.bars().1;
+	let x = thumb.x + thumb.w / 2.0;
+	let point = (x, thumb.y + thumb.h / 2.0);
+	assert!(app.view_geometry().clip().contains(point.0, point.1));
+	assert!(app.overflow_scrollbar_at(point.0, point.1).is_some());
+	assert!(
+		app.document_interaction()
+			.overflow_at(Point::new(point.0, point.1))
+			.is_none()
+	);
+	let content_bottom =
+		app.view_geometry().top + content_end - app.view_geometry().scroll;
+	for (id, y) in [(1, content_bottom - 5.0), (2, point.1)] {
+		app.readers.session.display.horizontal.remove(&(index, 0));
+		send_reader_touch(&mut app, id, TouchPhase::Started, (x, y));
+		send_reader_touch(&mut app, id, TouchPhase::Moved, (x - 100.0, y));
+		send_reader_touch(&mut app, id, TouchPhase::Ended, (x - 100.0, y));
+		let offset = app
+			.readers
+			.session
+			.display
+			.horizontal
+			.get(&(index, 0))
+			.copied()
+			.unwrap_or_default();
+		assert!(
+			offset > 0.0 && !app.interaction.overlays.outline.open(),
+			"touch {id}, horizontal offset {offset}, outline open {}",
+			app.interaction.overlays.outline.open()
+		);
+	}
+}
+
+#[test]
+fn a_large_gutter_keeps_the_sticky_bar_visible_in_a_short_viewport() {
+	use markview_interaction::{DocumentInteraction, Horizontal, Point};
+	use markview_layout::{scene::Viewport, style::Stylesheet};
+
+	let stylesheet = Arc::new(Stylesheet::parse(
+		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness=6\ngutter=180",
+	).unwrap());
+	let line = format!("{}\n", "identifier_".repeat(60));
+	let source = format!("```text\n{}```\n", line.repeat(40));
+	let (app, document) = reader(&source, 240.0);
+	let snapshot = LayoutEngine::new().layout(
+		&document,
+		&LayoutOptions {
+			width: 240.0,
+			stylesheet: stylesheet.clone(),
+			..app.options()
+		},
+	);
+	let viewport = Viewport {
+		width: 300.0,
+		height: 96.0,
+		left: 20.0,
+		top: 16.0,
+		bottom: 8.0,
+		scroll: 130.0,
+	};
+	let context = DocumentInteraction {
+		snapshot: &snapshot,
+		viewport,
+		horizontal: &Horizontal::new(),
+		revision: 1,
+	};
+	let metrics = stylesheet.overflow_scrollbar_metrics();
+	let bar = context.overflow_bar(0, 0, metrics).unwrap();
+	let painted = bar.bars().0;
+	let mid = Point::new(painted.x + painted.w / 2.0, viewport.top + 36.0);
+	let mid_hit = context.overflow_bar_at(mid, metrics).is_some();
+	assert!(
+		painted.intersect(viewport.clip()).is_some() && !mid_hit,
+		"painted {painted:?}, mid-viewport hit {mid_hit}"
+	);
+	let thumb = bar.bars().1;
+	let pin = Point::new(thumb.x + thumb.w / 2.0, thumb.y + thumb.h / 2.0);
+	assert!(context.overflow_bar_at(pin, metrics).is_some());
+
+	let end = DocumentInteraction {
+		viewport: Viewport {
+			scroll: snapshot.scroll_limit(viewport.clip().h),
+			..viewport
+		},
+		..context
+	};
+	let placed = &snapshot.blocks[0];
+	let last_y = placed.clusters().last().unwrap().2.y;
+	let (_, _, mut last_line) = placed
+		.clusters()
+		.find(|(_, _, rect)| rect.y == last_y)
+		.unwrap();
+	last_line.y += placed.y;
+	let clip = end.viewport.clip();
+	let thumb = end.overflow_bar(0, 0, metrics).unwrap().bars().1;
+	assert!(
+		clip.intersect(end.viewport.window_rect(last_line))
+			.is_some()
+			&& clip.intersect(thumb) == Some(thumb),
+		"End must expose both the last code line and its scrollbar: {clip:?}, {thumb:?}"
+	);
+}
+
+#[test]
+fn a_tall_final_formula_can_scroll_to_its_horizontal_scrollbar_gutter() {
+	use crate::layout::Draw;
+
+	let (mut app, _) = reader("$$\n\\rule{40em}{60em}\n$$\n", 240.0);
+	let viewport = app.view_geometry();
+	let snapshot = &app.readers.session.display.snapshot;
+	assert_eq!(snapshot.math_errors, 0);
+	let block = &snapshot.blocks[0];
+	let overflow = block.overflow_rect(0).unwrap();
+	assert!(overflow.h > viewport.clip().h);
+	let cap = snapshot.scroll_limit(viewport.clip().h);
+	let (ink_x, ink_y, ink_width, ink_height) = block
+		.draws()
+		.find_map(|(_, draw, [dx, dy])| match draw {
+			Draw::Math { x, y, math, .. } => Some((
+				x + dx,
+				block.y + y + dy,
+				math.width,
+				math.ascent + math.descent,
+			)),
+			_ => None,
+		})
+		.expect("a display rule paints a full rectangle");
+	app.readers.session.scrolling.offset = cap;
+	let viewport = app.view_geometry();
+	let ink_rect = crate::layout::Rect {
+		x: ink_x,
+		y: ink_y,
+		w: ink_width,
+		h: ink_height,
+	};
+	let ink = viewport.window_rect(ink_rect);
+	let painted = app.overflow_scrollbar(0, 0).unwrap().bars().0;
+	assert!(
+		painted.intersect(ink).is_none()
+			&& painted.intersect(viewport.clip()) == Some(painted),
+		"at maximum vertical scroll the rule and track must both be visible: {ink:?}, {painted:?}"
+	);
+
+	let snapshot = &app.readers.session.display.snapshot;
+	let metrics = app
+		.preferences
+		.values
+		.stylesheet
+		.overflow_scrollbar_metrics();
+	for height in [7.0, 8.0, 16.0] {
+		let tiny = markview_layout::scene::Viewport {
+			bottom: viewport.height - viewport.top - height,
+			scroll: snapshot.scroll_limit(height),
+			..viewport
+		};
+		let ink = tiny.window_rect(ink_rect);
+		let edge = (ink.x + 20.0, ink.y + ink.h - 0.25);
+		let painted = snapshot.blocks[0]
+			.overflow_scrollbar(0, tiny, 0.0, metrics, true)
+			.unwrap()
+			.bars()
+			.0;
+		assert!(
+			tiny.clip().contains(edge.0, edge.1)
+				&& !painted.contains(edge.0, edge.1),
+			"the bottom ink must be uncovered at {height}px: {ink:?}, {painted:?}"
+		);
+	}
+}
+
+#[test]
+fn an_extra_thick_sticky_scrollbar_leaves_content_visible() {
+	use markview_interaction::{DocumentInteraction, Horizontal, Point};
+	use markview_layout::{scene::Viewport, style::Stylesheet};
+
+	let line = format!("{}\n", "wide_line_".repeat(60));
+	let source = format!(
+		"{}\n```\n{}```\n",
+		"Preamble.\n\n".repeat(3),
+		line.repeat(30)
+	);
+	let (app, doc) = reader(&source, 240.0);
+	let mut observations = Vec::new();
+	for (thickness, height, inset) in [
+		(8, 120.0, 30.0),
+		(100, 120.0, 30.0),
+		(80, 72.0, 12.0),
+		(80, 72.0, -4.0),
+	] {
+		let stylesheet = Arc::new(Stylesheet::parse(&format!(
+			"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness={thickness}",
+		)).unwrap());
+		let snapshot = LayoutEngine::new().layout(
+			&doc,
+			&LayoutOptions {
+				width: 240.0,
+				stylesheet: stylesheet.clone(),
+				..app.options()
+			},
+		);
+		let index = snapshot.blocks.len() - 1;
+		let block = &snapshot.blocks[index];
+		let content_top = block.y + block.overflow_rect(0).unwrap().y;
+		let scroll = content_top - inset;
+		assert!(scroll >= 0.0);
+		let viewport = Viewport {
+			width: 300.0,
+			height: height + 24.0,
+			left: 20.0,
+			top: 16.0,
+			bottom: 8.0,
+			scroll,
+		};
+		let context = DocumentInteraction {
+			snapshot: &snapshot,
+			viewport,
+			horizontal: &Horizontal::new(),
+			revision: 1,
+		};
+		let metrics = stylesheet.overflow_scrollbar_metrics();
+		let bar = context.overflow_bar(index, 0, metrics).unwrap();
+		let painted = bar.bars().1;
+		let thumb = Point::new(
+			painted.x + painted.w / 2.0,
+			painted.y + painted.h / 2.0,
+		);
+		let visible = painted.intersect(viewport.clip());
+		let draggable = context.overflow_bar_at(thumb, metrics).is_some();
+		observations.push((height, visible.map(|rect| rect.h), draggable));
+	}
+	assert!(
+		observations
+			.iter()
+			.all(|&(height, h, draggable)| h.is_some_and(|h| h < height)
+				&& draggable),
+		"the thumb must remain reachable without covering the viewport: {observations:?}"
+	);
+}
+
+#[test]
 fn scrollbar_visibility_keeps_the_window_edge_cursor_current() {
 	// Only the Linux frame resizes through the client area, so only it hands
 	// the edge back as a cursor.
@@ -3206,6 +3717,111 @@ fn code_buttons(app: &mut App<StubProxy>) -> Vec<super::super::Button> {
 			)
 		})
 		.collect()
+}
+
+#[test]
+fn a_touch_on_the_pinned_scrollbar_does_not_capture_copy_code() {
+	let line = format!("{}\n", "very_wide_line_".repeat(60));
+	let source = format!(
+		"{}\n```text\n{}```\n",
+		"Preamble.\n\n".repeat(40),
+		line.repeat(40)
+	);
+	let (mut app, _) = reader(&source, 240.0);
+	let snapshot = &app.readers.session.display.snapshot;
+	let index = snapshot.blocks.len() - 1;
+	let block = &snapshot.blocks[index];
+	let code_y = block.y + block.codeblock_rect(0).unwrap().y;
+	app.readers.session.scrolling.offset = code_y - app.viewport() + 38.0;
+	let max = app.overflow_scrollbar(index, 0).unwrap().max_scroll();
+	app.readers
+		.session
+		.display
+		.horizontal
+		.insert((index, 0), max);
+	let thumb = app.overflow_scrollbar(index, 0).unwrap().bars().1;
+	let buttons = code_buttons(&mut app);
+	assert_eq!(buttons.len(), 1);
+	let point = (thumb.x + thumb.w / 2.0, thumb.y + thumb.h / 2.0);
+	let layout = super::super::widgets::layout(&buttons);
+	assert!(layout.hit(point).is_none());
+	assert_eq!(layout.hit_touch(point, 44.0).unwrap().id, buttons[0].id);
+	assert!(app.overflow_scrollbar_at(point.0, point.1).is_some());
+	send_reader_touch(&mut app, 1, TouchPhase::Started, point);
+	let captured = app.interaction.widgets.captured;
+	send_reader_touch(&mut app, 1, TouchPhase::Ended, point);
+	assert_eq!(captured, None, "the painted thumb owns the touch");
+	assert!(app.status.message().is_empty());
+
+	let copy = buttons[0].rect;
+	let point = (copy.x + copy.w / 2.0, copy.y + copy.h / 2.0);
+	send_reader_touch(&mut app, 2, TouchPhase::Started, point);
+	assert_eq!(app.interaction.widgets.captured, Some(buttons[0].id));
+	send_reader_touch(&mut app, 2, TouchPhase::Cancelled, point);
+}
+
+#[test]
+fn a_copy_button_does_not_cover_the_pinned_scrollbar_thumb() {
+	let line = format!("{}\n", "very_wide_line_".repeat(60));
+	let source = format!(
+		"{}\n```text\n{}```\n",
+		"Preamble.\n\n".repeat(40),
+		line.repeat(40)
+	);
+	let (mut app, _) = reader(&source, 240.0);
+	let snapshot = &app.readers.session.display.snapshot;
+	let index = snapshot.blocks.len() - 1;
+	let block = &snapshot.blocks[index];
+	let mut code = block.codeblock_rect(0).expect("the final code block");
+	code.y += block.y;
+	let code_top = code.y;
+	app.preferences.values.codeblock_copy = true;
+	app.readers.session.scrolling.offset = code_top - 8.0;
+	assert_eq!(code_buttons(&mut app).len(), 1);
+	app.readers.session.scrolling.offset = code.y - app.viewport() + 28.5;
+	let bar = app.overflow_scrollbar(index, 0).unwrap();
+	let max = bar.max_scroll();
+	app.readers
+		.session
+		.display
+		.horizontal
+		.insert((index, 0), max);
+	let bar = app.overflow_scrollbar(index, 0).unwrap();
+	let point = (
+		bar.thumb.x + bar.thumb.w / 2.0,
+		bar.thumb.y + bar.thumb.h / 2.0,
+	);
+	let code = app.view_geometry().window_rect(code);
+	let copy_rect = crate::layout::Rect {
+		x: code.x + code.w - 28.0,
+		w: 28.0,
+		h: 28.0,
+		..code
+	};
+	assert!(copy_rect.contains(point.0, point.1));
+	for copy_enabled in [false, true] {
+		app.preferences.values.codeblock_copy = copy_enabled;
+		app.readers
+			.session
+			.display
+			.horizontal
+			.insert((index, 0), max);
+		app.interaction.pointer.move_to(point);
+		app.pointer_pressed();
+		assert!(
+			app.interaction.pointer.scrollbar().is_some(),
+			"copy enabled: {copy_enabled}"
+		);
+		app.pointer_moved(PhysicalPosition::new(
+			f64::from(point.0 - 80.0),
+			f64::from(point.1),
+		));
+		assert!(app.readers.session.display.horizontal[&(index, 0)] < max);
+		app.pointer_released();
+	}
+	// Scrolling back to the top of the block restores its copy control.
+	app.readers.session.scrolling.offset = code_top - 8.0;
+	assert_eq!(code_buttons(&mut app).len(), 1);
 }
 
 #[test]

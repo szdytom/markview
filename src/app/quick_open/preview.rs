@@ -1,6 +1,6 @@
 //! Background document layout for the selected file.
 use super::*;
-use crate::app::document_view::FloatingDocument;
+use crate::app::document_view::{FloatingDocument, FrameStyle};
 use crate::app::preview::{
 	Observed,
 	work::{Content, Destination, Worker},
@@ -46,18 +46,21 @@ impl Preview {
 		body: Rect,
 		picture: bool,
 	) {
-		let metrics = self
-			.request
-			.as_ref()
-			.map(|r| r.options.stylesheet.scrollbar_metrics())
-			.unwrap_or_default();
+		let mut frame = FrameStyle {
+			picture,
+			..Default::default()
+		};
+		if let Some(request) = &self.request {
+			let stylesheet = &request.options.stylesheet;
+			frame.metrics = stylesheet.scrollbar_metrics();
+			frame.overflow_metrics = stylesheet.overflow_scrollbar_metrics();
+		}
 		self.pending = false;
 		let previous = self.document.take().or_else(|| self.reflow.take());
 		self.document = snapshot.map(|mut snapshot| {
 			// The picker paints one background for the entire preview column.
 			snapshot.document_box = None;
-			let mut doc =
-				FloatingDocument::picker(snapshot, body, metrics, picture);
+			let mut doc = FloatingDocument::picker(snapshot, body, frame);
 			if let Some(old) = previous.filter(|old| {
 				old.snapshot.content_id == doc.snapshot.content_id
 			}) {

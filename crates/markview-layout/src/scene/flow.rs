@@ -2,13 +2,21 @@
 #[cfg(test)]
 mod proptests;
 
-use super::{BlockLayout, Draw, PlacedBlock, Rect};
+use super::{
+	BlockLayout, Draw, PlacedBlock, Rect, SCROLLBAR_GUTTER, Scrollbar,
+	ScrollbarMetrics, Viewport,
+};
 use markview_document::FieldId;
 use std::{
 	collections::{BTreeMap, HashMap},
 	ops::Range,
 	sync::Arc,
 };
+
+/// Keep large themed bars from occupying the part of the block being read.
+fn interactive_overflow_band(band: f32, viewport: f32) -> f32 {
+	band.min(viewport * 0.5)
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Scene(Arc<SceneData>);
@@ -1046,6 +1054,69 @@ impl PlacedBlock {
 		})
 	}
 
+	pub(super) fn overflow_bottom(&self, viewport: f32) -> f32 {
+		self.layout
+			.overflow
+			.iter()
+			.enumerate()
+			.filter_map(|(index, overflow)| {
+				self.overflow_rect(index).map(|rect| {
+					self.y
+						+ rect.y
+						+ rect.h
+						+ interactive_overflow_band(overflow.gutter, viewport)
+				})
+			})
+			.fold(0.0, f32::max)
+	}
+
+	/// A horizontal bar in window coordinates, pinned to the viewport bottom
+	/// while the block extends below it. Static renders use the block's gutter.
+	pub fn overflow_scrollbar(
+		&self,
+		index: usize,
+		viewport: Viewport,
+		offset: f32,
+		metrics: ScrollbarMetrics,
+		sticky: bool,
+	) -> Option<Scrollbar> {
+		let item = self.layout.overflow.get(index)?;
+		let mut rect = self.overflow_rect(index)?;
+		rect.x += viewport.left;
+		// Keep the local fraction by translating the block before its bar.
+		rect.y += viewport.top + self.y - viewport.scroll;
+		let clip = viewport.clip();
+		let mut track = Rect {
+			y: rect.y + rect.h,
+			h: if sticky {
+				// The committed layout bounds the track during stylesheet reflow.
+				interactive_overflow_band(item.gutter, clip.h)
+			} else {
+				metrics.overflow_band(item.gutter)
+			},
+			..rect
+		};
+		let bottom = clip.y + clip.h;
+		if sticky && clip.h >= SCROLLBAR_GUTTER && track.y + track.h > bottom {
+			let visible = bottom - rect.y.max(clip.y);
+			let band = track.h.min(metrics.overflow_band(SCROLLBAR_GUTTER));
+			let h = band.min((visible * 0.5).max(SCROLLBAR_GUTTER));
+			let limit = bottom - h;
+			if limit >= rect.y {
+				// A custom gutter only reserves space at the end of the block.
+				track.y = (track.y + (track.h - h) * 0.5).min(limit);
+				track.h = h;
+			}
+		}
+		Scrollbar::horizontal(
+			track,
+			offset,
+			item.content_width,
+			rect.w,
+			metrics,
+		)
+	}
+
 	pub fn rect(&self, command: usize, mut rect: Rect) -> Option<Rect> {
 		let [x, y] = self.command_offset(command)?;
 		rect.x += x;
@@ -1086,6 +1157,14 @@ impl FlowIndex {
 }
 
 impl super::LayoutSnapshot {
+	/// The document edge needed to expose every visible horizontal scrollbar.
+	pub fn overflow_bottom(&self) -> f32 {
+		self.blocks
+			.iter()
+			.map(|block| block.overflow_bottom(f32::INFINITY))
+			.fold(0.0, f32::max)
+	}
+
 	pub fn flattened(&self) -> Self {
 		let mut snapshot = self.clone();
 		for block in &mut snapshot.blocks {

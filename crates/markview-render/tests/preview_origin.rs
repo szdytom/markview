@@ -420,12 +420,16 @@ fn independent_document_scenes_paint_selection_and_hover_inside_their_clips()
 		)?;
 		let plain = renderer.read_pixels(&texture)?;
 		scenes[0].interaction = Some(SceneInteraction {
+			overflow_metrics:
+				markview_layout::scene::ScrollbarMetrics::OVERFLOW,
 			selection: Some(selection),
 			revision: document.revision().get(),
 			hovered_link: None,
 			held_overflow: None,
 		});
 		scenes[1].interaction = Some(SceneInteraction {
+			overflow_metrics:
+				markview_layout::scene::ScrollbarMetrics::OVERFLOW,
 			selection: None,
 			revision: document.revision().get(),
 			hovered_link: Some(link),

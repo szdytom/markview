@@ -61,6 +61,95 @@ fn image(dir: &Path, name: &str, color: [u8; 4]) {
 		.save(dir.join(name))
 		.unwrap();
 }
+
+#[test]
+fn paper_png_draws_a_scrollbar_thicker_than_its_gutter() {
+	let dir = markview_test_support::TestDir::new();
+	let style = dir.path().join("scrollbar.mvss.toml");
+	let output = dir.path().join("table.png");
+	std::fs::write(&style, "format_version=3\nversion=1\ntargets=['pdf']\n[[rule]]\nwhen=['scrollbar']\ngutter=0\noverflow_thickness=20\ntrack='#FF00FF'\nthumb='#FF00FF'\n").unwrap();
+	let source = format!(
+		"| ID | Value |\n| --- | --- |\n| A | {} |\n\n{}",
+		"UnbreakableValue".repeat(32),
+		"Paragraph after the table.\n\n".repeat(8),
+	);
+	success(run(
+		&[
+			"--format",
+			"png",
+			"--offline",
+			"--output",
+			output.to_str().unwrap(),
+			"--style-file",
+			style.to_str().unwrap(),
+		],
+		&source,
+	));
+	let png = image::open(&output).unwrap().into_rgba8();
+	assert!(
+		png.rows()
+			.filter(|row| {
+				row.clone().any(|pixel| pixel.0 == [255, 0, 255, 255])
+			})
+			.count()
+			>= 20
+	);
+}
+
+#[test]
+fn render_png_keeps_horizontal_scrollbars_in_their_gutter() {
+	let dir = markview_test_support::TestDir::new();
+	let source = dir.path().join("table.md");
+	let output = dir.path().join("table.png");
+	let fonts = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join("crates/markview-layout/tests/fonts");
+	let row = format!("| A | {} |\n", "UnbreakableValue".repeat(16));
+	let render = |rows| {
+		std::fs::write(
+			&source,
+			format!("| ID | Value |\n| --- | --- |\n{}", row.repeat(rows)),
+		)
+		.unwrap();
+		let result = Command::new(env!("CARGO_BIN_EXE_markview"))
+			.arg("render")
+			.arg(&source)
+			.arg("--output")
+			.arg(&output)
+			.arg("--fonts")
+			.arg(&fonts)
+			.args([
+				"--offline",
+				"--ignore-system-fonts",
+				"--style",
+				"light",
+				"--width",
+				"360",
+				"--height",
+				"250",
+				"--column",
+				"240",
+			])
+			.output()
+			.unwrap();
+		assert!(
+			result.status.success(),
+			"{}",
+			String::from_utf8_lossy(&result.stderr)
+		);
+		let image = image::open(&output).unwrap().into_rgba8();
+		image.rows().any(|row| {
+			row.filter(|pixel| pixel.0 == [93, 108, 128, 255]).count() >= 12
+		})
+	};
+	assert!(
+		render(1),
+		"the scrollbar must render in the short table's gutter"
+	);
+	assert!(
+		!render(35),
+		"the scrollbar must stay below the clipped table"
+	);
+}
 #[test]
 fn stdin_pdf_keeps_all_text_pagination_and_relative_images() {
 	let dir = markview_test_support::TestDir::new();

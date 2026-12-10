@@ -47,9 +47,7 @@ impl<P: super::super::SendEvent> App<P> {
 			}
 			return None;
 		}
-		let hover = floating
-			.view()
-			.hover(Point::new(x, y), floating.state.captured());
+		let hover = floating.state.hover_at(&floating.view(), Point::new(x, y));
 		let cursor = hover.cursor;
 		let hover_changed = hover != floating.state.hover;
 		floating.state.hover = hover;

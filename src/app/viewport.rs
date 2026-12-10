@@ -199,8 +199,7 @@ impl<P: super::SendEvent> App<P> {
 	}
 
 	/// The horizontal scrollbar of one overflowing block, in window
-	/// coordinates. The bar sits in the gutter the layout reserved below the
-	/// block's content.
+	/// coordinates.
 	pub(super) fn overflow_scrollbar(
 		&self,
 		block: usize,

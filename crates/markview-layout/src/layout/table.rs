@@ -316,18 +316,29 @@ impl BlockContext<'_> {
 				});
 			}
 		}
-		let mut height = grid_height;
+		let overflowing = total > width + 0.5;
+		let gutter = if overflowing {
+			opts.stylesheet.scrollbar_gutter()
+		} else {
+			0.0
+		};
+		let mut height = grid_height + gutter;
 		let overflow_end = out.draws.len();
 		if let Some(caption) = &table.caption {
 			self.shaper.appearance =
 				opts.stylesheet.text(&table_appearance, Condition::Caption);
 			let size = opts.font_size * self.shaper.appearance.size;
 			let gap = size * 0.6;
+			let caption_top = if opts.stylesheet.media().is_pdf() {
+				grid_height
+			} else {
+				height
+			};
 			let h = self.rich(
 				Some(owner),
 				caption,
 				x,
-				y + grid_height + gap,
+				y + caption_top + gap,
 				width,
 				size,
 				false,
@@ -337,10 +348,9 @@ impl BlockContext<'_> {
 				opts,
 				out,
 			);
-			height = grid_height + gap + h;
+			height += gap + h;
 		}
-		if total > width + 0.5 {
-			let gutter = opts.stylesheet.scrollbar_gutter();
+		if overflowing {
 			out.truncate_overflow(overflow_start);
 			out.overflow.push(Overflow {
 				rect: Rect {
@@ -353,7 +363,6 @@ impl BlockContext<'_> {
 				commands: start_draws..overflow_end,
 				gutter,
 			});
-			height += gutter;
 		}
 		self.shaper.appearance = table_appearance;
 		height

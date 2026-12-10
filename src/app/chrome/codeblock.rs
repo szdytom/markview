@@ -2,6 +2,34 @@
 use super::{Button, Chrome, components, icons};
 use crate::layout::{Draw, Rect};
 use crate::state::{Command, DocumentCommand};
+use markview_layout::scene::{PlacedBlock, ScrollbarMetrics, Viewport};
+
+fn code_button_visible(
+	block: &PlacedBlock,
+	viewport: Viewport,
+	metrics: ScrollbarMetrics,
+	clip: Rect,
+	rect: Rect,
+) -> bool {
+	if rect.x < clip.x
+		|| rect.y < clip.y
+		|| rect.x + rect.w > clip.x + clip.w
+		|| rect.y + rect.h > clip.y + clip.h
+	{
+		return false;
+	}
+	let block_y = viewport.top + block.y - viewport.scroll;
+	!(0..block.layout.overflow.len()).any(|index| {
+		let Some(bar) =
+			block.overflow_scrollbar(index, viewport, 0.0, metrics, true)
+		else {
+			return false;
+		};
+		let bounds = block.overflow_rect(index).unwrap();
+		bar.track.y < block_y + bounds.y + bounds.h
+			&& bar.track.intersect(rect).is_some()
+	})
+}
 
 impl Chrome<'_> {
 	pub(super) fn codeblock_buttons(&self) -> Vec<Button> {
@@ -28,6 +56,16 @@ impl Chrome<'_> {
 		let left =
 			inset + ((self.frame.width - inset - snapshot.width) / 2.).max(20.);
 		let scroll = self.session.doc.scrolling.offset;
+		let viewport = Viewport {
+			width: self.frame.width,
+			height: self.frame.height,
+			left,
+			top: clip.y,
+			bottom: self.frame.height - clip.y - clip.h,
+			scroll,
+		};
+		let metrics =
+			self.settings.model.stylesheet.overflow_scrollbar_metrics();
 		let mut buttons = Vec::new();
 		let start = snapshot
 			.blocks
@@ -49,11 +87,7 @@ impl Chrome<'_> {
 					w: 28.,
 					h: 28.,
 				};
-				if rect.x < clip.x
-					|| rect.y < clip.y
-					|| rect.x + rect.w > clip.x + clip.w
-					|| rect.y + rect.h > clip.y + clip.h
-				{
+				if !code_button_visible(block, viewport, metrics, clip, rect) {
 					continue;
 				}
 				let mut button = components::button(

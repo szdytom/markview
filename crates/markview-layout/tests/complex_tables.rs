@@ -108,6 +108,97 @@ fn options() -> LayoutOptions {
 }
 
 #[test]
+fn the_scrollbar_leaves_a_wide_table_caption_visible() {
+	use markview_layout::{scene::Viewport, style::Stylesheet};
+	let BlockKind::Table(mut table) = table() else {
+		unreachable!()
+	};
+	table.groups[1].rows[0].cells[0] =
+		cell(&"wideword".repeat(100), CellKind::Data, 1, 1);
+	let document = DocumentBuilder::new(DocumentRevision::new(1))
+		.finish(vec![make(BlockKind::Table(table), Vec::new())]);
+	let stylesheet = Arc::new(Stylesheet::parse(
+		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness=6\ngutter=180",
+	).unwrap());
+	let options = LayoutOptions {
+		stylesheet,
+		..options()
+	};
+	let snapshot = LayoutEngine::new().layout(&document, &options);
+	let block = &snapshot.blocks[0];
+	let grid = block.overflow_rect(0).expect("the grid overflows");
+	let caption = block
+		.layout
+		.text
+		.iter()
+		.find(|node| node.text.as_str() == "Coverage")
+		.unwrap();
+	let cluster = caption.clusters.iter().next().unwrap();
+	let caption = block.rect(cluster.command, cluster.rect).unwrap();
+	let viewport = Viewport {
+		width: options.width,
+		height: 72.0,
+		left: 0.0,
+		top: 0.0,
+		bottom: 0.0,
+		scroll: block.y + grid.y + grid.h - 20.0,
+	};
+	let metrics = options.stylesheet.overflow_scrollbar_metrics();
+	let document_caption = markview_layout::scene::Rect {
+		y: caption.y + block.y,
+		..caption
+	};
+	let caption = viewport.window_rect(document_caption);
+	let natural = block
+		.overflow_scrollbar(0, viewport, 0.0, metrics, false)
+		.unwrap()
+		.bars()
+		.0;
+	assert!(natural.intersect(caption).is_none());
+	let track = block
+		.overflow_scrollbar(0, viewport, 0.0, metrics, true)
+		.unwrap()
+		.bars()
+		.0;
+	assert!(track.intersect(viewport.clip()).is_some());
+	assert!(
+		track.intersect(caption).is_none(),
+		"track {track:?}, caption {caption:?}"
+	);
+	let end = Viewport {
+		scroll: snapshot.scroll_limit(viewport.height),
+		..viewport
+	};
+	let caption = end.window_rect(document_caption);
+	assert!(end.clip().contains(caption.x, caption.y));
+	assert!(
+		end.clip()
+			.contains(caption.x + caption.w, caption.y + caption.h)
+	);
+
+	let pdf_caption = |gutter| {
+		let sheet = Stylesheet::parse(&format!(
+			"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness=6\ngutter={gutter}",
+		)).unwrap().for_media(markview_layout::style::MediaContext::native(markview_layout::style::StyleTarget::Pdf));
+		let options = LayoutOptions {
+			stylesheet: Arc::new(sheet),
+			..options.clone()
+		};
+		let print = LayoutEngine::new().layout(&document, &options);
+		let block = &print.blocks[0];
+		let caption = block
+			.layout
+			.text
+			.iter()
+			.find(|node| node.text.as_str() == "Coverage")
+			.unwrap();
+		let cluster = caption.clusters.iter().next().unwrap();
+		block.rect(cluster.command, cluster.rect).unwrap().y
+	};
+	assert_eq!(pdf_caption(180), pdf_caption(0));
+}
+
+#[test]
 fn overlapping_rowspans_share_height_in_the_middle_row() {
 	use markview_layout::{
 		scene::{Draw, PlacedBlock},

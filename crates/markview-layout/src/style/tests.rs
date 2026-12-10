@@ -1522,6 +1522,34 @@ fn the_print_sheet_survives_a_merge_over_the_reader_sheet() {
 }
 
 #[test]
+fn painting_a_thinner_thumb_reuses_the_reader_layout_when_its_grab_band_fits() {
+	let sheet = |thickness| {
+		Stylesheet::parse(&format!(
+		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\ngutter=8\noverflow_thickness={thickness}",
+	)).unwrap()
+	};
+	let (thin, regular, thick) = (sheet(4), sheet(6), sheet(12));
+	assert_eq!(thin.scrollbar_gutter(), regular.scrollbar_gutter());
+	assert_ne!(
+		thin.overflow_scrollbar_metrics(),
+		regular.overflow_scrollbar_metrics()
+	);
+	assert_eq!(thin.layout_key(), regular.layout_key());
+	assert_ne!(regular.layout_key(), thick.layout_key());
+}
+
+#[test]
+fn scrollbar_thickness_does_not_expand_pdf_layout_gutters() {
+	let stylesheet = Stylesheet::parse(
+		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\ngutter=8\noverflow_thickness=64",
+	).unwrap();
+	let print = stylesheet.for_media(MediaContext::native(StyleTarget::Pdf));
+	assert_eq!(stylesheet.scrollbar_gutter(), 64.0);
+	assert_eq!(print.scrollbar_gutter(), 8.0);
+	assert_ne!(stylesheet.layout_key(), print.layout_key());
+}
+
+#[test]
 fn targets_are_an_optional_nonempty_set_of_known_destinations() {
 	let prefix = "format_version=3\nversion=1\n";
 	for (declaration, expected) in [

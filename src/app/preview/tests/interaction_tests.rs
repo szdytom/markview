@@ -58,6 +58,241 @@ fn content_point(app: &App<Proxy>) -> Point {
 	Point::new(body.x + body.w / 2.0, body.y + 5.0)
 }
 
+fn render_popup_scene(
+	renderer: &mut crate::render::Renderer,
+	scene: &crate::render::DocumentScene<'_>,
+) -> anyhow::Result<image::RgbaImage> {
+	let view = crate::render::View {
+		width: 1200,
+		height: 800,
+		scale: 1.0,
+		scroll: 0.0,
+		left: 0.0,
+		top: 0.0,
+		bottom: 0.0,
+		theme: crate::render::Theme::Light,
+		horizontal: &Default::default(),
+		selection: None,
+		revision: 0,
+		hovered_link: None,
+		held_overflow: None,
+	};
+	crate::test_support::render_goldens::capture_scenes(
+		renderer,
+		&LayoutSnapshot::default(),
+		&view,
+		&[],
+		std::slice::from_ref(scene),
+	)
+}
+
+#[test]
+fn a_fitted_preview_keeps_its_final_wide_formula_clear_of_the_scrollbar()
+-> anyhow::Result<()> {
+	use crate::render::{Renderer, Theme};
+
+	let app = note_app(
+		"Read[^n].\n\n[^n]:\n\n    $$\n    \\rule{40em}{1em}\n    $$\n",
+	);
+	let floating = app.preview.floating().unwrap();
+	let document = floating.view();
+	assert_eq!(document.max_scroll(), 0.0);
+	assert_eq!(floating.snapshot.math_errors, 0);
+	assert!(
+		floating
+			.snapshot
+			.blocks
+			.iter()
+			.any(|block| !block.layout.overflow.is_empty())
+	);
+	let mut scene = floating.scene(floating.body(), Theme::Light);
+	let mut renderer = pollster::block_on(Renderer::new(None))?;
+	renderer.set_stylesheet(app.preferences.values.stylesheet.clone());
+	let interactive = render_popup_scene(&mut renderer, &scene)?;
+	scene.interaction = None;
+	let static_scene = render_popup_scene(&mut renderer, &scene)?;
+	assert!(
+		static_scene.pixels().any(|pixel| pixel[0] < 90),
+		"visible formula stroke"
+	);
+	assert!(
+		static_scene
+			.pixels()
+			.zip(interactive.pixels())
+			.all(|(plain, active)| plain[0] >= 90 || plain == active),
+		"the sticky bar must leave the formula stroke visible"
+	);
+	Ok(())
+}
+
+#[test]
+fn the_painted_footnote_thumb_remains_draggable_during_theme_reflow()
+-> anyhow::Result<()> {
+	use crate::render::{Renderer, Theme};
+	use markview_layout::style::Stylesheet;
+	use std::sync::Arc;
+
+	let mut app = note_app(
+		"Read[^n].\n\n[^n]:\n\n    $$\n    \\rule{40em}{60em}\n    $$\n",
+	);
+	let original = app.preview.floating().unwrap().snapshot.presentation_key;
+	let mut stylesheet = (*app.preferences.values.stylesheet).clone();
+	stylesheet.merge(&Stylesheet::parse(
+		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\nthumb_hover='#FF00FF'\noverflow_thickness=32",
+	)?);
+	app.preferences.values.stylesheet = Arc::new(stylesheet);
+	app.refresh_open_preview();
+	let floating = app.preview.floating().expect("old note remains displayed");
+	assert_eq!(floating.snapshot.presentation_key, original);
+	let body = floating.body();
+	let mut renderer = pollster::block_on(Renderer::new(None))?;
+	renderer.set_stylesheet(app.preferences.values.stylesheet.clone());
+	let frame =
+		render_popup_scene(&mut renderer, &floating.scene(body, Theme::Light))?;
+	let view = floating.view();
+	let (block, overflow) = floating
+		.snapshot
+		.blocks
+		.iter()
+		.enumerate()
+		.find_map(|(block, placed)| {
+			(!placed.layout.overflow.is_empty()).then_some((block, 0))
+		})
+		.expect("wide footnote");
+	let thumb = view.window_rect(
+		view.context
+			.overflow_bar(
+				block,
+				overflow,
+				markview_layout::scene::ScrollbarMetrics::OVERFLOW,
+			)
+			.unwrap()
+			.thumb,
+	);
+	let x = (thumb.x + thumb.w / 2.0).ceil() as u32;
+	let y = (body.y.ceil() as u32..(body.y + body.h).floor() as u32)
+		.find(|&y| frame.get_pixel(x, y).0 == [255, 0, 255, 255])
+		.expect("the sticky thumb is visible");
+	let point = Point::new(x as f32 + 0.5, y as f32 + 0.5);
+	assert!(app.preview_input(ViewInput::Press {
+		point,
+		modifiers: Default::default(),
+		at: Instant::now(),
+	}));
+	app.preview_input(ViewInput::Move(Point::new(point.x + 40.0, point.y)));
+	let floating = app.preview.floating().unwrap();
+	assert!(
+		floating.state.held_overflow().is_some(),
+		"the painted thumb must capture a press"
+	);
+	assert!(floating.horizontal.values().any(|offset| *offset > 0.0));
+	Ok(())
+}
+
+#[test]
+fn an_open_preview_repaints_a_thinner_thumb_within_the_same_gutter()
+-> anyhow::Result<()> {
+	use crate::render::{Renderer, Theme};
+	use markview_layout::style::Stylesheet;
+	use std::sync::Arc;
+
+	let app = note_app(
+		"Read[^n].\n\n[^n]:\n\n    $$\n    \\rule{40em}{60em}\n    $$\n",
+	);
+	let floating = app.preview.floating().unwrap();
+	let body = floating.body();
+	let scene = floating.scene(body, Theme::Light);
+	let current = scene.interaction.unwrap().overflow_metrics.thickness;
+	let mut renderer = pollster::block_on(Renderer::new(None))?;
+	for thickness in [current, 4.0] {
+		let stylesheet = Stylesheet::parse(&format!(
+			"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\noverflow_thickness={thickness}",
+		))?;
+		renderer.set_stylesheet(Arc::new(stylesheet));
+		let frame = render_popup_scene(&mut renderer, &scene)?;
+		let rows = frame
+			.rows()
+			.filter(|row| {
+				row.clone().any(|pixel| pixel.0 == [255, 0, 255, 255])
+			})
+			.count();
+		assert_eq!(
+			rows, thickness as usize,
+			"the displayed preview uses the paint-only edit"
+		);
+	}
+	Ok(())
+}
+
+#[test]
+fn a_fractional_preview_only_paints_draggable_scrollbars() -> anyhow::Result<()>
+{
+	use crate::render::{Renderer, Theme};
+	use markview_layout::style::Stylesheet;
+	use std::sync::Arc;
+
+	let app = note_app(
+		"Read[^n].\n\n[^n]:\n\n    $$\n    \\rule{40em}{60em}\n    $$\n",
+	);
+	let note = &app.preview.floating().unwrap().snapshot;
+	let mut renderer = pollster::block_on(Renderer::new(None))?;
+	renderer.set_stylesheet(Arc::new(Stylesheet::parse(
+		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\nthumb_hover='#FF00FF'",
+	)?));
+	let mut cases = Vec::new();
+	for height in [7.75, 8.0, 15.75, 16.0, 80.55] {
+		let mut view =
+			super::super::super::document_view::FloatingDocument::picker(
+				note.clone(),
+				crate::layout::Rect {
+					x: 40.0,
+					y: 40.0,
+					w: note.width,
+					h: height,
+				},
+				Default::default(),
+			);
+		view.scroll.jump_to(100.0);
+		assert_eq!(view.body().h, height);
+		assert!(
+			view.snapshot
+				.blocks
+				.iter()
+				.any(|block| !block.layout.overflow.is_empty())
+		);
+		let body = view.body();
+		let scene = view.scene(body, Theme::Light);
+		let frame = render_popup_scene(&mut renderer, &scene)?;
+		let thumb = (body.y as u32..(body.y + height).floor() as u32)
+			.flat_map(|y| {
+				(body.x as u32..(body.x + body.w) as u32).map(move |x| (x, y))
+			})
+			.find(|&(x, y)| frame.get_pixel(x, y).0 == [255, 0, 255, 255]);
+		let Some((x, y)) = thumb else { continue };
+		let point = Point::new(x as f32 + 0.5, y as f32 + 0.5);
+		view.input(ViewInput::Press {
+			point,
+			modifiers: Default::default(),
+			at: Instant::now(),
+		});
+		view.input(ViewInput::Move(Point::new(point.x + 40.0, point.y)));
+		cases.push((
+			height,
+			view.state.held_overflow().is_some()
+				&& view.horizontal.values().any(|offset| *offset > 0.0),
+		));
+	}
+	assert!(
+		cases.contains(&(16.0, true)),
+		"regular preview control: {cases:?}"
+	);
+	assert!(
+		cases.iter().all(|&(_, dragged)| dragged),
+		"visible thumbs: {cases:?}"
+	);
+	Ok(())
+}
+
 #[test]
 fn popup_cursor_and_hover_survive_frame_refreshes_over_background_content() {
 	use markview_interaction::Cursor;

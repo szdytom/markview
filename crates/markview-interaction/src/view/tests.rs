@@ -191,6 +191,74 @@ fn horizontal_scrollbars_use_the_same_capture_machine() {
 }
 
 #[test]
+fn dragging_a_sticky_scrollbar_keeps_the_cursor_off_covered_text() {
+	let mut snapshot = fixture(0.0, 160.0);
+	snapshot.height = 60.0;
+	let horizontal = Horizontal::new();
+	let view = DocumentView::embedded(
+		&snapshot,
+		Rect {
+			h: 14.0,
+			..bounds()
+		},
+		1.0,
+		0.0,
+		&horizontal,
+		1,
+	);
+	let press_at = Point::new(122.0, 209.0);
+	let move_to = Point::new(123.0, 209.0);
+	assert!(view.context.contains_text(view.local(move_to)));
+	let mut state = ViewState::default();
+	press(&mut state, &view, press_at);
+	assert_eq!(state.held_overflow(), Some((0, 0)));
+	let update = event(&mut state, &view, ViewInput::Move(move_to));
+	assert!(
+		matches!(update.action, Some(ViewAction::HorizontalTo { offset, .. }) if offset > 0.0)
+	);
+	assert_eq!(state.hover.cursor, crate::Cursor::Default);
+}
+
+#[test]
+fn a_scrollbar_that_moves_under_a_press_blocks_embedded_link_and_image_release()
+{
+	let mut snapshot = fixture(0.0, 160.0);
+	snapshot.height = 60.0;
+	let horizontal = Horizontal::new();
+	let view =
+		DocumentView::embedded(&snapshot, bounds(), 1.0, 0.0, &horizontal, 1);
+	let clipped = DocumentView::embedded(
+		&snapshot,
+		Rect {
+			h: 14.0,
+			..bounds()
+		},
+		1.0,
+		0.0,
+		&horizontal,
+		1,
+	);
+	let mut covered = Vec::new();
+	for point in [Point::new(124.0, 209.0), Point::new(162.0, 209.0)] {
+		let mut state = ViewState::default();
+		press(&mut state, &view, point);
+		let exposed = event(&mut state, &view, ViewInput::Release(point));
+		assert!(matches!(
+			exposed.action,
+			Some(ViewAction::Link(_) | ViewAction::Image { .. })
+		));
+		assert!(clipped.bar_at(point, ScrollbarMetrics::default()).is_some());
+		let mut state = ViewState::default();
+		press(&mut state, &view, point);
+		covered.push(
+			event(&mut state, &clipped, ViewInput::Release(point)).action,
+		);
+		assert!(!state.captured());
+	}
+	assert!(covered.iter().all(Option::is_none), "{covered:?}");
+}
+
+#[test]
 fn dragging_selection_outside_autoscrolls_and_release_stops_it() {
 	let snapshot = snapshot();
 	let horizontal = Horizontal::new();

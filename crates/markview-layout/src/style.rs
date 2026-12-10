@@ -388,9 +388,15 @@ impl Stylesheet {
 	/// Space an overflowing block reserves below its content for its
 	/// horizontal scrollbar.
 	pub fn scrollbar_gutter(&self) -> f32 {
-		self.rule(Condition::Scrollbar)
+		let gutter = self
+			.rule(Condition::Scrollbar)
 			.gutter
-			.unwrap_or(SCROLLBAR_GUTTER)
+			.unwrap_or(SCROLLBAR_GUTTER);
+		if self.media.is_pdf() {
+			gutter
+		} else {
+			self.overflow_scrollbar_metrics().overflow_band(gutter)
+		}
 	}
 	/// Extra indent the theme adds to a list, in base-size units. Ordered lists
 	/// use the `enum` condition, so a theme can inset the two kinds independently.
@@ -731,7 +737,19 @@ impl Stylesheet {
 	}
 	/// Colors are resolved by the renderer; only geometry-affecting declarations invalidate layout.
 	pub fn layout_key(&self) -> u64 {
-		let mut s = format!("{:?}", self.cjk_type);
+		let overflow_hit_band = if self.media.is_pdf() {
+			SCROLLBAR_GUTTER
+		} else {
+			self.overflow_scrollbar_metrics()
+				.overflow_band(SCROLLBAR_GUTTER)
+		};
+		let mut s = format!(
+			"{:?}:{:?}:{:?}:{}",
+			self.cjk_type,
+			self.scrollbar_gutter(),
+			overflow_hit_band,
+			self.media.is_pdf(),
+		);
 		if self.has_child_rules() {
 			s.push_str("child-positions");
 		}

@@ -717,6 +717,132 @@ fn worker_latest_request_wins_after_cancellation() {
 }
 
 #[test]
+fn find_keeps_the_thumb_visible_over_matching_text() -> anyhow::Result<()> {
+	use crate::render::{Renderer, View};
+	let (mut h, matched) = search_match_under_pinned_thumb(40, 1.0)?;
+	let geometry = h.app.view_geometry();
+	let slot = geometry.window_rect(matched);
+	let bar = h.app.overflow_scrollbar(0, 0).unwrap();
+	let thumb = bar
+		.bars()
+		.1
+		.intersect(slot)
+		.expect("the thumb covers the match");
+	let x = (thumb.x + thumb.w / 2.0).floor() as u32;
+	let y = (thumb.y + thumb.h / 2.0).floor() as u32;
+	let highlights = h.app.draw_search_highlights();
+	let overlay = h.app.draw_chrome();
+	let session = &h.app.readers.session;
+	let view = View {
+		width: geometry.width as u32,
+		height: geometry.height as u32,
+		scale: 1.0,
+		scroll: geometry.scroll,
+		left: geometry.left,
+		top: geometry.top,
+		bottom: geometry.bottom,
+		theme: h.app.preferences.values.theme,
+		horizontal: &session.display.horizontal,
+		selection: None,
+		revision: 1,
+		hovered_link: None,
+		held_overflow: None,
+	};
+	let mut renderer = pollster::block_on(Renderer::new(None))?;
+	renderer.set_stylesheet(h.app.preferences.values.stylesheet.clone());
+	let capture = |renderer: &mut Renderer,
+	               highlights: &[Draw],
+	               overlay: &[Draw]|
+	 -> anyhow::Result<_> {
+		let target = renderer.offscreen(view.width, view.height);
+		let submitted = renderer.render_document_scenes_with_highlights(
+			&session.display.snapshot,
+			&view,
+			highlights,
+			overlay,
+			&[],
+			&target.create_view(&Default::default()),
+		)?;
+		renderer.wait(Some(submitted))?;
+		let path = h.dir.path().join("highlight.png");
+		renderer.save_png(&target, &path)?;
+		Ok(image::open(path)?.into_rgba8())
+	};
+	let color = [255, 0, 255, 255];
+	let control = capture(&mut renderer, &[], &[])?;
+	assert_eq!(control.get_pixel(x, y).0, color);
+	let frame = capture(&mut renderer, &highlights, &overlay)?;
+	assert_eq!(frame.get_pixel(x, y).0, color);
+	Ok(())
+}
+
+#[test]
+fn find_next_moves_the_match_clear_of_the_pinned_scrollbar()
+-> anyhow::Result<()> {
+	for (thickness, size) in [(40, 1.0), (400, 9.0)] {
+		let (mut h, matched) =
+			search_match_under_pinned_thumb(thickness, size)?;
+		if size > 1.0 {
+			let height = h.app.viewport();
+			assert!((height * 0.25..height * 0.5).contains(&matched.h));
+		}
+		h.app.navigate_search(false);
+		let visible = h.app.view_geometry().window_rect(matched);
+		let bar = h.app.overflow_scrollbar(0, 0).unwrap().bars().0;
+		assert!(
+			bar.intersect(visible).is_none(),
+			"match {visible:?}, bar {bar:?}"
+		);
+		let clip = h.app.view_geometry().clip();
+		assert!(clip.contains(visible.x, visible.y));
+		assert!(clip.contains(visible.x + visible.w, visible.y + visible.h));
+	}
+	Ok(())
+}
+
+fn search_match_under_pinned_thumb(
+	thickness: u32,
+	size: f32,
+) -> anyhow::Result<(Harness, Rect)> {
+	use markview_layout::style::Stylesheet;
+	let row = format!("{}\n", "widecode_".repeat(100));
+	let source = format!(
+		"```text\n{}needle {}{}```\n",
+		row.repeat(35),
+		row,
+		row.repeat(35)
+	);
+	let mut h = Harness::new(&source);
+	h.app.preferences.values.stylesheet = Arc::new(Stylesheet::parse(
+		&format!(
+			"format_version=3\nversion=1\n[[rule]]\nwhen=['code_block']\nsize={size}\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness={thickness}\nthumb='#FF00FF'\n[[rule]]\nwhen=['search']\nbackground='#00FF00'\n[[rule]]\nwhen=['search_current']\nbackground='#00FF00'",
+		),
+	)?);
+	let options = h.app.options();
+	let session = &mut h.app.readers.session;
+	session.display.snapshot = LayoutEngine::new()
+		.layout(session.document.as_ref().unwrap(), &options);
+	h.query("needle");
+	let session = &h.app.readers.session;
+	let snapshot = &session.display.snapshot;
+	let hit = &session.search.matches[0];
+	let selection = snapshot.search_selection(hit, 1).unwrap();
+	let matched =
+		snapshot.selection_rects(selection, &session.display.horizontal, 1)[0];
+	h.app.readers.session.scrolling.offset =
+		matched.y + matched.h - h.app.viewport() + 2.0;
+	let geometry = h.app.view_geometry();
+	let slot = geometry.window_rect(matched);
+	let track = h.app.overflow_scrollbar(0, 0).unwrap().bars().0;
+	assert!(geometry.clip().contains(slot.x, slot.y));
+	assert!(
+		track.contains(slot.x, slot.y)
+			&& track.contains(slot.x + slot.w, slot.y + slot.h)
+	);
+	Ok((h, matched))
+}
+
+#[test]
 fn search_states_match_rendering_baselines() -> anyhow::Result<()> {
 	use crate::{
 		lang::Lang,

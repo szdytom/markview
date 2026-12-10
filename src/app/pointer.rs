@@ -851,6 +851,9 @@ impl<P: super::SendEvent> App<P> {
 		px: f32,
 		py: f32,
 	) -> Option<LinkTarget> {
+		if self.overflow_scrollbar_at(px, py).is_some() {
+			return None;
+		}
 		self.document_interaction()
 			.link_ref(markview_interaction::Point::new(px, py))
 			.map(|link| link.target.clone())
@@ -928,18 +931,17 @@ impl<P: super::SendEvent> App<P> {
 			&& !self.interaction.overlays.modal_open()
 			&& !holding
 			&& !over_outline;
-		let document_hover = if idle {
-			self.document_interaction().hover(
-				markview_interaction::Point::new(
-					self.interaction.pointer.cursor().0,
-					self.interaction.pointer.cursor().1,
-				),
-				false,
-				true,
-			)
-		} else {
-			markview_interaction::Hover::default()
-		};
+		let (x, y) = self.interaction.pointer.cursor();
+		let document_hover =
+			if idle && self.overflow_scrollbar_at(x, y).is_none() {
+				self.document_interaction().hover(
+					markview_interaction::Point::new(x, y),
+					false,
+					true,
+				)
+			} else {
+				markview_interaction::Hover::default()
+			};
 		let cursor = self.hover_cursor(
 			document_hover.cursor,
 			document_hover.link.is_some(),
@@ -1024,11 +1026,12 @@ impl<P: super::SendEvent> App<P> {
 	/// The image under the cursor, named the way the viewer and the renderer
 	/// name textures.
 	pub(super) fn image_at_cursor(&self) -> Option<(String, ImagePlacement)> {
+		let (x, y) = self.interaction.pointer.cursor();
+		if self.overflow_scrollbar_at(x, y).is_some() {
+			return None;
+		}
 		self.document_interaction()
-			.image(markview_interaction::Point::new(
-				self.interaction.pointer.cursor().0,
-				self.interaction.pointer.cursor().1,
-			))
+			.image(markview_interaction::Point::new(x, y))
 			.map(|(src, placement, _)| (src.to_owned(), placement))
 	}
 

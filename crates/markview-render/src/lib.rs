@@ -11,7 +11,7 @@ use anyhow::Context;
 use anyhow::Result;
 use markview_layout::{
 	fonts::FontConfig,
-	scene::{Paint, Rect},
+	scene::{Paint, Rect, ScrollbarMetrics},
 	shaping::TextShaper,
 };
 pub use raster::RasterStats;
@@ -121,6 +121,8 @@ pub struct DocumentScene<'a> {
 #[derive(Clone, Copy)]
 pub struct SceneInteraction<'a> {
 	pub held_overflow: Option<(usize, usize)>,
+	/// The horizontal track metrics of the layout handling this scene's input.
+	pub overflow_metrics: ScrollbarMetrics,
 	pub selection: Option<markview_layout::text::TextSelection>,
 	pub revision: u64,
 	pub hovered_link: Option<markview_layout::scene::LinkRef<'a>>,
@@ -359,9 +361,21 @@ impl Renderer {
 		if self.raster.has_room() {
 			self.prewarming = true;
 			self.raster.begin_budget(budget);
-			self.prepare(snapshot, &ahead, &[], &[]);
+			self.prepare(
+				snapshot,
+				&ahead,
+				frame::FrameLayers::default(),
+				false,
+				None,
+			);
 			if view.scroll > 0.0 {
-				self.prepare(snapshot, &before, &[], &[]);
+				self.prepare(
+					snapshot,
+					&before,
+					frame::FrameLayers::default(),
+					false,
+					None,
+				);
 			}
 			self.prewarming = false;
 			glyph_more |= self.raster.finish_budget();
@@ -397,7 +411,13 @@ impl Renderer {
 		}
 		self.raster.reset_mask(&self.gpu.queue);
 		self.prewarming = true;
-		self.prepare(snapshot, view, &[], &[]);
+		self.prepare(
+			snapshot,
+			view,
+			frame::FrameLayers::default(),
+			false,
+			None,
+		);
 		self.prewarming = false;
 		self.repack_at = Some(now + REPACK_INTERVAL);
 		true

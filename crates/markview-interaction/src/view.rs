@@ -19,6 +19,7 @@ pub struct DocumentView<'a> {
 	origin: Point,
 	scale: f32,
 	scrollbar_track: Option<Rect>,
+	overflow_metrics: ScrollbarMetrics,
 }
 impl<'a> From<DocumentInteraction<'a>> for DocumentView<'a> {
 	fn from(context: DocumentInteraction<'a>) -> Self {
@@ -27,6 +28,7 @@ impl<'a> From<DocumentInteraction<'a>> for DocumentView<'a> {
 			origin: Point::default(),
 			scale: 1.0,
 			scrollbar_track: None,
+			overflow_metrics: ScrollbarMetrics::OVERFLOW,
 		}
 	}
 }
@@ -57,11 +59,16 @@ impl<'a> DocumentView<'a> {
 			origin: Point::new(rect.x, rect.y),
 			scale,
 			scrollbar_track: None,
+			overflow_metrics: ScrollbarMetrics::OVERFLOW,
 		}
 	}
 	/// Places the vertical track independently of the padded content viewport.
 	pub fn with_scrollbar_track(mut self, track: Rect) -> Self {
 		self.scrollbar_track = Some(track);
+		self
+	}
+	pub fn with_overflow_metrics(mut self, metrics: ScrollbarMetrics) -> Self {
+		self.overflow_metrics = metrics;
 		self
 	}
 	pub fn local(&self, point: Point) -> Point {
@@ -81,6 +88,10 @@ impl<'a> DocumentView<'a> {
 	pub fn bounds(&self) -> Rect {
 		self.window_rect(self.context.viewport.clip())
 	}
+	pub fn overflow_pan_target(&self, point: Point) -> Option<(usize, usize)> {
+		self.context
+			.overflow_pan_target(self.local(point), self.overflow_metrics)
+	}
 	pub fn contains(&self, point: Point) -> bool {
 		self.context.contains(self.local(point))
 			|| (self.max_scroll() > 0.0
@@ -89,17 +100,27 @@ impl<'a> DocumentView<'a> {
 					.is_some_and(|r| r.contains(point.x, point.y)))
 	}
 	pub fn link(&self, point: Point) -> Option<LinkTarget> {
-		self.context
-			.link_ref(self.local(point))
-			.map(|link| link.target.clone())
+		let point = self.local(point);
+		if self.overflow_bar_at(point).is_some() {
+			return None;
+		}
+		self.context.link_ref(point).map(|link| link.target.clone())
 	}
 	pub fn image(&self, point: Point) -> Option<(String, ImagePlacement)> {
+		let point = self.local(point);
+		if self.overflow_bar_at(point).is_some() {
+			return None;
+		}
 		self.context
-			.image(self.local(point))
+			.image(point)
 			.map(|(src, placement, _)| (src.to_owned(), placement))
 	}
 	pub fn hover(&self, point: Point, holding: bool) -> Hover {
-		self.context.hover(self.local(point), holding, true)
+		let point = self.local(point);
+		if !holding && self.overflow_bar_at(point).is_some() {
+			return Hover::default();
+		}
+		self.context.hover(point, holding, true)
 	}
 	/// Starts the shared selection machine on any host, including the main reader.
 	pub fn press_selection(&self, host: &mut impl Host, now: Instant) {
@@ -183,7 +204,7 @@ impl<'a> DocumentView<'a> {
 			return Some((bar, None));
 		}
 		let (block, overflow, local) =
-			self.context.overflow_bar_at(self.local(point), metrics)?;
+			self.overflow_bar_at(self.local(point))?;
 		let item =
 			&self.context.snapshot.blocks[block].layout.overflow[overflow];
 		let bar = Scrollbar::horizontal(
@@ -195,9 +216,15 @@ impl<'a> DocumentView<'a> {
 				.unwrap_or(0.0),
 			item.content_width,
 			item.rect.w,
-			metrics,
+			self.overflow_metrics,
 		)?;
 		Some((bar, Some((block, overflow))))
+	}
+	fn overflow_bar_at(
+		&self,
+		local: Point,
+	) -> Option<(usize, usize, Scrollbar)> {
+		self.context.overflow_bar_at(local, self.overflow_metrics)
 	}
 	pub fn vertical_scrollbar(
 		bounds: Rect,
@@ -317,6 +344,12 @@ impl ViewState {
 	pub fn scrollbar_captured(&self) -> bool {
 		self.bar.is_some()
 	}
+	pub fn hover_at(&self, view: &DocumentView<'_>, point: Point) -> Hover {
+		if self.scrollbar_captured() {
+			return Hover::default();
+		}
+		view.hover(point, self.captured())
+	}
 	pub fn selected_text(&self, view: &DocumentView<'_>) -> Option<String> {
 		let text = view.context.snapshot.extract_text(
 			self.selection.filter(|s| !s.is_empty())?,
@@ -420,7 +453,7 @@ impl ViewState {
 		}) {
 			self.image = None;
 		}
-		self.hover = view.hover(point, self.captured());
+		self.hover = self.hover_at(view, point);
 		ViewUpdate::handled(action)
 	}
 	fn release(&mut self, view: &DocumentView<'_>, point: Point) -> ViewUpdate {
