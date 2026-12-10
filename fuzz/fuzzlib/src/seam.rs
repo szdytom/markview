@@ -289,11 +289,8 @@ pub fn definition_scan(source: &str) -> DefinitionScan {
 	// hide every definition that follows the block — measured as a spurious
 	// "the parser invented a destination" on the `dialect` seed and its
 	// mutants.
-	let front_matter = front_matter_end(source);
-	let all: Vec<_> = lines(source)
-		.into_iter()
-		.filter(|(_, at)| front_matter.is_none_or(|end| *at >= end))
-		.collect();
+	let all = lines(source);
+	let all = &all[front_matter_body_line(&all)..];
 	for (index, (line, at)) in all.iter().enumerate() {
 		let (line, at) = (*line, *at);
 		let rest = line.trim_start_matches(' ');
@@ -595,32 +592,18 @@ pub fn normalize_label(label: &str) -> String {
 	out
 }
 
-/// The byte offset just past the line that closes the front matter `source`
-/// opens, or `None` when the document opens none.
-///
-/// The parser's rule: the first line is exactly `---`, and the closer is the
-/// next `---` line after at least one body line. A document whose only later
-/// `---` sits right below the opener holds no front matter.
-fn front_matter_end(source: &str) -> Option<usize> {
-	let all = lines(source);
-	if all.first().map(|(line, _)| *line) != Some("---") {
-		return None;
+/// The first Markdown line after a front matter block, or zero when there
+/// is no opener or closer.
+fn front_matter_body_line(lines: &[(&str, usize)]) -> usize {
+	let first = lines[0].0;
+	let delimiter = |line: &str| line.trim_end_matches([' ', '\t']) == "---";
+	if !delimiter(first.strip_prefix('\u{feff}').unwrap_or(first)) {
+		return 0;
 	}
-	all.iter()
-		.skip(2)
-		.find(|(line, _)| *line == "---")
-		.map(|(_, at)| {
-			at + 3
-				+ match source.as_bytes().get(at + 3) {
-					Some(b'\r') => {
-						1 + usize::from(
-							source.as_bytes().get(at + 4) == Some(&b'\n'),
-						)
-					}
-					Some(b'\n') => 1,
-					_ => 0,
-				}
-		})
+	lines[1..]
+		.iter()
+		.position(|(line, _)| delimiter(line))
+		.map_or(0, |closer| closer + 2)
 }
 
 /// Every line of `source` as `(content, byte offset)`, where a line ends at
@@ -1910,6 +1893,18 @@ mod tests {
 		assert_eq!(scan.definitions.len(), 1, "{:?}", scan.definitions);
 		assert_eq!(scan.definitions[0].label, "a");
 		assert!(scan.complete);
+	}
+
+	#[test]
+	fn only_definitions_outside_front_matter_are_found() {
+		for source in [
+			"\u{feff}--- \t\r\n[hidden]: /yaml\r\n---\t\r\n[a]: /body\r\n",
+			"---\n---\n[a]: /body\n\n---\n",
+		] {
+			let definitions = definition_lines(source);
+			assert_eq!(definitions.len(), 1);
+			assert_eq!(definitions[0].label, "a");
+		}
 	}
 
 	/// An opener without a closer holds no front matter: everything after it

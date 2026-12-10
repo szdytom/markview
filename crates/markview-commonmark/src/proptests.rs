@@ -285,11 +285,16 @@ proptest! {
 	#[test]
 	fn front_matter_keeps_verbatim_payload_without_interpreting_yaml(
 		values in prop::collection::vec(word(), 0..8), suffix in any::<bool>(), dialect in dialect(),
+		newline in prop::sample::select(vec!["\n", "\r\n", "\r"]),
+		opening_space in "[ \t]{0,3}", closing_space in "[ \t]{0,3}", bom in any::<bool>(),
 	) {
 		let mut lines = vec!["key: [not necessarily valid YAML".to_owned()];
 		lines.extend(values.into_iter().map(|value| format!("  - {value}")));
-		let payload = lines.join("\n");
-		let source = format!("---\n{payload}\n---{}", if suffix { "\n\nBody\n" } else { "" });
+		let payload = lines.join(newline);
+		let start = if bom { "\u{feff}" } else { "" };
+		let source: Arc<str> = format!("{start}---{opening_space}{newline}{payload}{newline}---{closing_space}{}",
+			if suffix { format!("{newline}{newline}Body{newline}") } else { String::new() }
+		).into();
 		let parsed = parse_with(source.clone(), dialect);
 		prop_assert_eq!(parsed.map.validate(&source, &parsed.document), Ok(()));
 		let BlockKind::FrontMatter { default_open, blocks } = parsed.blocks()[0].kind() else {
@@ -299,6 +304,11 @@ proptest! {
 		prop_assert_eq!(blocks.len(), 1);
 		prop_assert_eq!(blocks[0].kind(), &BlockKind::Code { language: "yaml".to_owned(), text: payload });
 		prop_assert_eq!(parsed.blocks().len(), 1 + usize::from(suffix));
+		for cut in 1..source.len() {
+			if let Some(prefix) = parse_prefix_with(&source, cut, dialect) {
+				same_prefix(&prefix, &parsed)?;
+			}
+		}
 	}
 
 	#[test]

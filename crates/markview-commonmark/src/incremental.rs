@@ -3,7 +3,9 @@
 //!
 //! Source positions belong to the [`MarkdownParse`]'s map, so reusing a block
 //! no longer shifts anything inside it: the map entries move instead.
-use super::{Anchors, Block, BlockKind, Dialect, MarkdownParse, plain_text};
+use super::{
+	Anchors, Block, BlockKind, Dialect, MarkdownParse, front_matter, plain_text,
+};
 use markview_document::{
 	BlockId, BlockSource, DocumentBuilder, DocumentRevision, SourceMap,
 	visit_blocks,
@@ -47,9 +49,12 @@ pub fn parse_incremental(
 	}
 	let changed = changed_range(&previous.source, &source);
 	let delta = source.len() as isize - previous.source.len() as isize;
-	let origin = group_start(&previous.source, changed.start);
-	let end_old =
-		line_end(&previous.source, group_end(&previous.source, changed.end));
+	let lines = line_ranges(&previous.source);
+	let origin = group_start(&previous.source, &lines, changed.start);
+	let end_old = line_end(
+		&previous.source,
+		group_end(&previous.source, &lines, changed.end),
+	);
 	let end = (end_old as isize + delta) as usize;
 	let first = ranges.partition_point(|range| range.end <= origin);
 	let last = ranges.partition_point(|range| range.start < end_old);
@@ -182,23 +187,22 @@ pub fn parse_prefix_with(
 	while !source.is_char_boundary(at) {
 		at -= 1;
 	}
-	let end = group_end(source, at);
+	let lines = line_ranges(source);
+	let end = group_end(source, &lines, at);
 	if end == 0 {
 		return None;
 	}
 	let end = line_end(source, end);
-	if unread_footnotes_affect_details(source, end) {
+	let body_start = front_matter_end(source, &lines).unwrap_or(0);
+	if end < body_start {
 		return None;
 	}
-	if let Some(close) = front_matter_close(source)
-		&& end < close
+	if unread_footnotes_affect_details(&source[body_start..], end - body_start)
+		|| ends_in_open_html(&source[body_start..end])
 	{
 		return None;
 	}
-	if ends_in_open_html(&source[..end]) {
-		return None;
-	}
-	let mut at = 0;
+	let mut at = body_start;
 	while let Some(open) = source[at..end].find("<svg") {
 		let open = at + open;
 		if let Some(len) = crate::html::svg_len(&source[open..]) {
@@ -210,7 +214,7 @@ pub fn parse_prefix_with(
 			at = open + 4;
 		}
 	}
-	let parsed = prefix_blocks(source, end, dialect)?;
+	let parsed = prefix_blocks(source, end, body_start, dialect)?;
 	let kept: Vec<&Block> = parsed
 		.document
 		.blocks()
@@ -285,16 +289,18 @@ fn unread_footnotes_affect_details(source: &str, end: usize) -> bool {
 fn prefix_blocks(
 	source: &str,
 	end: usize,
+	body_start: usize,
 	dialect: Dialect,
 ) -> Option<MarkdownParse> {
 	let bare = &source[..end];
-	if !bare.contains('[') {
+	let body = &source[body_start..end];
+	if !body.contains('[') {
 		return super::parse::parse_complete_prefix(bare.to_owned(), dialect);
 	}
-	if bare.contains("[^") && has_nested_footnote_definition(&source[end..]) {
+	if body.contains("[^") && has_nested_footnote_definition(&source[end..]) {
 		return None;
 	}
-	let definitions = missing_definitions(source, bare);
+	let definitions = missing_definitions(&source[body_start..], body);
 	if definitions.is_empty() {
 		return super::parse::parse_complete_prefix(bare.to_owned(), dialect);
 	}
@@ -527,14 +533,7 @@ fn is_leaf_line(line: &str) -> bool {
 		&& !list_marker(rest)
 		// Front matter is one block however many blank lines it holds, so
 		// the window this path cuts cannot contain it.
-		&& !delimiter_line(rest)
-}
-
-/// Whether a line is a bare `---`, which can only be a front-matter delimiter
-/// or a thematic break. Neither is a leaf block: front matter spans blank
-/// lines, and a break becomes a setext underline for the text above it.
-fn delimiter_line(line: &str) -> bool {
-	line.trim_end().len() == 3 && line.starts_with("---")
+		&& !front_matter::is_delimiter_line(rest)
 }
 
 /// A bullet or ordered list marker, which keeps its list open across blank
@@ -622,10 +621,9 @@ fn common_suffix(a: &[u8], b: &[u8]) -> usize {
 }
 
 /// The offset of the first line of the run of non-blank lines holding `at`.
-fn group_start(source: &str, at: usize) -> usize {
-	let lines = line_ranges(source);
-	let mut index = line_at(&lines, at.min(source.len()));
-	while index > 0 && !line_blank(&lines, source, index - 1) {
+fn group_start(source: &str, lines: &[Range<usize>], at: usize) -> usize {
+	let mut index = line_at(lines, at.min(source.len()));
+	while index > 0 && !line_blank(lines, source, index - 1) {
 		index -= 1;
 	}
 	lines[index].start
@@ -633,10 +631,9 @@ fn group_start(source: &str, at: usize) -> usize {
 
 /// The offset of the line end after the run of non-blank lines holding `at`,
 /// or the end of the source.
-fn group_end(source: &str, at: usize) -> usize {
-	let lines = line_ranges(source);
-	let mut index = line_at(&lines, at.min(source.len()));
-	while index + 1 < lines.len() && !line_blank(&lines, source, index + 1) {
+fn group_end(source: &str, lines: &[Range<usize>], at: usize) -> usize {
+	let mut index = line_at(lines, at.min(source.len()));
+	while index + 1 < lines.len() && !line_blank(lines, source, index + 1) {
 		index += 1;
 	}
 	lines[index].end
@@ -656,23 +653,19 @@ fn line_end(source: &str, end: usize) -> usize {
 	}
 }
 
-/// The offset just past the line that closes the front matter `source` opens,
-/// or `None` when the document opens none or never closes one. Comrak closes
-/// on the next line that is exactly `---` **after a body line**: it scans for
-/// the delimiter from the end of the opening line, so a `---` on the line right
-/// below the opener is body text, and a document whose only later `---` is that
-/// line holds no front matter at all. Without a closer, the opening line is an
-/// ordinary thematic break and a prefix may cut through it.
-fn front_matter_close(source: &str) -> Option<usize> {
-	let lines = line_ranges(source);
-	if lines.first().map(|range| &source[range.clone()]) != Some("---") {
+/// The offset after the front matter's closing line. Comrak accepts a BOM
+/// before the opener and closes on the first delimiter line below it.
+fn front_matter_end(source: &str, lines: &[Range<usize>]) -> Option<usize> {
+	let first = &source[lines[0].clone()];
+	if !front_matter::is_delimiter_line(
+		first.strip_prefix('\u{feff}').unwrap_or(first),
+	) {
 		return None;
 	}
-	lines
-		.into_iter()
-		.skip(2)
-		.find(|range| &source[range.clone()] == "---")
-		.map(|range| range.end)
+	lines[1..].iter().find_map(|range| {
+		front_matter::is_delimiter_line(&source[range.clone()])
+			.then(|| line_end(source, range.end))
+	})
 }
 
 /// Whether `source` ends inside a raw HTML construct that is still open.

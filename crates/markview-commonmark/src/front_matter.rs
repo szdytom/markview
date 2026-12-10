@@ -7,6 +7,11 @@
 
 /// The language the front-matter source is drawn and highlighted as.
 pub(crate) const LANGUAGE: &str = "yaml";
+pub(super) const DELIMITER: &str = "---";
+
+pub(super) fn is_delimiter_line(line: &str) -> bool {
+	line.trim_end_matches([' ', '\t']) == DELIMITER
+}
 
 /// What a front-matter block holds.
 pub(super) enum Content {
@@ -36,18 +41,12 @@ pub(super) fn parse(source: &str) -> Content {
 	}
 }
 
-/// The YAML between the delimiters, without the line ending the closing
-/// delimiter leaves behind. Comrak keeps both delimiter lines and closes on
-/// the first `---` line, so the body is what precedes it. A line that merely
-/// opens with `---` is content — `---extra` closes nothing — so the delimiter
-/// is matched the way comrak matched it, including a closing `---` that ends
-/// the file with no line ending after it.
+/// The YAML between the first and last lines of Comrak's front matter node.
 fn strip(source: &str) -> &str {
-	let body = source.split_once('\n').map_or("", |(_, rest)| rest);
-	body.match_indices("\n---")
-		.find(|(index, _)| {
-			// `None` is the end of the file, where comrak also closes.
-			matches!(body.as_bytes().get(index + 4), None | Some(b'\n' | b'\r'))
-		})
-		.map_or("", |(index, _)| &body[..index + 1])
+	let opening_end = source.find(['\r', '\n']).unwrap();
+	let body = &source[opening_end..];
+	let body = body.strip_prefix("\r\n").unwrap_or(&body[1..]);
+	body.trim_end_matches(['\r', '\n'])
+		.rsplit_once(['\r', '\n'])
+		.map_or("", |(yaml, _)| yaml)
 }

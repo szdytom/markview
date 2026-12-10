@@ -2055,7 +2055,7 @@ fn from_tree<'a>(
 	}
 }
 
-/// Reference definitions outside the literal math blocks recognized by Comrak.
+/// Reference definitions outside front matter and literal math blocks.
 fn document_definitions<'a>(
 	source: &str,
 	root: &'a AstNode<'a>,
@@ -2098,7 +2098,16 @@ fn document_definitions<'a>(
 		.collect();
 	math.sort_by_key(|(range, _)| range.start);
 	let mut definitions = String::new();
-	let mut start = 0;
+	let mut start = root.first_child().map_or(0, |node| {
+		let data = node.data.borrow();
+		match data.value {
+			NodeValue::FrontMatter(_) => lines
+				.get(data.sourcepos.end.line)
+				.copied()
+				.unwrap_or(source.len()),
+			_ => 0,
+		}
+	});
 	for (range, footnote) in math {
 		if start < range.start {
 			definitions.push_str(&incremental::definitions(
@@ -2126,7 +2135,8 @@ fn markdown_options(dialect: Dialect) -> Options<'static> {
 	// A document may open with `---` fenced YAML metadata. Comrak only splits
 	// it off: it hands the block back verbatim, delimiters included, and the
 	// YAML itself is read in `front_matter`.
-	options.extension.front_matter_delimiter = Some("---".into());
+	options.extension.front_matter_delimiter =
+		Some(front_matter::DELIMITER.into());
 	options.extension.strikethrough = true;
 	// Only the highlight dialect reads `==` as a mark; otherwise the source
 	// stays literal text.

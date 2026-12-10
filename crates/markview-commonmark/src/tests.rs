@@ -2454,39 +2454,63 @@ fn code_fence_mapping_skips_the_info_string() {
 
 #[test]
 fn a_prefix_never_cuts_through_front_matter() {
-	// The opening `---` is a delimiter, not a thematic break: until the
-	// closing delimiter arrives the document puts no block there at all.
-	let source: Arc<str> = Arc::from("---\n\n---");
-	assert!(parse_prefix(&source, 1).is_none());
-	assert!(parse_prefix(&source, 3).is_none());
-	let full = parse(source.as_ref());
-	let prefix = parse_prefix(&source, 5).expect("a prefix past the closer");
+	for source in ["---\n\n---", "\u{feff}--- \t\r\r---\t"] {
+		let source: Arc<str> = Arc::from(source);
+		let closer = source.rfind("---").unwrap();
+		assert!(parse_prefix(&source, 1).is_none());
+		assert!(parse_prefix(&source, closer - 2).is_none());
+		let full = parse(source.as_ref());
+		let prefix = parse_prefix(&source, closer + 1)
+			.expect("a prefix past the closer");
+		assert_blocks_match(&prefix, &full);
+	}
+}
+
+#[test]
+fn adjacent_front_matter_delimiters_leave_only_the_body() {
+	for source in [
+		"---\n---\n\n---\n",
+		"---\n---\n---\n",
+		"\u{feff}--- \t\r\n---\t\r\n---\r\n",
+	] {
+		let source: Arc<str> = Arc::from(source);
+		let full = parse(source.as_ref());
+		assert_eq!(full.blocks().len(), 1);
+		assert_eq!(full.blocks()[0].kind(), &BlockKind::Rule);
+		for cut in 1..source.len() {
+			if let Some(prefix) = parse_prefix(&source, cut) {
+				assert_prefix_blocks(&prefix, &full, prefix.blocks().len());
+			}
+		}
+	}
+}
+
+#[test]
+fn prefix_resolves_only_definitions_outside_front_matter() {
+	let source: Arc<str> =
+		"--- \t\n\n[hidden]: /metadata\n---\t\n\n[hidden] [visible]\n\n[visible]: /body\n"
+			.into();
+	let full = parse(source.clone());
+	let cut = source.find("[hidden] [visible]").unwrap() + 1;
+	let prefix =
+		parse_prefix(&source, cut).expect("a prefix past the metadata");
+	assert_eq!(prefix.blocks().len(), 2);
 	assert_blocks_match(&prefix, &full);
 }
 
 #[test]
-fn a_prefix_never_cuts_through_front_matter_whose_second_line_is_a_delimiter() {
-	// Comrak scans for the closing delimiter from the end of the opening line,
-	// so a `---` on the line right below the opener is body text: the document
-	// is one front-matter block, and a cut inside it made of the opener a
-	// prefix that published the `---` as a thematic break.
-	for source in ["---\n---\n\n---\n", "---\n---\n---\n"] {
-		let source: Arc<str> = Arc::from(source);
-		let full = parse(source.as_ref());
-		assert!(matches!(
-			full.blocks()[0].kind(),
-			BlockKind::FrontMatter { .. }
-		));
-		for cut in 1..source.len() {
-			if let Some(prefix) = parse_prefix(&source, cut) {
-				assert_eq!(
-					prefix.blocks(),
-					&full.blocks()[..prefix.blocks().len()],
-					"cut {cut}"
-				);
-			}
-		}
-	}
+fn markdown_after_svg_resolves_only_definitions_outside_front_matter() {
+	let doc = parse(
+		"--- \t\n\n[hidden]: /metadata\n---\t\n\n<svg>\n<rect/>\n</svg> [hidden] [visible]\n\n[visible]: /body\n",
+	);
+	let BlockKind::Paragraph(tail) = doc.blocks()[2].kind() else {
+		panic!("expected Markdown after the SVG");
+	};
+	assert_eq!(plain_text(tail), "[hidden] visible");
+	assert_eq!(
+		tail.iter().filter_map(Inline::link_url).collect::<Vec<_>>(),
+		["/body"]
+	);
 }
 
 #[test]

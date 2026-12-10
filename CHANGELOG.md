@@ -28,6 +28,11 @@ at the same level, without `[brackets]`.
 ### Fixed
 
 - Keep horizontal scrollbars within reach while reading wide tables, code blocks, and display formulas that extend below the viewport (#109).
+- Recognize empty YAML front matter and allow trailing spaces or tabs on its delimiter lines.
+
+### Security
+
+- Upgrade Comrak to 1.4.0 to fix a quadratic parsing case in Markdown link reference definitions.
 
 ## 0.6.2 - 2026-12-02
 
