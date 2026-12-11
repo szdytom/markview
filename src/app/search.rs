@@ -1,4 +1,8 @@
 //! Session search, asynchronous matching, navigation and bottom chrome.
+use super::chrome::{
+	components::{ButtonKind, CONTROL},
+	icons,
+};
 use super::{App, Button, SendEvent};
 use crate::loaded::LoadedDocument;
 use crate::state::{ChromeCommand, SearchCommand};
@@ -18,6 +22,9 @@ use std::{
 };
 
 pub(super) const HEIGHT: f32 = 44.0;
+const ACTION_PITCH: f32 = CONTROL + 4.0;
+const ACTIONS_WIDTH: f32 = 12.0 + CONTROL + 4.0 * ACTION_PITCH;
+
 pub(super) fn bottom(open: bool) -> f32 {
 	if open { HEIGHT } else { super::BOTTOM }
 }
@@ -671,8 +678,9 @@ impl<P: SendEvent> App<P> {
 		Rect {
 			x: 12.0 + self.folder_chrome_inset(),
 			y: height - HEIGHT + 6.0,
-			w: (width - self.folder_chrome_inset() - 344.0).max(100.0),
-			h: 32.0,
+			w: (width - self.folder_chrome_inset() - ACTIONS_WIDTH - 128.0)
+				.max(100.0),
+			h: CONTROL,
 		}
 	}
 	pub(super) fn search_buttons(&self) -> Vec<Button> {
@@ -682,33 +690,39 @@ impl<P: SendEvent> App<P> {
 		{
 			return vec![];
 		}
-		let (width, height, _) = self.dimensions();
+		let (width, _, _) = self.dimensions();
 		let lang = self.preferences.values.lang();
 		let search = &self.readers.session.search;
+		let input = self.search_input_rect();
 		let actions = [
 			(
-				"Aa",
-				Command::Search(SearchCommand::SearchCase),
+				lang.search_case(),
+				SearchCommand::SearchCase,
+				icons::CASE_SENSITIVE,
 				search.options.case_sensitive,
 			),
 			(
 				lang.search_word(),
-				Command::Search(SearchCommand::SearchWord),
+				SearchCommand::SearchWord,
+				icons::WHOLE_WORD,
 				search.options.whole_word,
 			),
 			(
 				lang.search_previous(),
-				Command::Search(SearchCommand::SearchPrevious),
+				SearchCommand::SearchPrevious,
+				icons::UP,
 				false,
 			),
 			(
 				lang.search_next(),
-				Command::Search(SearchCommand::SearchNext),
+				SearchCommand::SearchNext,
+				icons::DOWN,
 				false,
 			),
 			(
 				lang.panel_close(),
-				Command::Search(SearchCommand::SearchClose),
+				SearchCommand::SearchClose,
+				icons::CLOSE,
 				false,
 			),
 		];
@@ -717,9 +731,9 @@ impl<P: SendEvent> App<P> {
 				ChromeCommand::FocusInput(TextField::Search),
 			)),
 			clip: None,
-			kind: super::chrome::components::ButtonKind::Quiet,
+			kind: ButtonKind::Quiet,
 			enabled: true,
-			rect: self.search_input_rect(),
+			rect: input,
 			label: (lang.search_placeholder()).into(),
 			icon: None,
 			tooltip: None,
@@ -730,34 +744,25 @@ impl<P: SendEvent> App<P> {
 			)),
 		})
 		.chain(actions.into_iter().enumerate().map(
-			|(i, (label, action, active))| Button {
-				id: crate::app::widgets::id(action),
-				clip: None,
-				kind: super::chrome::components::ButtonKind::Quiet,
-				enabled: true,
-				rect: Rect {
-					x: width - 216.0 + [0.0, 44.0, 100.0, 136.0, 172.0][i],
-					y: height - HEIGHT + 6.0,
-					w: [40.0, 52.0, 32.0, 32.0, 32.0][i],
-					h: 32.0,
-				},
-				label: label.into(),
-				icon: match action {
-					Command::Search(SearchCommand::SearchPrevious) => {
-						Some(super::chrome::icons::UP)
-					}
-					Command::Search(SearchCommand::SearchNext) => {
-						Some(super::chrome::icons::DOWN)
-					}
-					Command::Search(SearchCommand::SearchClose) => {
-						Some(super::chrome::icons::CLOSE)
-					}
-					_ => None,
-				},
-				tooltip: None,
-				marker: None,
-				active,
-				action,
+			|(i, (label, command, icon, active))| {
+				let action = Command::Search(command);
+				Button {
+					id: crate::app::widgets::id(action),
+					clip: None,
+					kind: ButtonKind::Quiet,
+					enabled: true,
+					rect: Rect {
+						x: width - ACTIONS_WIDTH + i as f32 * ACTION_PITCH,
+						w: CONTROL,
+						..input
+					},
+					label: label.into(),
+					icon: Some(icon),
+					tooltip: None,
+					marker: None,
+					active,
+					action,
+				}
 			},
 		))
 		.collect()
@@ -796,9 +801,11 @@ impl<P: SendEvent> App<P> {
 			Condition::Ui,
 		);
 		let rect = self.search_input_rect();
-		let count =
-			self.ui
-				.fit(&count, 12.0, width - 216.0 - rect.x - rect.w - 24.0);
+		let count = self.ui.fit(
+			&count,
+			12.0,
+			width - ACTIONS_WIDTH - rect.x - rect.w - 24.0,
+		);
 		out.extend(self.ui.label(
 			&count,
 			12.0,

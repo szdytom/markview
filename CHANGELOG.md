@@ -31,6 +31,7 @@ at the same level, without `[brackets]`.
 
 - Render Mermaid diagrams with pele-rs, including left-to-right subgraphs inside top-to-bottom flowcharts (#29, #110). Diagram layout and the effect of some custom styles change.
 - Require MVSS format 4, reject retired Mermaid settings and require eight entries in `pie_colors`. See the [MVSS upgrade guide](docs/users/mvss-v4-upgrade.md).
+- Use icon toggles for Match Case and Match Whole Word, making more room for the search query.
 
 ## 0.6.3 - 2026-12-11
 

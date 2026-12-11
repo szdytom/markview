@@ -6,6 +6,10 @@ use markview_layout::scene::IconPath;
 
 pub(super) const SEARCH: &[IconPath] =
 	markview_icon::icon!("assets/ui/search.svg");
+pub(in crate::app) const CASE_SENSITIVE: &[IconPath] =
+	markview_icon::icon!("assets/ui/case-sensitive.svg");
+pub(in crate::app) const WHOLE_WORD: &[IconPath] =
+	markview_icon::icon!("assets/ui/whole-word.svg");
 
 pub(super) const OPEN: &[IconPath] =
 	markview_icon::icon!("assets/ui/file-open.svg");

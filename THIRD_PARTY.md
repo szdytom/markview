@@ -43,6 +43,7 @@ or proprietary Android SDK libraries.
 | harfrust | OpenType shaping for SVG text | Apache-2.0 OR MIT |
 | ttf-parser | OpenType glyph outlines for Mermaid text | Apache-2.0 OR MIT |
 | Lucide | Geometry of the `folder-open`, `close`, `minus` and `plus` icons in `assets/ui` | ISC |
+| [Visual Studio Code Codicons](https://github.com/microsoft/vscode-codicons/tree/eb2a45d37abba1cbfc55408f76d8936a8c40a76e/src/icons) by Microsoft and contributors | Unmodified `case-sensitive` and `whole-word` SVGs in `assets/ui` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
 KaTeX mathematical fonts are embedded by `ratex-katex-fonts`. Their SIL Open
 Font License is reproduced in `licenses/KaTeX-OFL.txt`; keep that file with
@@ -53,6 +54,7 @@ with this repository. Unit tests shape with the pinned Noto subsets under
 `licenses/Noto-OFL.txt`. The WOFF/WOFF2 and collection test fixtures under
 `crates/markview-web/tests/fonts` derive from those same Noto subsets. The Lucide icon geometry under `assets/ui` is ISC
 licensed; its license is reproduced in `licenses/Lucide-ISC.txt`.
+The Codicons license is reproduced in `licenses/Codicons-CC-BY-4.0.txt`.
 The Roboto Flex subset under `tests/fixtures/fonts` is test data; its SIL Open
 Font License is reproduced in `licenses/RobotoFlex-OFL.txt`.
 

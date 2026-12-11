@@ -582,6 +582,64 @@ fn parsed_full_document_searches_before_layout_and_rejects_stale_results() {
 	assert_eq!(h.app.readers.session.search.matches.len(), 2);
 }
 #[test]
+fn search_options_mark_active_toggles_with_icon_color() {
+	use markview_layout::style::{ColorField, Condition};
+
+	let mut h = Harness::new("needle");
+	h.app.open_search();
+	let lang = h.app.preferences.values.lang();
+	for (command, icon, label) in [
+		(
+			SearchCommand::SearchCase,
+			icons::CASE_SENSITIVE,
+			lang.search_case(),
+		),
+		(
+			SearchCommand::SearchWord,
+			icons::WHOLE_WORD,
+			lang.search_word(),
+		),
+	] {
+		let command = Command::Search(command);
+		for (step, active) in [false, true, false].into_iter().enumerate() {
+			if step > 0 {
+				h.app.action(command);
+			}
+			let button = h
+				.app
+				.search_buttons()
+				.into_iter()
+				.find(|b| b.action == command)
+				.unwrap();
+			assert_eq!(button.label.as_ref(), label);
+			assert_eq!((button.rect.w, button.rect.h), (CONTROL, CONTROL));
+			assert_eq!(button.active, active);
+			let draws = h.app.draw_search();
+			let color = if active {
+				ColorField::Color
+			} else {
+				ColorField::Muted
+			};
+			assert!(draws.iter().any(|draw| {
+				matches!(
+					draw,
+					Draw::Icon { paths, paint: Paint::Styled(Condition::Button, ink), size: 20.0, x, .. }
+						if *x == button.rect.x + 6.0
+							&& *ink == color
+							&& paths.len() == icon.len()
+							&& paths.iter().zip(icon).all(|(p, expected)| {
+								p.fill && p.commands == expected.commands
+							})
+				)
+			}));
+			assert!(!draws.iter().any(|draw| {
+				matches!(draw, Draw::Rect(rect, _) if *rect == button.rect)
+			}));
+		}
+	}
+}
+
+#[test]
 fn search_state_belongs_to_each_tab_and_panels_preserve_query() {
 	let mut h = Harness::new("needle");
 	h.query("needle");
