@@ -67,7 +67,7 @@ fn paper_png_draws_a_scrollbar_thicker_than_its_gutter() {
 	let dir = markview_test_support::TestDir::new();
 	let style = dir.path().join("scrollbar.mvss.toml");
 	let output = dir.path().join("table.png");
-	std::fs::write(&style, "format_version=3\nversion=1\ntargets=['pdf']\n[[rule]]\nwhen=['scrollbar']\ngutter=0\noverflow_thickness=20\ntrack='#FF00FF'\nthumb='#FF00FF'\n").unwrap();
+	std::fs::write(&style, "format_version=4\nversion=1\ntargets=['pdf']\n[[rule]]\nwhen=['scrollbar']\ngutter=0\noverflow_thickness=20\ntrack='#FF00FF'\nthumb='#FF00FF'\n").unwrap();
 	let source = format!(
 		"| ID | Value |\n| --- | --- |\n| A | {} |\n\n{}",
 		"UnbreakableValue".repeat(32),
@@ -371,7 +371,7 @@ fn buffer_exports_preserve_resource_trust_and_explicit_image_grants() {
 fn custom_templates_errors_and_cancellation_preserve_target() {
 	let dir = markview_test_support::TestDir::new();
 	let style = dir.path().join("custom.mvss.toml");
-	std::fs::write(&style, "format_version=3\nversion=1\ntargets=['pdf']\n[page]\nsize='a5'\n[mermaid]\nfont_family=['Diagram Literal']\n[[rule]]\nwhen=['code_block']\nfont=[{family='Code Literal'}]\n[[fontdef]]\nid='serif'\nlookfor=['Noto Serif']\n").unwrap();
+	std::fs::write(&style, "format_version=4\nversion=1\ntargets=['pdf']\n[page]\nsize='a5'\n[mermaid]\nfont_family=['Diagram Literal']\n[[rule]]\nwhen=['code_block']\nfont=[{family='Code Literal'}]\n[[fontdef]]\nid='serif'\nlookfor=['Noto Serif']\n").unwrap();
 	let output = dir.path().join("custom.pdf");
 	success(run(
 		&[
@@ -465,7 +465,7 @@ fn file_and_buffer_pdf_exports_share_templates_fonts_and_reading_options() {
 	let text = "# Snapshot\n\nBody paragraph.\n\n中文\n";
 	std::fs::write(&source, text).unwrap();
 	let style = dir.path().join("custom.mvss.toml");
-	std::fs::write(&style, "format_version=3\nversion=1\ntargets=['pdf']\n[page]\nsize='a5'\nlandscape=true\n[[rule]]\nwhen=['p']\nmedia=['landscape','pdf']\nline_height=1.8\n").unwrap();
+	std::fs::write(&style, "format_version=4\nversion=1\ntargets=['pdf']\n[page]\nsize='a5'\nlandscape=true\n[[rule]]\nwhen=['p']\nmedia=['landscape','pdf']\nline_height=1.8\n").unwrap();
 	let cjk = Path::new(env!("CARGO_MANIFEST_DIR")).join(
 		"crates/markview-render/tests/fonts/NotoSerifCJKtc-Regular-subset.otf",
 	);

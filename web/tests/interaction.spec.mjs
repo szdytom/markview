@@ -100,7 +100,7 @@ test("paint and drag agree at fractional canvas heights", async ({ page }) => {
   await ready(page);
   await page.evaluate(() => {
     const mv = window.mv;
-    mv.registerStylesheet("colored-scrollbar", "format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\nthumb_hover='#FF00FF'");
+    mv.registerStylesheet("colored-scrollbar", "format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\nthumb_hover='#FF00FF'");
     mv.setStylesheets(["colored-scrollbar"]);
     const row = "| Label | " + "unbreakable".repeat(18) + " |\n";
     mv.setMarkdown("| Label | Value |\n| --- | --- |\n" + row.repeat(40));

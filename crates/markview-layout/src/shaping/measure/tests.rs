@@ -48,7 +48,7 @@ fn measurements_match_full_shaping_without_retaining_ink_bounds() {
 		if !css.is_empty() {
 			sheet.merge(
 				&Stylesheet::parse(&format!(
-					"format_version=3\nversion=1\n{css}"
+					"format_version=4\nversion=1\n{css}"
 				))
 				.unwrap(),
 			);

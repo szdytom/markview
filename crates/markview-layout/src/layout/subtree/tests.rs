@@ -174,7 +174,7 @@ fn nested_selection_inherits_ancestor_and_original_sibling_styles() {
 	let BlockKind::Quote { blocks, .. } = document.blocks()[0].kind() else {
 		panic!("quote")
 	};
-	let options = LayoutOptions { stylesheet: Arc::new(Stylesheet::parse("format_version=3\nversion=1\n[[rule]]\nwhen=['blockquote']\nsize=0.8\n[[rule]]\nwhen=['blockquote','p','last_child']\nsize=0.6").unwrap()), ..Default::default() };
+	let options = LayoutOptions { stylesheet: Arc::new(Stylesheet::parse("format_version=4\nversion=1\n[[rule]]\nwhen=['blockquote']\nsize=0.8\n[[rule]]\nwhen=['blockquote','p','last_child']\nsize=0.6").unwrap()), ..Default::default() };
 	let mut engine = LayoutEngine::new();
 	let selected = engine.layout_subtree(&document, &blocks[1], &options);
 	let sizes: Vec<f32> = selected.blocks[0]
@@ -200,7 +200,7 @@ fn nested_selection_inherits_ancestor_and_original_sibling_styles() {
 #[test]
 fn preview_context_is_scoped_and_does_not_pollute_normal_layout() {
 	let document = markview_commonmark::parse("A paragraph.\n");
-	let stylesheet = Arc::new(Stylesheet::parse("format_version=3\nversion=1\n[[rule]]\nwhen=['preview']\nbackground='#ffeecc'\npadding=0.5\nradius=8\nborder_color='#abcdef'\nborder_width=2\n[[rule]]\nwhen=['preview','p']\ncolor='#123456'\nsize=0.7\n[[rule]]\nwhen=['ui','tab_preview']\nradius=12").unwrap());
+	let stylesheet = Arc::new(Stylesheet::parse("format_version=4\nversion=1\n[[rule]]\nwhen=['preview']\nbackground='#ffeecc'\npadding=0.5\nradius=8\nborder_color='#abcdef'\nborder_width=2\n[[rule]]\nwhen=['preview','p']\ncolor='#123456'\nsize=0.7\n[[rule]]\nwhen=['ui','tab_preview']\nradius=12").unwrap());
 	let options = LayoutOptions {
 		stylesheet: stylesheet.clone(),
 		..Default::default()
@@ -288,7 +288,7 @@ fn selected_table_cell_inherits_its_original_row_style() {
 		panic!("table")
 	};
 	let node = &table.groups[0].rows[0].cells[0].blocks[0];
-	let sheet = Stylesheet::parse("format_version=3\nversion=1\n[[rule]]\nwhen=['table','cell','first_child']\nsize=0.55").unwrap();
+	let sheet = Stylesheet::parse("format_version=4\nversion=1\n[[rule]]\nwhen=['table','cell','first_child']\nsize=0.55").unwrap();
 	let options = LayoutOptions {
 		stylesheet: Arc::new(sheet),
 		..Default::default()

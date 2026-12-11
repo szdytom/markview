@@ -293,7 +293,7 @@ fn sticky_overflow_rendering_baselines_keep_the_bar_inside_the_viewport()
 	use markview_layout::style::Stylesheet;
 
 	let stylesheet = Arc::new(Stylesheet::parse(
-		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\ntrack='#00FF00'\noverflow_thickness=6\ngutter=10",
+		"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\ntrack='#00FF00'\noverflow_thickness=6\ngutter=10",
 	)?);
 	let snapshot = LayoutSnapshot {
 		width: 100.0,

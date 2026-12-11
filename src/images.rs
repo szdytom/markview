@@ -491,7 +491,7 @@ impl Images {
 			theme_key: 0,
 			svg_theme_key: 0,
 			initial_width: None,
-			theme: Arc::new(diagram::resolve(&Stylesheet::default(), None)),
+			theme: Arc::new(diagram::resolve(&Stylesheet::default())),
 			diagram: None,
 			fonts,
 		}
@@ -603,7 +603,7 @@ impl Images {
 			families: mermaid_families,
 			generic_families: svg_generic_families,
 		});
-		let resolved = diagram::resolve(sheet, None);
+		let resolved = diagram::resolve(sheet);
 		let faces = self.diagram.as_ref().map_or(0, DiagramRequest::key);
 		let key =
 			crate::document::fingerprint(&(faces, resolved.fingerprint()));
@@ -1037,10 +1037,9 @@ impl Images {
 						let theme = diagram.as_ref().map_or_else(
 							|| job.theme.clone(),
 							|diagram| {
-								let metrics: Arc<
-									dyn mermaid_rs_renderer::TextMetrics,
-								> = diagram.clone();
-								Arc::new(job.theme.with_metrics(metrics))
+								Arc::new(
+									job.theme.with_metrics(diagram.clone()),
+								)
 							},
 						);
 						if job.cancel.is_cancelled() {

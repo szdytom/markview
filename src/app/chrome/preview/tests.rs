@@ -121,7 +121,7 @@ fn preview_cards_use_the_theme_radius_without_a_body_frame() {
 			if radius > 0.0 {
 				stylesheet.merge(
 					&markview_layout::style::Stylesheet::parse(
-						"format_version=3\nversion=1\n[[rule]]\nwhen=['ui','tab_preview']\nradius=12",
+						"format_version=4\nversion=1\n[[rule]]\nwhen=['ui','tab_preview']\nradius=12",
 					)
 					.unwrap(),
 				);
@@ -264,7 +264,7 @@ fn a_side_preview_aligns_its_first_line_with_the_reference() {
 #[test]
 fn reflowed_preview_surfaces_and_tab_cards_have_separate_styles() {
 	let mut ui = crate::test_support::shaper();
-	ui.set_stylesheet(std::sync::Arc::new(markview_layout::style::Stylesheet::parse("format_version=3\nversion=1\n[[rule]]\nwhen=['preview']\nbackground='#ffeecc'\nborder_width=3\nradius=9\npadding=1\n[[rule]]\nwhen=['ui','tab_preview']\nradius=4").unwrap()));
+	ui.set_stylesheet(std::sync::Arc::new(markview_layout::style::Stylesheet::parse("format_version=4\nversion=1\n[[rule]]\nwhen=['preview']\nbackground='#ffeecc'\nborder_width=3\nradius=9\npadding=1\n[[rule]]\nwhen=['ui','tab_preview']\nradius=4").unwrap()));
 	let rect = Rect {
 		x: 0.0,
 		y: 0.0,

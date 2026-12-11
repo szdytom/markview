@@ -42,7 +42,7 @@ proptest! {
 	fn data_sources_keep_exact_bytes_for_base64_and_percent_encoded_payloads(
 		bytes in prop::collection::vec(any::<u8>(), 0..257), upper in any::<bool>(),
 	) {
-		let theme = super::super::diagram::resolve(&markview_layout::style::Stylesheet::default(), None);
+		let theme = super::super::diagram::resolve(&markview_layout::style::Stylesheet::default());
 		let mime = if upper { "DATA:IMAGE/PNG" } else { "data:image/png" };
 		let payload = base64::engine::general_purpose::STANDARD.encode(&bytes);
 		let encoded = percent_encoding::percent_encode(&bytes, percent_encoding::NON_ALPHANUMERIC).to_string();

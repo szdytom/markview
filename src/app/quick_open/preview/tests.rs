@@ -537,7 +537,7 @@ fn install_overflow_test_style(app: &mut App<Proxy>, thickness: u32) {
 	use markview_layout::style::Stylesheet;
 	let mut sheet = (*app.preferences.values.stylesheet).clone();
 	sheet.merge(&Stylesheet::parse(&format!(
-		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\ntrack='#FF00FF'\noverflow_thickness={thickness}\ngutter=0",
+		"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\ntrack='#FF00FF'\noverflow_thickness={thickness}\ngutter=0",
 	)).unwrap());
 	app.preferences.values.stylesheet = Arc::new(sheet);
 }

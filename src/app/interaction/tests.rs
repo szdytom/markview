@@ -394,7 +394,7 @@ fn document_scrollbar_hugs_the_right_edge_and_keeps_its_width_while_dragging() {
 	let (mut app, _) = reader(&"Body line.\n\n".repeat(100), 760.0);
 	app.preferences.values.stylesheet = Arc::new(
 		Stylesheet::parse(
-			"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthickness=6.0",
+			"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthickness=6.0",
 		)
 		.unwrap(),
 	);
@@ -789,7 +789,7 @@ fn reloading_a_scrollbar_theme_leaves_the_following_link_clickable() {
 	let before = span(&app);
 	assert!(app.link_target_at(point.x, point.y).is_some());
 	let sheet = Stylesheet::parse(
-		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness=64",
+		"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness=64",
 	).unwrap();
 	app.preferences.values.stylesheet = Arc::new(sheet);
 	assert_eq!(span(&app), before);
@@ -810,7 +810,7 @@ fn a_touch_swipe_on_a_pinned_gutter_pans_the_wide_block() {
 	);
 	let (mut app, document) = reader(&source, 360.0);
 	let stylesheet = Arc::new(Stylesheet::parse(
-		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\ngutter=180\noverflow_thickness=8",
+		"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\ngutter=180\noverflow_thickness=8",
 	).unwrap());
 	app.preferences.values.stylesheet = stylesheet.clone();
 	app.readers.session.display.snapshot = LayoutEngine::new().layout(
@@ -866,7 +866,7 @@ fn a_large_gutter_keeps_the_sticky_bar_visible_in_a_short_viewport() {
 	use markview_layout::{scene::Viewport, style::Stylesheet};
 
 	let stylesheet = Arc::new(Stylesheet::parse(
-		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness=6\ngutter=180",
+		"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness=6\ngutter=180",
 	).unwrap());
 	let line = format!("{}\n", "identifier_".repeat(60));
 	let source = format!("```text\n{}```\n", line.repeat(40));
@@ -1017,7 +1017,7 @@ fn an_extra_thick_sticky_scrollbar_leaves_content_visible() {
 		(80, 72.0, -4.0),
 	] {
 		let stylesheet = Arc::new(Stylesheet::parse(&format!(
-			"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness={thickness}",
+			"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness={thickness}",
 		)).unwrap());
 		let snapshot = LayoutEngine::new().layout(
 			&doc,
@@ -1188,7 +1188,7 @@ fn a_wide_document_scrollbar_repaints_from_its_whole_track() {
 	let (mut app, _) = reader(&"Body line.\n\n".repeat(100), 760.0);
 	app.preferences.values.stylesheet = Arc::new(
 		Stylesheet::parse(
-			"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthickness=30.0",
+			"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthickness=30.0",
 		)
 		.unwrap(),
 	);

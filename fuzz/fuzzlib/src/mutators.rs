@@ -345,7 +345,7 @@ const MD_LINES: &[&str] = &[
 
 /// Structural one-liners the MVSS mutator can insert.
 const MVSS_LINES: &[&str] = &[
-	"format_version = 3",
+	"format_version = 4",
 	"version = 3",
 	"targets = [\"ui\"]",
 	"[fontdef]",

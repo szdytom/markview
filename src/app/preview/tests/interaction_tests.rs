@@ -138,7 +138,7 @@ fn the_painted_footnote_thumb_remains_draggable_during_theme_reflow()
 	let original = app.preview.floating().unwrap().snapshot.presentation_key;
 	let mut stylesheet = (*app.preferences.values.stylesheet).clone();
 	stylesheet.merge(&Stylesheet::parse(
-		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\nthumb_hover='#FF00FF'\noverflow_thickness=32",
+		"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\nthumb_hover='#FF00FF'\noverflow_thickness=32",
 	)?);
 	app.preferences.values.stylesheet = Arc::new(stylesheet);
 	app.refresh_open_preview();
@@ -206,7 +206,7 @@ fn an_open_preview_repaints_a_thinner_thumb_within_the_same_gutter()
 	let mut renderer = pollster::block_on(Renderer::new(None))?;
 	for thickness in [current, 4.0] {
 		let stylesheet = Stylesheet::parse(&format!(
-			"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\noverflow_thickness={thickness}",
+			"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\noverflow_thickness={thickness}",
 		))?;
 		renderer.set_stylesheet(Arc::new(stylesheet));
 		let frame = render_popup_scene(&mut renderer, &scene)?;
@@ -237,7 +237,7 @@ fn a_fractional_preview_only_paints_draggable_scrollbars() -> anyhow::Result<()>
 	let note = &app.preview.floating().unwrap().snapshot;
 	let mut renderer = pollster::block_on(Renderer::new(None))?;
 	renderer.set_stylesheet(Arc::new(Stylesheet::parse(
-		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\nthumb_hover='#FF00FF'",
+		"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\nthumb_hover='#FF00FF'",
 	)?));
 	let mut cases = Vec::new();
 	for height in [7.75, 8.0, 15.75, 16.0, 80.55] {

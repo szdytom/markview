@@ -32,7 +32,7 @@ pub use types::{
 use types::{CHAIN_BITS, CHAIN_MASK};
 
 /// The supported MVSS file format version.
-pub const FORMAT_VERSION: i64 = 3;
+pub const FORMAT_VERSION: i64 = 4;
 
 /// The inline conditions this style activates, in application order.
 pub fn text_conditions(

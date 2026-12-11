@@ -5,6 +5,7 @@
 //! fit the boxes around them. [`DiagramFonts`] resolves only the MVSS-selected
 //! faces through the shaper's collection, and hands them to the rasterizer.
 use markview_layout::fonts::{DiagramFace, DiagramFonts as Policy, FontConfig};
+use pele_rs::{MetricsMeasurer, Style, TextMeasurer};
 use std::{
 	collections::HashMap,
 	sync::{Arc, Mutex, OnceLock},
@@ -190,8 +191,50 @@ impl std::fmt::Debug for DiagramFonts {
 	}
 }
 
-impl mermaid_rs_renderer::TextMetrics for DiagramFonts {
-	fn measure_text_width(
+/// The regular and monospaced families resolved for a single render.
+struct PeleMeasurer {
+	fonts: Arc<DiagramFonts>,
+	families: String,
+	mono: String,
+}
+
+impl TextMeasurer for PeleMeasurer {
+	fn width(&self, text: &str, size: f64, style: Style) -> f64 {
+		let families = if style.has(Style::MONO) {
+			&self.mono
+		} else {
+			&self.families
+		};
+		let effective_size = if style.has(Style::SUP | Style::SUB) {
+			size / 1.2
+		} else {
+			size
+		};
+		self.fonts
+			.policy
+			.measure(families, text, effective_size as f32)
+			.map_or_else(|| MetricsMeasurer.width(text, size, style), f64::from)
+	}
+}
+
+impl DiagramFonts {
+	pub(super) fn key(&self) -> u64 {
+		self.key
+	}
+
+	pub(super) fn pele_measurer(
+		self: &Arc<Self>,
+		families: &str,
+	) -> Box<dyn TextMeasurer> {
+		Box::new(PeleMeasurer {
+			fonts: self.clone(),
+			families: self.resolve_families(families),
+			mono: self.resolve_families("monospace"),
+		})
+	}
+
+	#[cfg(test)]
+	pub(super) fn measure_text_width(
 		&self,
 		text: &str,
 		font_size: f32,
@@ -203,9 +246,6 @@ impl mermaid_rs_renderer::TextMetrics for DiagramFonts {
 			font_size,
 		)
 	}
-}
-
-impl DiagramFonts {
 	fn resolve_families(&self, families: &str) -> String {
 		families
 			.split(',')

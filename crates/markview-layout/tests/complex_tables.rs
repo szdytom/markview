@@ -118,7 +118,7 @@ fn the_scrollbar_leaves_a_wide_table_caption_visible() {
 	let document = DocumentBuilder::new(DocumentRevision::new(1))
 		.finish(vec![make(BlockKind::Table(table), Vec::new())]);
 	let stylesheet = Arc::new(Stylesheet::parse(
-		"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness=6\ngutter=180",
+		"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness=6\ngutter=180",
 	).unwrap());
 	let options = LayoutOptions {
 		stylesheet,
@@ -178,7 +178,7 @@ fn the_scrollbar_leaves_a_wide_table_caption_visible() {
 
 	let pdf_caption = |gutter| {
 		let sheet = Stylesheet::parse(&format!(
-			"format_version=3\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness=6\ngutter={gutter}",
+			"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\noverflow_thickness=6\ngutter={gutter}",
 		)).unwrap().for_media(markview_layout::style::MediaContext::native(markview_layout::style::StyleTarget::Pdf));
 		let options = LayoutOptions {
 			stylesheet: Arc::new(sheet),
