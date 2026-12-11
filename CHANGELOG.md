@@ -21,6 +21,10 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+## 0.6.3 - 2026-12-11
+
+This release adds pinch-to-zoom for images and diagrams on macOS and Wayland and keeps horizontal scrollbars within reach as you read wide tables, code blocks, and formulas. It also recognizes empty YAML front matter and fixes a Markdown parsing slowdown.
+
 ### Added
 
 - Pinch to zoom in the image viewer on macOS and Wayland, including photos, SVGs and Mermaid diagrams (#104).
