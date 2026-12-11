@@ -1,4 +1,4 @@
-format_version = 3
+format_version = 4
 targets = ["ui"]
 version = 4
 
@@ -58,28 +58,16 @@ primary_text_color = "#A3E8A0"
 primary_border_color = "#387A49"
 line_color = "#7EBA87"
 secondary_color = "#1C4229"
-tertiary_color = "#050C08"
-edge_label_background = "#07110B"
 cluster_background = "#050C08"
 cluster_border = "#387A49"
 sequence_actor_fill = "#102619"
 sequence_actor_border = "#387A49"
 sequence_actor_line = "#7EBA87"
 sequence_note_fill = "#1C4229"
-sequence_note_border = "#387A49"
-sequence_activation_fill = "#1C4229"
-sequence_activation_border = "#7EBA87"
-git_commit_label_color = "#07110B"
-git_commit_label_background = "#7EBA87"
-git_tag_label_color = "#A3E8A0"
-git_tag_label_background = "#102619"
-git_tag_label_border = "#387A49"
-pie_colors = ["#70FF80", "#49C96A", "#B5F59D", "#7EBA87", "#3D9956", "#94D776", "#5DDC93", "#C8EAB1", "#56AB69", "#8AF5A9", "#A4C77D", "#68BCA0"]
-pie_title_text_color = "#A3E8A0"
-pie_section_text_color = "#07110B"
-pie_legend_text_color = "#7EBA87"
-pie_stroke_color = "#07110B"
-pie_outer_stroke_color = "#387A49"
+pie_colors = [
+	"#70FF80", "#49C96A", "#B5F59D", "#7EBA87",
+	"#3D9956", "#94D776", "#5DDC93", "#C8EAB1",
+]
 
 [[rule]]
 when = ["body"]

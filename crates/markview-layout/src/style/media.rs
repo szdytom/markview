@@ -38,6 +38,10 @@ impl Default for MediaContext {
 }
 
 impl MediaContext {
+	pub(crate) fn is_pdf(self) -> bool {
+		self.0 & Media::Pdf.bit() != 0
+	}
+
 	pub fn new(
 		target: StyleTarget,
 		device: Media,

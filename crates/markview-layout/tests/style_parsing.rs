@@ -1,11 +1,79 @@
 use markview_layout::style::StylesheetSource;
 
+#[test]
+fn mvss_v3_requires_an_explicit_upgrade() {
+	let old = "format_version=3\nversion=1\n[mermaid]\npie_opacity=0.9";
+	let error = StylesheetSource::parse(old).unwrap_err().to_string();
+	assert!(error.contains("expected 4, found 3"), "{error}");
+	assert!(error.contains("mvss-v4-upgrade.md"), "{error}");
+}
+
+#[test]
+fn mvss_v4_rejects_every_removed_mermaid_field() {
+	for field in [
+		"tertiary_color",
+		"edge_label_background",
+		"sequence_note_border",
+		"sequence_activation_fill",
+		"sequence_activation_border",
+		"git_inv_colors",
+		"git_branch_label_colors",
+		"git_commit_label_color",
+		"git_commit_label_background",
+		"git_tag_label_color",
+		"git_tag_label_background",
+		"git_tag_label_border",
+		"pie_title_text_size",
+		"pie_title_text_color",
+		"pie_section_text_size",
+		"pie_section_text_color",
+		"pie_legend_text_size",
+		"pie_legend_text_color",
+		"pie_stroke_color",
+		"pie_stroke_width",
+		"pie_outer_stroke_width",
+		"pie_outer_stroke_color",
+		"pie_opacity",
+	] {
+		let source =
+			format!("format_version=4\nversion=1\n[mermaid]\n{field}=1");
+		let error =
+			format!("{:#}", StylesheetSource::parse(&source).unwrap_err());
+		assert!(
+			error.contains("unknown field") && error.contains(field),
+			"{error}"
+		);
+	}
+}
+
+#[test]
+fn mvss_v4_series_palettes_require_exactly_eight_colors() {
+	for field in ["git_colors", "pie_colors"] {
+		for count in [7, 8, 9, 12] {
+			let colors = vec!["'#123456'"; count].join(", ");
+			let source = format!(
+				"format_version=4\nversion=1\n[mermaid]\n{field}=[{colors}]"
+			);
+			let result = StylesheetSource::parse(&source);
+			if count == 8 {
+				result.unwrap();
+			} else {
+				let error = format!("{:#}", result.unwrap_err());
+				assert!(
+					error.contains(field) && error.contains("eight colors"),
+					"{error}"
+				);
+			}
+		}
+	}
+}
+
 fn parse_rule(
 	when: &str,
 	declaration: &str,
 ) -> anyhow::Result<StylesheetSource> {
 	StylesheetSource::parse(&format!(
-		"format_version=3\nversion=0\n[[rule]]\nwhen=[{when}]\n{declaration}"
+		"format_version=4\nversion=0\n[[rule]]\nwhen=[{when}]\n{declaration}"
 	))
 }
 

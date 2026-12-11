@@ -407,10 +407,12 @@ fn fit_scene(
 		.ceil()
 		.clamp(1.0, options.width);
 	// Outer paragraph and container spacing is not popup padding.
+	let overflow_bottom = snapshot.overflow_bottom();
 	snapshot.height = scene_content_bottom(&snapshot, &options.stylesheet)
 		.ceil()
 		.max(1.0)
-		.min(snapshot.height);
+		.min(snapshot.height)
+		.max(overflow_bottom.ceil());
 	(!cancelled()).then_some(snapshot)
 }
 
@@ -1134,6 +1136,9 @@ impl<P: super::SendEvent> App<P> {
 		touch: bool,
 	) -> Option<Target> {
 		use markview_layout::scene::LinkTarget;
+		if self.overflow_scrollbar_at(x, y).is_some() {
+			return None;
+		}
 		let context = self.document_interaction();
 		let link = context.link_ref(markview_interaction::Point::new(x, y))?;
 		match link.target {
@@ -1155,23 +1160,24 @@ impl<P: super::SendEvent> App<P> {
 		}
 	}
 
-	fn preview_link_point(&self) -> markview_interaction::Point {
-		let (x, y) = self
-			.preview
-			.touch
-			.map(|touch| touch.point)
-			.unwrap_or_else(|| {
-				self.preview.floating().map_or_else(
-					|| self.interaction.pointer.cursor(),
-					|floating| {
-						(
-							floating.anchor.x + floating.anchor.w / 2.0,
-							floating.anchor.y + floating.anchor.h / 2.0,
-						)
-					},
+	fn preview_link_point(&self) -> Option<markview_interaction::Point> {
+		if let Some(touch) = self.preview.touch {
+			let (x, y) = touch.point;
+			return self
+				.overflow_scrollbar_at(x, y)
+				.is_none()
+				.then_some(markview_interaction::Point::new(x, y));
+		}
+		let (x, y) = self.preview.floating().map_or_else(
+			|| self.interaction.pointer.cursor(),
+			|floating| {
+				(
+					floating.anchor.x + floating.anchor.w / 2.0,
+					floating.anchor.y + floating.anchor.h / 2.0,
 				)
-			});
-		markview_interaction::Point::new(x, y)
+			},
+		);
+		Some(markview_interaction::Point::new(x, y))
 	}
 
 	fn preview_destination(&self, url: &str) -> Option<work::Destination> {
@@ -1250,7 +1256,7 @@ impl<P: super::SendEvent> App<P> {
 			return None;
 		};
 		let context = self.document_interaction();
-		let point = self.preview_link_point();
+		let point = self.preview_link_point()?;
 		let reference = context.link_ref(point)?;
 		if reference.block != block || reference.id != link {
 			return None;
@@ -1327,6 +1333,9 @@ impl<P: super::SendEvent> App<P> {
 				max_height,
 				padding,
 				metrics,
+				overflow_metrics: options
+					.stylesheet
+					.overflow_scrollbar_metrics(),
 				right_centered: self.preview_beside_folder(target),
 				picture: false,
 			},

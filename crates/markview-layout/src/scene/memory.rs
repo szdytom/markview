@@ -12,7 +12,18 @@ impl Draw {
 				vec_bytes(draws)
 					+ draws.iter().map(Self::heap_bytes).sum::<usize>()
 			}
-			Self::Image { src, title, .. } => src.capacity() + title.capacity(),
+			Self::Image {
+				src,
+				title,
+				dimensions,
+				..
+			} => {
+				src.capacity()
+					+ title.capacity()
+					+ dimensions.as_deref().map_or(0, |size| {
+						size_of_val(size) + 2 * size_of::<usize>()
+					})
+			}
 			Self::Glyph(g) => size_of_val(g.coords.as_ref()),
 			Self::Box {
 				decoration: Some(decoration),

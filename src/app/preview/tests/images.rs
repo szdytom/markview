@@ -419,6 +419,7 @@ fn reader_and_file_preview_keep_both_image_textures_across_frames() {
 							h: 64.0,
 						},
 						title: String::new(),
+						dimensions: None,
 					}]
 					.into(),
 					..Default::default()

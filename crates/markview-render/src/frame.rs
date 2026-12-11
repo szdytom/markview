@@ -1,6 +1,9 @@
 use crate::{Renderer, View};
 use anyhow::{Result, bail};
-use markview_layout::scene::{Draw, LayoutSnapshot, Paint, Rect};
+use markview_layout::scene::{
+	Draw, LayoutSnapshot, Paint, Rect, SCROLLBAR_GUTTER, ScrollbarMetrics,
+	Viewport,
+};
 use std::sync::Arc;
 
 /// A visible command staged until its layer is painted.
@@ -34,6 +37,19 @@ impl FrameScratch {
 		self.foreground.clear();
 		self.tracks.clear();
 	}
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct OverflowView {
+	viewport: Viewport,
+	metrics: ScrollbarMetrics,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct FrameLayers<'a> {
+	underlay: &'a [Draw],
+	highlights: &'a [Draw],
+	overlay: &'a [Draw],
 }
 
 /// The preview scene the glyph atlas could not hold, with the atlas generation
@@ -75,12 +91,56 @@ impl RejectedPreview {
 }
 
 impl Renderer {
+	fn preview_overflow_metrics(
+		&self,
+		committed: ScrollbarMetrics,
+	) -> ScrollbarMetrics {
+		let Some(sheet) = &self.stylesheet else {
+			return committed;
+		};
+		let current = sheet.overflow_scrollbar_metrics();
+		if current.overflow_band(SCROLLBAR_GUTTER)
+			== committed.overflow_band(SCROLLBAR_GUTTER)
+		{
+			current
+		} else {
+			committed
+		}
+	}
+
+	fn overflow_metrics(&self) -> ScrollbarMetrics {
+		self.stylesheet
+			.as_ref()
+			.map_or(ScrollbarMetrics::OVERFLOW, |sheet| {
+				sheet.overflow_scrollbar_metrics()
+			})
+	}
+
+	fn draw_frame_layer(
+		&mut self,
+		draws: &[Draw],
+		bounds: Rect,
+		view: &View<'_>,
+	) {
+		for draw in draws {
+			self.draw(
+				draw,
+				self.ui_origin.0,
+				self.ui_origin.1,
+				bounds,
+				view,
+				false,
+			);
+		}
+	}
+
 	pub(super) fn prepare(
 		&mut self,
 		snapshot: &LayoutSnapshot,
 		view: &View<'_>,
-		underlay: &[Draw],
-		overlay: &[Draw],
+		layers: FrameLayers<'_>,
+		sticky_overflow: bool,
+		overflow_view: Option<OverflowView>,
 	) {
 		let (mask, color) = crate::raster::atlas_sizes(
 			view.scale,
@@ -105,11 +165,12 @@ impl Renderer {
 			w: view.width as f32 / view.scale,
 			h: view.height as f32 / view.scale,
 		};
-		let clip = view.viewport().clip();
-		let metrics = self.stylesheet.as_ref().map_or_else(
-			|| markview_layout::scene::ScrollbarMetrics::OVERFLOW,
-			|s| s.overflow_scrollbar_metrics(),
-		);
+		let viewport = view.viewport();
+		let clip = viewport.clip();
+		let overflow_view = overflow_view.unwrap_or_else(|| OverflowView {
+			viewport,
+			metrics: self.overflow_metrics(),
+		});
 		if let Some(background) = &snapshot.document_box {
 			self.draw(
 				background,
@@ -120,16 +181,7 @@ impl Renderer {
 				false,
 			);
 		}
-		for draw in underlay {
-			self.draw(
-				draw,
-				self.ui_origin.0,
-				self.ui_origin.1,
-				full,
-				view,
-				false,
-			);
-		}
+		self.draw_frame_layer(layers.underlay, full, view);
 		let start = snapshot
 			.blocks
 			.partition_point(|b| b.y + b.height() < view.scroll);
@@ -199,9 +251,9 @@ impl Renderer {
 				&mut scratch,
 				block,
 				index,
-				dy,
 				view,
-				metrics,
+				overflow_view,
+				sticky_overflow,
 			);
 		}
 		for staged in &scratch.backgrounds {
@@ -225,19 +277,22 @@ impl Renderer {
 				staged.hovered,
 			);
 		}
+		self.draw_frame_layer(layers.highlights, full, view);
+		// Projects the logical track into the rounded backing surface.
+		let sx = full.w / overflow_view.viewport.width;
+		let sy = full.h / overflow_view.viewport.height;
+		let project = |rect: Rect| Rect {
+			x: rect.x * sx,
+			y: rect.y * sy,
+			w: rect.w * sx,
+			h: rect.h * sy,
+		};
+		let overflow_clip = project(overflow_view.viewport.clip());
 		for (rect, color) in &scratch.tracks {
-			self.geometry.solid(*rect, *color, clip, view);
+			self.geometry
+				.solid(project(*rect), *color, overflow_clip, view);
 		}
-		for draw in overlay {
-			self.draw(
-				draw,
-				self.ui_origin.0,
-				self.ui_origin.1,
-				full,
-				view,
-				false,
-			);
-		}
+		self.draw_frame_layer(layers.overlay, full, view);
 		// Publish atomically; the loader must never observe a half-painted frame.
 		// A prewarm pass has no frame to publish and must not replace the demand
 		// of the one the reader is looking at. A preview pass adds to a frame
@@ -261,28 +316,19 @@ impl Renderer {
 		scratch: &mut FrameScratch,
 		block: &markview_layout::scene::PlacedBlock,
 		index: usize,
-		dy: f32,
 		view: &View<'_>,
-		metrics: markview_layout::scene::ScrollbarMetrics,
+		overflow_view: OverflowView,
+		sticky: bool,
 	) {
-		for (oi, o) in block.layout.overflow.iter().enumerate() {
-			let Some(rect) = block.overflow_rect(oi) else {
-				continue;
-			};
+		for oi in 0..block.layout.overflow.len() {
 			let offset =
 				view.horizontal.get(&(index, oi)).copied().unwrap_or(0.0);
-			let band = Rect {
-				x: view.left + rect.x,
-				y: dy + rect.y + rect.h,
-				w: o.rect.w,
-				h: metrics.overflow_band(o.gutter),
-			};
-			let Some(bar) = markview_layout::scene::Scrollbar::horizontal(
-				band,
+			let Some(bar) = block.overflow_scrollbar(
+				oi,
+				overflow_view.viewport,
 				offset,
-				o.content_width,
-				o.rect.w,
-				metrics,
+				overflow_view.metrics,
+				sticky,
 			) else {
 				continue;
 			};
@@ -363,8 +409,18 @@ impl Renderer {
 		// The fallback shaper caches the stylesheet it was built with, so a
 		// temporary one must not survive the frame or leak into it.
 		let fallback = self.fallback.take();
-		let result =
-			self.render_layers(snapshot, view, underlay, overlay, target);
+		let result = self.render_layers(
+			snapshot,
+			view,
+			FrameLayers {
+				underlay,
+				overlay,
+				..Default::default()
+			},
+			target,
+			false,
+			None,
+		);
 		self.stylesheet = previous;
 		self.fallback = fallback;
 		result
@@ -376,22 +432,55 @@ impl Renderer {
 		overlay: &[Draw],
 		target: &wgpu::TextureView,
 	) -> Result<wgpu::SubmissionIndex> {
-		self.render_layers(snapshot, view, &[], overlay, target)
+		self.render_layers(
+			snapshot,
+			view,
+			FrameLayers {
+				overlay,
+				..Default::default()
+			},
+			target,
+			true,
+			None,
+		)
+	}
+
+	/// Uses the host viewport for scrollbar geometry on a scaled surface.
+	pub fn render_in_viewport(
+		&mut self,
+		snapshot: &LayoutSnapshot,
+		view: &View<'_>,
+		viewport: Viewport,
+		target: &wgpu::TextureView,
+	) -> Result<wgpu::SubmissionIndex> {
+		let overflow = OverflowView {
+			viewport,
+			metrics: self.overflow_metrics(),
+		};
+		self.render_layers(
+			snapshot,
+			view,
+			FrameLayers::default(),
+			target,
+			true,
+			Some(overflow),
+		)
 	}
 
 	fn render_layers(
 		&mut self,
 		snapshot: &LayoutSnapshot,
 		view: &View<'_>,
-		underlay: &[Draw],
-		overlay: &[Draw],
+		layers: FrameLayers<'_>,
 		target: &wgpu::TextureView,
+		sticky_overflow: bool,
+		overflow_view: Option<OverflowView>,
 	) -> Result<wgpu::SubmissionIndex> {
 		// A preview or prewarm pass may have left the atlas full for content
 		// this frame does not show; only this pass's own content may force a
 		// rebuild of the frame the reader is looking at.
 		self.raster.begin_frame();
-		self.prepare(snapshot, view, underlay, overlay);
+		self.prepare(snapshot, view, layers, sticky_overflow, overflow_view);
 		let mask_full = self.raster.mask_full();
 		let color_full = self.raster.color_full();
 		if mask_full || color_full {
@@ -403,7 +492,13 @@ impl Renderer {
 			if color_full {
 				self.raster.reset_color();
 			}
-			self.prepare(snapshot, view, underlay, overlay);
+			self.prepare(
+				snapshot,
+				view,
+				layers,
+				sticky_overflow,
+				overflow_view,
+			);
 			if self.raster.full() {
 				bail!("Visible content exceeds the glyph atlases; reduce zoom");
 			}
@@ -441,12 +536,37 @@ impl Renderer {
 		scenes: &[crate::DocumentScene<'_>],
 		target: &wgpu::TextureView,
 	) -> Result<wgpu::SubmissionIndex> {
+		self.render_document_scenes_with_highlights(
+			snapshot,
+			view,
+			&[],
+			overlay,
+			scenes,
+			target,
+		)
+	}
+
+	/// Paints document highlights behind scrollbars and window chrome.
+	pub fn render_document_scenes_with_highlights(
+		&mut self,
+		snapshot: &LayoutSnapshot,
+		view: &View<'_>,
+		highlights: &[Draw],
+		overlay: &[Draw],
+		scenes: &[crate::DocumentScene<'_>],
+		target: &wgpu::TextureView,
+	) -> Result<wgpu::SubmissionIndex> {
 		if scenes.is_empty() {
 			self.preview_rejected = None;
 			self.images.release_guest();
 		}
+		let layers = FrameLayers {
+			highlights,
+			overlay,
+			..Default::default()
+		};
 		let mut submission =
-			self.render_layers(snapshot, view, &[], overlay, target)?;
+			self.render_layers(snapshot, view, layers, target, true, None)?;
 		for scene in scenes {
 			if let Some(next) =
 				self.render_document_scene(scene, view.scale, target)?
@@ -474,7 +594,8 @@ impl Renderer {
 		if self.preview_rejected == Some(rejected) {
 			return Ok(None);
 		}
-		let (view, viewport) = preview_view(preview, dpi, self.ui_origin);
+		let (view, viewport, slice) =
+			preview_view(preview, dpi, self.ui_origin);
 		let pointer = self.pointer;
 		let ratio = preview.snapshot.width.max(1.0) / preview.rect.w.max(1.0);
 		self.pointer = pointer.map(|(x, y)| {
@@ -484,7 +605,21 @@ impl Renderer {
 			)
 		});
 		self.guest = true;
-		self.prepare(preview.snapshot, &view, &[], &[]);
+		self.prepare(
+			preview.snapshot,
+			&view,
+			FrameLayers::default(),
+			preview.interaction.is_some(),
+			preview.interaction.map(|state| OverflowView {
+				// Backing pixels round, while the host clips at the logical slice.
+				viewport: Viewport {
+					width: preview.snapshot.width.max(1.0),
+					height: slice,
+					..view.viewport()
+				},
+				metrics: self.preview_overflow_metrics(state.overflow_metrics),
+			}),
+		);
 		self.guest = false;
 		self.pointer = pointer;
 		if self.raster.full() {
@@ -593,7 +728,7 @@ fn preview_view<'a>(
 	preview: &crate::Preview<'a>,
 	dpi: f32,
 	origin: (f32, f32),
-) -> (View<'a>, [f32; 4]) {
+) -> (View<'a>, [f32; 4], f32) {
 	let page = preview.snapshot.width.max(1.0);
 	let rect = preview.rect;
 	let slice = (rect.h.max(1.0) * page / rect.w.max(1.0)).max(1.0);
@@ -627,7 +762,7 @@ fn preview_view<'a>(
 		rect.w * dpi,
 		rect.h * dpi,
 	];
-	(view, viewport)
+	(view, viewport, slice)
 }
 
 #[cfg(test)]
@@ -659,7 +794,7 @@ mod tests {
 			theme: crate::Theme::Light,
 			horizontal: &horizontal,
 		};
-		let (view, _) = preview_view(&preview, 1.0, (0.0, 0.0));
+		let (view, _, _) = preview_view(&preview, 1.0, (0.0, 0.0));
 		// The slice is 800 px, so the old clamp moved the top to 2,200 px.
 		assert_eq!(view.scroll, 2_500.0);
 	}
@@ -687,7 +822,7 @@ mod tests {
 			theme: crate::Theme::Light,
 			horizontal: &horizontal,
 		};
-		let (view, viewport) = preview_view(&preview, 2.0, (10.0, 48.0));
+		let (view, viewport, _) = preview_view(&preview, 2.0, (10.0, 48.0));
 		assert_eq!(viewport, [100.0, 136.0, 600.0, 400.0]);
 		assert_eq!((view.left, view.top), (0.0, 0.0));
 	}

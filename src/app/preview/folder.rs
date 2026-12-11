@@ -69,7 +69,7 @@ impl<P: super::super::SendEvent> App<P> {
 				.find_map(|(index, rect)| (id == index).then_some(rect));
 		}
 		self.document_interaction()
-			.link_rect(self.preview_link_point())
+			.link_rect(self.preview_link_point()?)
 	}
 
 	pub(super) fn preview_beside_folder(&self, target: Target) -> bool {

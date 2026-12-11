@@ -21,13 +21,46 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+### Added
+
+- Render `$$…$$` math in Mermaid diagram labels with Ratex, preserving vector formulas in PDF exports.
+- On macOS, closing a directly launched reader keeps Markview available in the Dock. Readers launched for a document or as a new window quit on close after any active export finishes.
+
 ### Changed
 
-- On macOS, closing a directly launched reader keeps Markview available in the Dock. Readers launched for a document or as a new window quit on close after any active export finishes.
+- Render Mermaid diagrams with pele-rs, including left-to-right subgraphs inside top-to-bottom flowcharts (#29, #110). Diagram layout and the effect of some custom styles change.
+- Require MVSS format 4, reject retired Mermaid settings and require eight entries in `pie_colors`. See the [MVSS upgrade guide](docs/users/mvss-v4-upgrade.md).
+
+## 0.6.3 - 2026-12-11
+
+This release adds pinch-to-zoom for images and diagrams on macOS and Wayland and keeps horizontal scrollbars within reach as you read wide tables, code blocks, and formulas. It also recognizes empty YAML front matter and fixes a Markdown parsing slowdown.
+
+### Added
+
+- Pinch to zoom in the image viewer on macOS and Wayland, including photos, SVGs and Mermaid diagrams (#104).
 
 ### Fixed
 
+- Keep horizontal scrollbars within reach while reading wide tables, code blocks, and display formulas that extend below the viewport (#109).
+- Recognize empty YAML front matter and allow trailing spaces or tabs on its delimiter lines.
+
+### Security
+
+- Upgrade Comrak to 1.4.0 to fix a quadratic parsing case in Markdown link reference definitions.
+
+## 0.6.2 - 2026-12-02
+
+This release localizes the VS Code extension interface into multiple languages according to the editor's display language, keeps SVG images and Mermaid diagrams sharp in PDF exports and steady when reopened, and draws clearer strokes for dark text on light pages at high display scales.
+
+### Changed
+
+- Show the VS Code extension interface in English, Simplified Chinese, Traditional Chinese or Japanese according to the editor's display language, with externalized translations for commands, settings, notifications and webviews.
+
+### Fixed
+
+- Preserve vector shapes and lettering in PDF exports of SVG images and Mermaid diagrams so they stay sharp when zoomed or printed (#105).
 - Give dark text clearer strokes on light pages, including at high display scales (#102).
+- Keep SVG images and Mermaid diagrams at a consistent initial size when reopening the image viewer.
 
 ## 0.6.1 - 2026-11-30
 

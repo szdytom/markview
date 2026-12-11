@@ -151,7 +151,7 @@ fn small_dark_glyph_edges_gain_contrast_in_linear_light() -> anyhow::Result<()>
 		for (fg, bg) in [("283343", "F9FAFC"), ("FFFFFF", "000000")] {
 			let mut sheet = (*Stylesheet::bundled(false)).clone();
 			sheet.merge(&Stylesheet::parse(&format!(
-				"format_version=3\nversion=1\n[[rule]]\nwhen=['body']\ncolor='#{fg}'\nbackground='#{bg}'"
+				"format_version=4\nversion=1\n[[rule]]\nwhen=['body']\ncolor='#{fg}'\nbackground='#{bg}'"
 			))?);
 			let sheet = Arc::new(sheet);
 			let snapshot = LayoutEngine::new().layout(
@@ -219,7 +219,7 @@ fn merged_table_borders_have_single_stroke_coverage_at_every_scale()
 	));
 	let mut sheet = (*Stylesheet::bundled(false)).clone();
 	sheet.merge(&Stylesheet::parse(concat!(
-		"format_version=3\nversion=1\n",
+		"format_version=4\nversion=1\n",
 		"[[rule]]\nwhen=['body']\nbackground='#FFFFFF'\n",
 		"[[rule]]\nwhen=['table','cell']\nborder_width=2\n",
 		"border_color='#00000080'\nbackground='#FFFFFF'\n",
@@ -333,7 +333,7 @@ fn segmented_borders_stay_below_cell_text_with_zero_padding()
 	for widths in [[0, 0, 0], [8, 12, 16]] {
 		let mut sheet = (*Stylesheet::bundled(false)).clone();
 		sheet.merge(&Stylesheet::parse(&format!(concat!(
-			"format_version=3\nversion=1\n",
+			"format_version=4\nversion=1\n",
 			"[[rule]]\nwhen=['body']\ncolor='#000000'\nbackground='#FFFFFF'\n",
 			"[[rule]]\nwhen=['table','cell']\npadding=0\nborder_width={}\nborder_color='#FF0000'\n",
 			"[[rule]]\nwhen=['table','first_child','cell']\nborder_width={}\n",

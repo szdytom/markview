@@ -20,6 +20,64 @@ impl SvgFonts for DiagramFontSource<'_> {
 	}
 }
 
+/// PDF has no additive blend mode. Include nested images, masks and patterns
+/// when deciding whether the SVG needs the reader's compositor.
+fn uses_additive_blending(
+	group: &resvg::usvg::Group,
+	visited: &mut std::collections::HashSet<*const resvg::usvg::Group>,
+) -> bool {
+	use resvg::usvg::{BlendMode::PlusLighter, Node, filter::Kind};
+	if !visited.insert(std::ptr::from_ref(group)) {
+		return false;
+	}
+	group.blend_mode() == PlusLighter
+		|| group.filters().iter().flat_map(|f| f.primitives()).any(|p| {
+			matches!(p.kind(), Kind::Blend(blend) if blend.mode() == PlusLighter)
+		})
+		|| group.children().iter().any(|node| {
+			let mut found = matches!(node, Node::Group(g) if uses_additive_blending(g, visited));
+			node.subroots(|root| found = found || uses_additive_blending(root, visited));
+			found
+		})
+}
+
+/// Resolves SVG text with the same faces as the reader before crossing the
+/// `usvg` version boundary in `krilla-svg`.
+pub(super) fn pdf_svg(
+	bytes: &[u8],
+	fonts: Option<(&Arc<super::fonts::DiagramFonts>, &str)>,
+	generic_families: &[(String, Vec<String>)],
+) -> Result<super::Loaded> {
+	let fonts =
+		fonts.map(|(fonts, families)| (DiagramFontSource { fonts }, families));
+	let tree = markview_image::parse_svg(
+		bytes,
+		fonts
+			.as_ref()
+			.map(|(fonts, families)| (fonts as &dyn SvgFonts, *families)),
+		generic_families,
+	)?;
+	if uses_additive_blending(tree.root(), &mut Default::default()) {
+		return super::Loaded::new(
+			markview_image::rasterize_svg(&tree, None)?,
+			true,
+		);
+	}
+	let size = tree.size().to_int_size();
+	let intrinsic = (size.width(), size.height());
+	let svg = tree.to_string(&resvg::usvg::WriteOptions {
+		indent: resvg::usvg::Indent::None,
+		..Default::default()
+	});
+	Ok(super::Loaded {
+		intrinsic,
+		raster: intrinsic,
+		svg: true,
+		pixels: None,
+		pdf: Some(markview_pdf::PreparedImage::from_svg(&svg)?),
+	})
+}
+
 /// Decodes one image. `fonts` is the reader's own face set and the theme's
 /// family list, for an SVG that carries text; `None` resolves fonts the way
 /// an SVG file outside the reader does.

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
+import { vscodeLocale } from "./localization-fixture.mjs";
 let mockedModules = 0;
 const bundle = await build({
   entryPoints: ["vscode/src/extension.ts"],
@@ -59,6 +60,7 @@ test("export commands snapshot unsaved text, select templates, reveal success an
       ({ exportFontSize: 21, exportScale: 1.5 })[key] ?? fallback,
   };
   const vscode = {
+    ...vscodeLocale(),
     Uri: { file: uri },
     ProgressLocation: { Notification: 1 },
     workspace: { getConfiguration: () => config, isTrusted: true },
@@ -130,6 +132,7 @@ test("export commands snapshot unsaved text, select templates, reveal success an
   assert.equal(calls[0][8].fontSize, 21);
   assert.equal(calls[0][8].scale, 1.5);
   assert.equal(reveals[0][0], "revealFileInOS");
+  assert.equal(messages.at(-1), "Exported /tmp/result.pdf");
   document.isUntitled = true;
   document.uri = { scheme: "untitled", fsPath: "Untitled-1" };
   vscode.workspace.workspaceFolders = [{ uri: uri("/tmp") }];

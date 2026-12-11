@@ -7,6 +7,7 @@ use crate::{
 	state::{Command, PanelPage, TextField},
 };
 use markview_layout::{
+	scene::{PlacedBlock, ScrollbarMetrics, Viewport},
 	search::{SearchIndex, SearchMatch, SearchOptions},
 	text_input::TextInput,
 };
@@ -19,6 +20,38 @@ use std::{
 pub(super) const HEIGHT: f32 = 44.0;
 pub(super) fn bottom(open: bool) -> f32 {
 	if open { HEIGHT } else { super::BOTTOM }
+}
+
+fn search_scroll_target(
+	block: &PlacedBlock,
+	rect: Rect,
+	geometry: Viewport,
+	metrics: ScrollbarMetrics,
+	max_scroll: f32,
+) -> f32 {
+	let clip = geometry.clip();
+	let obscured = |scroll| {
+		let geometry = Viewport { scroll, ..geometry };
+		let visible = geometry.window_rect(rect);
+		(0..block.layout.overflow.len()).any(|index| {
+			block
+				.overflow_scrollbar(index, geometry, 0.0, metrics, true)
+				.is_some_and(|bar| bar.bars().0.intersect(visible).is_some())
+		})
+	};
+	let visible = geometry.window_rect(rect);
+	if visible.y >= clip.y
+		&& visible.y + visible.h <= clip.y + clip.h
+		&& !obscured(geometry.scroll)
+	{
+		return geometry.scroll.clamp(0.0, max_scroll);
+	}
+	let typical = (rect.y - clip.h * 0.25).clamp(0.0, max_scroll);
+	if obscured(typical) {
+		rect.y.clamp(0.0, max_scroll)
+	} else {
+		typical
+	}
 }
 #[derive(Default, Clone)]
 pub(crate) struct SearchState {
@@ -530,6 +563,12 @@ impl<P: SendEvent> App<P> {
 	}
 	pub(super) fn apply_search_navigation(&mut self) {
 		let viewport = self.viewport();
+		let geometry = self.view_geometry();
+		let metrics = self
+			.preferences
+			.values
+			.stylesheet
+			.overflow_scrollbar_metrics();
 		let session = &mut self.readers.session;
 		let search = &mut session.search;
 		if !search.open || !search.pending_navigation {
@@ -611,17 +650,19 @@ impl<P: SendEvent> App<P> {
 				}
 			}
 		}
-		let y = block.y + block.rect(cluster.command, cluster.rect).unwrap().y;
-		let to = if y < session.scrolling.offset
-			|| y + cluster.rect.h > session.scrolling.offset + viewport
-		{
-			y - viewport * 0.25
-		} else {
-			session.scrolling.offset
-		};
+		let mut rect = block.rect(cluster.command, cluster.rect).unwrap();
+		let (offset, _) = block.command_view(
+			cluster.command,
+			block_index,
+			&session.display.horizontal,
+		);
+		rect.x -= offset;
+		rect.y += block.y;
+		let max_scroll = session.display.snapshot.scroll_limit(viewport);
+		let to =
+			search_scroll_target(block, rect, geometry, metrics, max_scroll);
 		session.cancel_scroll_animation();
-		session.scrolling.offset =
-			to.clamp(0.0, session.display.snapshot.scroll_limit(viewport));
+		session.scrolling.offset = to;
 		session.search.pending_navigation = false;
 		self.worker.prioritize(session.coverage(viewport));
 	}

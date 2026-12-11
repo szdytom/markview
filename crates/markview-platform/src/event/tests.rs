@@ -225,6 +225,39 @@ fn entering_without_moving_updates_mouse_position() {
 		matches!(&events[..],[WindowEvent::CursorMoved {position,..}] if *position==PhysicalPosition::new(12.0,34.0))
 	);
 }
+
+#[cfg(not(target_vendor = "apple"))]
+proptest::proptest! {
+	#[test]
+	fn wayland_pinch_packets_compose_to_the_reported_scale(
+		scales in proptest::collection::vec(64u32..=1024, 1..32)
+	) {
+		let mut input = NativeInput::default();
+		for end in [TouchPhase::Ended, TouchPhase::Cancelled] {
+			let mut previous = 1.;
+			let mut observed = 1.;
+			let packets = std::iter::once((TouchPhase::Started, 1.)).chain(
+				scales.iter().map(|&scale| (TouchPhase::Moved, f64::from(scale) / 256.))
+			);
+			for (phase, scale) in packets {
+				let events = input.input(E::PinchGesture {
+					device_id: None,
+					delta: scale - previous,
+					phase,
+				});
+				let [WindowEvent::PinchGesture { delta, .. }] = &events[..] else {
+					panic!("expected a pinch gesture");
+				};
+				observed *= 1. + delta;
+				proptest::prop_assert!((observed - scale).abs() < 1e-12);
+				previous = scale;
+			}
+			input.input(E::PinchGesture { device_id: None, delta: 0., phase: end });
+			proptest::prop_assert!(input.wayland_pinch_scale.is_none());
+		}
+	}
+}
+
 #[test]
 fn drop_paths_decode_local_uris_and_reject_remote_or_invalid_values() {
 	let path = std::env::temp_dir().join("中文 file #1.md");

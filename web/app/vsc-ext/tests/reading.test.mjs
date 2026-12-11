@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { vscodeLocale } from "./localization-fixture.mjs";
 const bundle = await build({
   entryPoints: ["vscode/src/shared/service.ts"],
   bundle: true,
@@ -30,7 +31,7 @@ test("reading template selection and font catalog use the same UI template", asy
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "markview-reading-"));
   try {
     const custom = path.join(root, "custom.mvss.toml");
-    await fs.writeFile(custom, 'format_version=3\nversion=1\ntargets=["ui"]');
+    await fs.writeFile(custom, 'format_version=4\nversion=1\ntargets=["ui"]');
     const config = new Map([
       ["previewTemplate", "celadon"],
       ["previewStyleFile", ""],
@@ -40,6 +41,7 @@ test("reading template selection and font catalog use the same UI template", asy
       target;
     const module = { exports: {} };
     const vscode = {
+      ...vscodeLocale(),
       EventEmitter: class {
         fire() {}
         dispose() {}
@@ -94,6 +96,8 @@ test("reading template selection and font catalog use the same UI template", asy
     assert.equal((await services.readingTemplate()).id, "celadon");
     assert.equal((await services.pickTemplate("ui")).id, "celadon");
     assert.equal(target, "ui");
+    assert.equal(items[0].label, "Follow VS Code Theme");
+    assert.equal(items.at(-1).label, "Custom .mvss.toml…");
     assert.equal(
       items.some((item) => item.template?.id === "vangogh"),
       false,
@@ -112,6 +116,11 @@ test("reading template selection and font catalog use the same UI template", asy
       items.some((item) => item.template?.id === "vangogh"),
       true,
     );
+    Object.assign(vscode, vscodeLocale("zh-cn"));
+    choice = "celadon";
+    await services.pickTemplate("ui");
+    assert.equal(items[0].label, "跟随 VS Code 主题");
+    assert.equal(items.at(-1).label, "自定义 .mvss.toml…");
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

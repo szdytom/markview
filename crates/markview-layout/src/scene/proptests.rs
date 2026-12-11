@@ -20,6 +20,7 @@ fn shapes(x: f32, y: f32, depth: usize) -> Vec<Draw> {
 			version: 7,
 			rect,
 			title: "title".to_owned(),
+			dimensions: None,
 		},
 		Draw::Box {
 			rect,

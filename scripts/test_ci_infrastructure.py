@@ -105,6 +105,24 @@ class CiInfrastructureTest(unittest.TestCase):
         self.assertEqual(len(self.calls("apt-get:update")), 4)
         self.assertEqual(self.calls("apt-get:install"), [])
 
+    def test_regular_ci_propagates_nextest_failures_and_wires_the_junit_report(self):
+        workflow = (ROOT / ".github/workflows/checks.yml").read_text()
+        command = re.search(r"- name: Run regular tests\n"
+                            r"        id: regular-tests\n"
+                            r"        run: (.+)", workflow).group(1)
+        config = tomllib.loads((ROOT / ".config/nextest.toml").read_text())["profile"]["ci"]
+        self.assertEqual(config["retries"], 0)
+        report = workflow.split("- name: Upload regular test report\n", 1)[1].split("- name:", 1)[0]
+        self.assertIn("if: ${{ !cancelled() && steps.regular-tests.outcome != 'skipped' }}", report)
+        self.assertIn(f"path: target/nextest/ci/{config['junit']['path']}", report)
+        self.env["CI_TEST_FAILURES"] = '{"cargo": 1}'
+        result = subprocess.run(["bash", "-e", "-c", command], cwd=self.directory,
+                                env=self.env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 73, result.stderr)
+        self.assertEqual([call["args"] for call in self.calls("cargo")],
+                         [["nextest", "run", "--workspace", "--locked", "--all-targets",
+                           "--profile", "ci", "--no-tests", "fail"]])
+
     def test_golden_runner_never_updates_in_ci_and_propagates_failures(self):
         self.env.update(VK_DRIVER_FILES="test-driver", MARKVIEW_UPDATE_RENDER_GOLDENS="1")
         for args, failures, expected, updates in (

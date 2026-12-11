@@ -13,6 +13,8 @@ fuzz = []
 [dependencies]
 percent-encoding = "2"
 krilla.workspace = true
+krilla-svg = "0.8.1"
+usvg = { version = "0.47", default-features = false }
 skrifa.workspace = true
 swash.workspace = true
 parley.workspace = true

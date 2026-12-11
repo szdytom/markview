@@ -12,6 +12,7 @@ pub(super) struct FrameStyle {
 	pub(super) picture: bool,
 	pub(super) padding: [f32; 4],
 	pub(super) metrics: markview_layout::scene::ScrollbarMetrics,
+	pub(super) overflow_metrics: markview_layout::scene::ScrollbarMetrics,
 }
 
 impl Default for FrameStyle {
@@ -22,6 +23,8 @@ impl Default for FrameStyle {
 			picture: false,
 			padding: Default::default(),
 			metrics: Default::default(),
+			overflow_metrics:
+				markview_layout::scene::ScrollbarMetrics::OVERFLOW,
 		}
 	}
 }
@@ -37,6 +40,7 @@ pub(super) struct FloatingDocument {
 	pub(super) horizontal: HashMap<(usize, usize), f32>,
 	pub(super) state: markview_interaction::ViewState,
 	pub(super) metrics: markview_layout::scene::ScrollbarMetrics,
+	overflow_metrics: markview_layout::scene::ScrollbarMetrics,
 	gutter: f32,
 	picture: bool,
 }
@@ -55,6 +59,7 @@ impl FloatingDocument {
 			metrics,
 			right_centered,
 			picture,
+			..
 		} = frame;
 		let picture = picture && {
 			let margin = 8.0_f32.min(bounds.w / 2.0).min(bounds.h / 2.0);
@@ -117,22 +122,20 @@ impl FloatingDocument {
 	pub(super) fn picker(
 		mut snapshot: LayoutSnapshot,
 		body: Rect,
-		metrics: markview_layout::scene::ScrollbarMetrics,
-		picture: bool,
+		frame: FrameStyle,
 	) -> Self {
-		let picture = picture && image::fit(&mut snapshot, body.w, body.h);
+		let picture =
+			frame.picture && image::fit(&mut snapshot, body.w, body.h);
+		snapshot.height =
+			snapshot.height.max(snapshot.overflow_bottom().ceil());
 		let revision = snapshot.revision;
 		let mut doc = Self::embedded(
 			snapshot,
 			revision,
 			body,
 			body,
-			FrameStyle {
-				metrics,
-				picture,
-				..Default::default()
-			},
-			metrics.thickness,
+			FrameStyle { picture, ..frame },
+			frame.metrics.thickness,
 		);
 		doc.place_in_picker(body);
 		doc
@@ -167,6 +170,7 @@ impl FloatingDocument {
 			padding,
 			picture,
 			metrics,
+			overflow_metrics,
 			..
 		} = frame;
 		let mut floating = Self {
@@ -179,6 +183,7 @@ impl FloatingDocument {
 			horizontal: HashMap::new(),
 			state: Default::default(),
 			metrics,
+			overflow_metrics,
 			gutter,
 			picture,
 		};
@@ -194,6 +199,7 @@ impl FloatingDocument {
 		crate::render::Preview {
 			interaction: Some(crate::render::SceneInteraction {
 				held_overflow: self.state.held_overflow(),
+				overflow_metrics: self.overflow_metrics,
 				selection: self.state.selection,
 				revision: self.revision.get(),
 				hovered_link: self
@@ -243,6 +249,7 @@ impl FloatingDocument {
 			self.revision.get(),
 		)
 		.with_scrollbar_track(self.scrollbar_track())
+		.with_overflow_metrics(self.overflow_metrics)
 	}
 	pub(super) fn scrollbar(
 		&self,
@@ -286,7 +293,8 @@ impl FloatingDocument {
 			&self.horizontal,
 			self.revision.get(),
 		)
-		.with_scrollbar_track(self.scrollbar_track());
+		.with_scrollbar_track(self.scrollbar_track())
+		.with_overflow_metrics(self.overflow_metrics);
 		let max_scroll = view.max_scroll();
 		self.scroll.set_max(max_scroll);
 		if matches!(input, markview_interaction::ViewInput::Press { point, .. } if view.contains(point))
@@ -326,9 +334,8 @@ impl FloatingDocument {
 		update
 	}
 	pub(super) fn refresh_hover(&mut self) {
-		self.state.hover = self
-			.view()
-			.hover(self.state.cursor(), self.state.captured());
+		self.state.hover =
+			self.state.hover_at(&self.view(), self.state.cursor());
 	}
 	pub(super) fn horizontal_by(
 		&mut self,

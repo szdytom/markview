@@ -44,6 +44,17 @@ fn touch(app: &mut App<StubProxy>, id: u64, phase: TouchPhase, at: (f32, f32)) {
 	);
 }
 
+fn trackpad_pinch(app: &mut App<StubProxy>, phase: TouchPhase, delta: f64) {
+	event(
+		app,
+		WindowEvent::PinchGesture {
+			device_id: DeviceId::from_raw(0),
+			delta,
+			phase,
+		},
+	);
+}
+
 fn image_reader(source: &str, src: &str, loaded: bool) -> App<StubProxy> {
 	image_reader_like(source, src, loaded, false, (400, 400), (400, 400))
 }
@@ -89,6 +100,11 @@ fn image_reader_like(
 	}
 	app.readers.session.display.snapshot = LayoutEngine::new()
 		.layout_with_images(&document, &app.options(), &images);
+	move_to_image(&mut app, 0);
+	app
+}
+
+fn move_to_image(app: &mut App<StubProxy>, index: usize) {
 	let geometry = app.view_geometry();
 	let at = app
 		.readers
@@ -97,18 +113,18 @@ fn image_reader_like(
 		.snapshot
 		.blocks
 		.iter()
-		.find_map(|block| {
-			block.layout.draws.iter().find_map(|draw| match draw {
+		.flat_map(|block| {
+			block.draws().filter_map(|(_, draw, offset)| match draw {
 				Draw::Image { rect, .. } => Some((
-					geometry.left + rect.x + rect.w / 2.,
-					geometry.top + block.y + rect.y + rect.h / 2.,
+					geometry.left + offset[0] + rect.x + rect.w / 2.,
+					geometry.top + block.y + offset[1] + rect.y + rect.h / 2.,
 				)),
 				_ => None,
 			})
 		})
+		.nth(index)
 		.expect("an image is laid out");
-	move_to(&mut app, at);
-	app
+	move_to(app, at);
 }
 
 fn open(app: &mut App<StubProxy>) {
@@ -402,6 +418,48 @@ fn loaded_images_without_selectable_text_open_on_click() {
 }
 
 #[test]
+fn reopening_an_svg_keeps_its_initial_size() {
+	for (source, src) in [
+		("![](a.svg)", "a.svg"),
+		("```mermaid\ngraph TD\nA-->B\n```", "diagram:mermaid:test"),
+	] {
+		let mut app =
+			image_reader_like(source, src, true, true, (400, 200), (200, 100));
+		open(&mut app);
+		let (initial, _) = viewer_image(&mut app);
+		event(
+			&mut app,
+			WindowEvent::MouseWheel {
+				device_id: DeviceId::from_raw(0),
+				delta: MouseScrollDelta::LineDelta(0., 4.),
+				phase: TouchPhase::Moved,
+			},
+		);
+		let (zoomed, _) = viewer_image(&mut app);
+		assert!(zoomed.w > initial.w);
+
+		let (width, height) =
+			markview_layout::image::raster_size(zoomed.w, zoomed.h);
+		let images = &mut app.readers.session.display.snapshot.images;
+		images.entries.get_mut(src).unwrap().version = 2;
+		images.pixels.insert(
+			src.into(),
+			2,
+			Arc::new(Pixels {
+				width,
+				height,
+				rgba: vec![255; width as usize * height as usize * 4].into(),
+			}),
+		);
+		assert_eq!(viewer_image(&mut app), (zoomed, 2));
+		app.key_pressed(&Key::Named(NamedKey::Escape));
+		open(&mut app);
+		assert_eq!(viewer_image(&mut app), (initial, 2), "{src}");
+		assert_eq!((initial.w, initial.h), (400., 200.), "{src}");
+	}
+}
+
+#[test]
 fn touch_taps_open_and_close_images_without_taking_image_links() {
 	let mut app = image_reader("![](a.png)", "a.png", true);
 	let at = app.interaction.pointer.cursor();
@@ -448,6 +506,76 @@ fn touch_pinch_zooms_about_its_midpoint_without_closing_on_release() {
 }
 
 #[test]
+fn trackpad_pinch_zooms_images_and_mermaid_about_the_pointer() {
+	for (source, src, svg) in [
+		("![](a.png)", "a.png", false),
+		(
+			"```mermaid\ngraph TD\nA-->B\n```",
+			"diagram:mermaid:test",
+			true,
+		),
+	] {
+		let mut app =
+			image_reader_like(source, src, true, svg, (1024, 512), (256, 128));
+		open(&mut app);
+		let before = viewer_image(&mut app).0;
+		let (x, y) = (650., 430.);
+		move_to(&mut app, (x, y));
+		trackpad_pinch(&mut app, TouchPhase::Started, 0.);
+		trackpad_pinch(&mut app, TouchPhase::Moved, 1.);
+		trackpad_pinch(&mut app, TouchPhase::Moved, 1.);
+		let zoomed = viewer_image(&mut app).0;
+		assert_eq!((zoomed.w, zoomed.h), (before.w * 4., before.h * 4.));
+		assert_eq!(
+			(x - zoomed.x, y - zoomed.y),
+			((x - before.x) * 4., (y - before.y) * 4.)
+		);
+		trackpad_pinch(&mut app, TouchPhase::Moved, -0.5);
+		assert_eq!(viewer_image(&mut app).0.w, before.w * 2.);
+		trackpad_pinch(&mut app, TouchPhase::Ended, -0.5);
+		assert_eq!(viewer_image(&mut app).0, before);
+	}
+}
+
+#[test]
+fn trackpad_pinch_only_zooms_an_open_viewer() {
+	let source = format!("![](a.png)\n\n{}", "Filler.\n\n".repeat(80));
+	let mut app = image_reader(&source, "a.png", true);
+	let layout = app.readers.session.display.snapshot.blocks[0]
+		.layout
+		.clone();
+	trackpad_pinch(&mut app, TouchPhase::Started, 0.);
+	trackpad_pinch(&mut app, TouchPhase::Moved, 1.);
+	trackpad_pinch(&mut app, TouchPhase::Ended, 0.);
+	assert!(!app.interaction.overlays.viewer_open());
+	assert_eq!(app.readers.session.scrolling.offset, 0.);
+	assert!(Arc::ptr_eq(
+		&app.readers.session.display.snapshot.blocks[0].layout,
+		&layout
+	));
+
+	open(&mut app);
+	let before = viewer_image(&mut app).0;
+	event(
+		&mut app,
+		WindowEvent::CursorLeft {
+			device_id: DeviceId::from_raw(0),
+		},
+	);
+	trackpad_pinch(&mut app, TouchPhase::Started, 0.);
+	trackpad_pinch(&mut app, TouchPhase::Moved, 3.);
+	let zoomed = viewer_image(&mut app).0;
+	assert_eq!((zoomed.w, zoomed.h), (before.w * 4., before.h * 4.));
+	assert_eq!(
+		(zoomed.x + zoomed.w / 2., zoomed.y + zoomed.h / 2.),
+		(600., 400.)
+	);
+	trackpad_pinch(&mut app, TouchPhase::Moved, f64::NAN);
+	trackpad_pinch(&mut app, TouchPhase::Cancelled, -0.5);
+	assert_eq!(viewer_image(&mut app).0, zoomed);
+}
+
+#[test]
 fn wheel_zoom_ignores_larger_vector_rasters() {
 	let mut app = image_reader_like(
 		"![](a.png)",
@@ -459,7 +587,7 @@ fn wheel_zoom_ignores_larger_vector_rasters() {
 	);
 	open(&mut app);
 	let before = viewer_image(&mut app).0;
-	assert_eq!((before.w, before.h), (800., 400.));
+	assert_eq!((before.w, before.h), (400., 200.));
 
 	let factor = (0.2f32 * 7.).exp();
 	event(
@@ -523,7 +651,7 @@ fn touch_pinch_ignores_larger_vector_rasters() {
 	);
 	open(&mut app);
 	let before = viewer_image(&mut app).0;
-	assert_eq!((before.w, before.h), (800., 400.));
+	assert_eq!((before.w, before.h), (400., 200.));
 	touch(&mut app, 1, TouchPhase::Started, (550.0, 400.0));
 	touch(&mut app, 2, TouchPhase::Started, (650.0, 400.0));
 	touch(&mut app, 2, TouchPhase::Moved, (950.0, 400.0));
@@ -776,21 +904,30 @@ fn decoding_refreshes_the_viewer_dimensions_and_texture_version() {
 }
 
 #[test]
-fn a_rendered_vector_raster_keeps_its_device_pixel_size() {
-	let mut app = image_reader("![](a.png)", "a.png", false);
+fn svg_metadata_sets_the_fit_before_the_raster_arrives() {
+	let mut app = image_reader("![](a.svg)", "a.svg", false);
 	open(&mut app);
+	let (placeholder, _) = viewer_image(&mut app);
 	app.readers.session.display.snapshot.images.entries.insert(
-		"a.png".into(),
+		"a.svg".into(),
 		ImageInfo {
-			loading: false,
-			version: 2,
+			loading: true,
+			version: 1,
 			size: Some((400, 200)),
 			error: None,
 			svg: true,
 		},
 	);
-	app.readers.session.display.snapshot.images.pixels.insert(
-		"a.png".into(),
+	let (fit, _) = viewer_image(&mut app);
+	assert_ne!(fit, placeholder);
+	assert_eq!((fit.w, fit.h), (400., 200.));
+
+	let images = &mut app.readers.session.display.snapshot.images;
+	let info = images.entries.get_mut("a.svg").unwrap();
+	info.loading = false;
+	info.version = 2;
+	images.pixels.insert(
+		"a.svg".into(),
 		2,
 		Arc::new(Pixels {
 			width: 800,
@@ -798,35 +935,31 @@ fn a_rendered_vector_raster_keeps_its_device_pixel_size() {
 			rgba: vec![255; 800 * 400 * 4].into(),
 		}),
 	);
-	let (rect, _) = viewer_image(&mut app);
-	assert_eq!((rect.w, rect.h), (800., 400.));
+	assert_eq!(viewer_image(&mut app), (fit, 2));
 }
 
 #[test]
-fn a_vector_with_explicit_display_proportions_keeps_one_aspect_ratio() {
-	let mut app = image_reader("![](a.png)", "a.png", false);
+fn an_svg_preserves_the_clicked_occurrences_explicit_dimensions() {
+	let src = "a.svg";
+	let mut app = image_reader_like(
+		r#"<img src="a.svg" width="100" height="200">
+
+<img src="a.svg" width="300" height="100">"#,
+		src,
+		true,
+		true,
+		(400, 200),
+		(800, 400),
+	);
 	open(&mut app);
-	app.readers.session.display.snapshot.images.entries.insert(
-		"a.png".into(),
-		ImageInfo {
-			loading: false,
-			version: 2,
-			size: Some((400, 200)),
-			error: None,
-			svg: true,
-		},
-	);
-	app.readers.session.display.snapshot.images.pixels.insert(
-		"a.png".into(),
-		2,
-		Arc::new(Pixels {
-			width: 200,
-			height: 400,
-			rgba: vec![255; 200 * 400 * 4].into(),
-		}),
-	);
-	let (rect, _) = viewer_image(&mut app);
-	assert_eq!((rect.w, rect.h), (200., 400.));
+	let (first, _) = viewer_image(&mut app);
+	assert_eq!((first.w, first.h), (100., 200.));
+
+	app.key_pressed(&Key::Named(NamedKey::Escape));
+	move_to_image(&mut app, 1);
+	open(&mut app);
+	let (second, _) = viewer_image(&mut app);
+	assert_eq!((second.w, second.h), (300., 100.));
 }
 
 #[test]

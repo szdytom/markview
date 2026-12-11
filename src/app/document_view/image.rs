@@ -102,6 +102,7 @@ mod tests {
 				layout: Arc::new(BlockLayout {
 					draws: vec![Draw::Image {
 						src: "picture".into(), version: 0, rect: Rect::default(), title: String::new(),
+						dimensions: None,
 					}].into(), ..Default::default()
 				}),
 			});

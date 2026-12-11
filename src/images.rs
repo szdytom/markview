@@ -491,7 +491,7 @@ impl Images {
 			theme_key: 0,
 			svg_theme_key: 0,
 			initial_width: None,
-			theme: Arc::new(diagram::resolve(&Stylesheet::default(), None)),
+			theme: Arc::new(diagram::resolve(&Stylesheet::default())),
 			diagram: None,
 			fonts,
 		}
@@ -603,7 +603,7 @@ impl Images {
 			families: mermaid_families,
 			generic_families: svg_generic_families,
 		});
-		let resolved = diagram::resolve(sheet, None);
+		let resolved = diagram::resolve(sheet);
 		let faces = self.diagram.as_ref().map_or(0, DiagramRequest::key);
 		let key =
 			crate::document::fingerprint(&(faces, resolved.fingerprint()));
@@ -1037,10 +1037,9 @@ impl Images {
 						let theme = diagram.as_ref().map_or_else(
 							|| job.theme.clone(),
 							|diagram| {
-								let metrics: Arc<
-									dyn mermaid_rs_renderer::TextMetrics,
-								> = diagram.clone();
-								Arc::new(job.theme.with_metrics(metrics))
+								Arc::new(
+									job.theme.with_metrics(diagram.clone()),
+								)
 							},
 						);
 						if job.cancel.is_cancelled() {
@@ -1053,16 +1052,21 @@ impl Images {
 						if job.cancel.is_cancelled() {
 							anyhow::bail!("Cancelled");
 						}
+						let fonts = rasterizer_fonts(
+							&job.source,
+							diagram.as_ref(),
+							&theme,
+						);
+						let generics = theme.generic_font_families();
+						if job.pdf && image::guess_format(&bytes).is_err() {
+							return decode::pdf_svg(&bytes, fonts, generics);
+						}
 						let decoded = decode::decode_with_metadata(
 							&bytes,
 							job.target,
 							job.initial_width,
-							rasterizer_fonts(
-								&job.source,
-								diagram.as_ref(),
-								&theme,
-							),
-							theme.generic_font_families(),
+							fonts,
+							generics,
 							|size, svg| {
 								if publish_metadata
 									&& !job.cancel.is_cancelled()
@@ -1247,7 +1251,7 @@ impl Images {
 		self.schedule();
 	}
 
-	/// Only encoded resources survive a PDF load, shared by all source aliases.
+	/// Prepared PDF resources are retained, shared by all source aliases.
 	pub fn pdf_images(
 		&self,
 	) -> HashMap<(String, u64), markview_pdf::PreparedImage> {

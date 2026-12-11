@@ -14,7 +14,7 @@ small override; omitted properties come from the cascade described below.
 Declare the destinations at the top level, before any TOML table:
 
 ```toml
-format_version = 3
+format_version = 4
 version = 1
 targets = ["ui", "pdf"]
 ```
@@ -32,7 +32,7 @@ The export panel shares paper layout and stylesheet selection between PDF and PN
 ## A minimal valid file
 
 ```toml
-format_version = 3
+format_version = 4
 version = 1
 
 [meta]
@@ -52,7 +52,7 @@ color = "#315D86"
 decoration = ["underline"]
 ```
 
-`format_version` describes the file format and must be `3`. See the [MVSS 3 upgrade guide](mvss-v3-upgrade.md) for existing themes. `version` is the installed theme's revision, a non-negative integer. `meta` is optional and does not participate in styling.
+`format_version` describes the file format and must be `4`. See the [MVSS 4 upgrade guide](mvss-v4-upgrade.md) for existing themes. `version` is the installed theme's revision, a non-negative integer. `meta` is optional and does not participate in styling.
 
 ## Rules and conditions
 
@@ -363,7 +363,7 @@ The keys are SVG generic names. Values are ordered literal family names or `font
 
 ```toml
 [mermaid]
-theme = "dark"              # default, dark, forest, neutral, or modern
+theme = "dark"              # default, dark, forest, or neutral
 font_family = ["reading"]   # fontdef ids or literal families, in priority order
 background = "#202630"      # the diagram's own paper
 primary_color = "#2B3441"
@@ -371,13 +371,19 @@ primary_text_color = "#DCE3ED"
 line_color = "#A5B3C5"
 ```
 
-`theme` names a built-in palette and decides every field the table leaves out, so a theme that only sets `background` keeps the preset's nodes, edges and text; a stylesheet with no table at all keeps the renderer's light default. Every other field is the renderer's, one for one: `font_family`, `font_size`, `background`, `text_color`, `primary_color`, `primary_text_color`, `primary_border_color`, `line_color`, `secondary_color`, `tertiary_color`, `edge_label_background`, `cluster_background`, `cluster_border`, `sequence_actor_fill`, `sequence_actor_border`, `sequence_actor_line`, `sequence_note_fill`, `sequence_note_border`, `sequence_activation_fill`, `sequence_activation_border`, `git_commit_label_color`, `git_commit_label_background`, `git_tag_label_color`, `git_tag_label_background`, `git_tag_label_border`, `pie_title_text_color`, `pie_section_text_color`, `pie_legend_text_color`, `pie_stroke_color`, `pie_outer_stroke_color`, `pie_title_text_size`, `pie_section_text_size`, `pie_legend_text_size`, `pie_stroke_width`, `pie_outer_stroke_width` and `pie_opacity`. The `git_colors`, `git_inv_colors` and `git_branch_label_colors` palettes take eight colors each and `pie_colors` takes twelve; each one replaces a whole derived palette instead of adjusting it.
+The `theme` preset sets the starting palette. `default`, `base`, `mermaid` and `modern` select Pele's light palette. `dark`, `forest` and `neutral` select their own palettes. Names are case-insensitive.
+
+Without an explicit `background`, diagram paper and edge-label backgrounds follow the document's `body` background, or the `page` background for PDF exports. If that background is also unset, the preset supplies it.
+
+The table supports `font_family`, `font_size`, `background`, `primary_color` and `line_color`. The foreground uses `primary_text_color` with `text_color` as a fallback. The shared border uses `primary_border_color` with `cluster_border` as a fallback. The alternate fill uses `cluster_background` with `secondary_color` as a fallback. For sequence diagrams, `sequence_actor_fill`, `sequence_actor_border` and `sequence_note_fill` override the main fill, shared border and alternate fill. `sequence_actor_line` supplies the sequence line color when `line_color` is absent.
+
+`git_colors` for Git graphs and `pie_colors` for pie charts each take exactly eight colors. The renderer cycles through the array. The parser rejects unsupported keys. The [upgrade guide](mvss-v4-upgrade.md#retired-mermaid-fields) lists the keys retired in version 4.
 
 `font_family` is an array in priority order, and a name that matches a `fontdef` id means that definition's families—exactly as it does in a rule's `font`—so a theme can write `font_family = ["reading", "emoji"]`. Any other name is a literal family. To see which family a diagram really used, put `一` in a label: a sans-serif face ends the stroke as a rectangle, while a serif face adds a small triangle at its right end.
 
 A label is measured and drawn with the same faces: the theme's list draws what it covers, and a cluster it cannot draw falls back to the body text's Han faces—whichever faces its `font` candidates select for the reader's CJK convention—so a Chinese label comes out in the reader's own regional face rather than in whatever the system would fall back to. Latin labels keep the theme's own faces. Mermaid only materializes these configured candidates, the SVG generic candidates, and the selected CJK fallback candidates; it does not load every installed system face.
 
-Colors are `#RRGGBB` or `#RRGGBBAA`, as everywhere else in a stylesheet. Sizes are finite and positive, and `pie_opacity` runs from 0 to 1. Changing this table redraws every diagram: the source is parsed once and kept, so only its layout and drawing run again. The reader uses the selected theme's table, and an export uses the exporting stylesheet's. Diagrams are measured and drawn with the same faces the reader's own text is shaped with, so a definition satisfied by `--fonts` or a downloaded file works in a diagram too. The renderer and the rasterizer resolve faces through one policy: the theme's list first, then the body text's selected Han faces for a cluster the list cannot draw. Mermaid does not materialize other installed faces. `--ignore-system-fonts` applies to diagrams as well, so an export with pinned fonts pins its diagrams.
+Colors are `#RRGGBB` or `#RRGGBBAA`, as everywhere else in a stylesheet. Sizes are finite and positive. Changing this table redraws every diagram: the source is parsed once and kept, so only its layout and drawing run again. The reader uses the selected theme's table, and an export uses the exporting stylesheet's. Diagrams are measured and drawn with the same faces the reader's own text is shaped with, so a definition satisfied by `--fonts` or a downloaded file works in a diagram too. The renderer and the rasterizer resolve faces through one policy: the theme's list first, then the body text's selected Han faces for a cluster the list cannot draw. Mermaid does not materialize other installed faces. `--ignore-system-fonts` applies to diagrams as well, so an export with pinned fonts pins its diagrams.
 
 ## Cascade and inheritance
 

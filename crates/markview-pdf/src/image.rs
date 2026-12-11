@@ -1,6 +1,8 @@
 //! Compressed PDF resources and decoded-image fallback for standalone callers.
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use krilla::image::{BitsPerComponent, CustomImage, Image, ImageColorspace};
+use krilla::{geom::Size, surface::Surface};
+use krilla_svg::SurfaceExt;
 use markview_layout::image::ImageSnapshot;
 use markview_layout::image::Pixels;
 use std::collections::HashMap;
@@ -9,11 +11,39 @@ use std::{
 	sync::{Arc, mpsc},
 };
 
-/// A compressed PDF image; cloning shares the encoded resource.
+/// A prepared PDF image. Clones share the underlying resource.
 #[derive(Clone, Debug)]
-pub struct PreparedImage(Image);
+pub enum PreparedImage {
+	Raster(Image),
+	Svg(Arc<usvg::Tree>),
+}
 
 impl PreparedImage {
+	/// Reads the normalized SVG with its resolved glyph outlines.
+	pub fn from_svg(svg: &str) -> Result<Self> {
+		let mut options = usvg::Options::default();
+		options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+		let tree = usvg::Tree::from_str(svg, &options)
+			.context("Cannot prepare SVG for PDF")?;
+		Ok(Self::Svg(Arc::new(tree)))
+	}
+
+	pub(crate) fn draw(
+		&self,
+		surface: &mut Surface<'_>,
+		size: Size,
+	) -> Result<()> {
+		match self {
+			Self::Raster(image) => surface.draw_image(image.clone(), size),
+			Self::Svg(tree) => {
+				surface
+					.draw_svg(tree, size, Default::default())
+					.context("Cannot draw SVG in PDF")?;
+			}
+		}
+		Ok(())
+	}
+
 	/// Compresses pixels on Krilla's rayon pool before returning. Waiting here
 	/// keeps the loader's concurrency bound effective for compression too.
 	pub fn new(pixels: &Pixels) -> Result<Self> {
@@ -44,7 +74,7 @@ impl PreparedImage {
 		// Krilla drops its custom source after compression, disconnecting this
 		// channel. No raw channels remain queued when the loader continues.
 		let _ = receiver.recv();
-		Ok(Self(image))
+		Ok(Self::Raster(image))
 	}
 }
 
@@ -92,7 +122,7 @@ impl CustomImage for RawImage {
 pub struct Images<'a> {
 	snapshot: &'a ImageSnapshot,
 	prepared: Option<&'a HashMap<(String, u64), PreparedImage>>,
-	cache: HashMap<(String, u64), Option<Image>>,
+	cache: HashMap<(String, u64), Option<PreparedImage>>,
 }
 
 impl<'a> Images<'a> {
@@ -108,17 +138,21 @@ impl<'a> Images<'a> {
 	}
 
 	/// Resolves an image or reports why exporting it would leave a blank area.
-	pub fn get(&mut self, src: &str, version: u64) -> Result<Image> {
+	pub fn get(&mut self, src: &str, version: u64) -> Result<PreparedImage> {
 		let key = (src.to_owned(), version);
 		if let Some(image) = self.prepared.and_then(|images| images.get(&key)) {
-			return Ok(image.0.clone());
+			return Ok(image.clone());
 		}
 		if let Some(image) = self.cache.get(&key) {
 			return image.clone().ok_or_else(|| self.missing(src, version));
 		}
 		let pixels = self.snapshot.pixels.get(src, version);
 		let image = pixels.map(|pixels| {
-			Image::from_rgba8(pixels.rgba.to_vec(), pixels.width, pixels.height)
+			PreparedImage::Raster(Image::from_rgba8(
+				pixels.rgba.to_vec(),
+				pixels.width,
+				pixels.height,
+			))
 		});
 		self.cache.insert(key, image.clone());
 		image.ok_or_else(|| self.missing(src, version))

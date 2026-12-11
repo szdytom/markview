@@ -61,6 +61,95 @@ fn image(dir: &Path, name: &str, color: [u8; 4]) {
 		.save(dir.join(name))
 		.unwrap();
 }
+
+#[test]
+fn paper_png_draws_a_scrollbar_thicker_than_its_gutter() {
+	let dir = markview_test_support::TestDir::new();
+	let style = dir.path().join("scrollbar.mvss.toml");
+	let output = dir.path().join("table.png");
+	std::fs::write(&style, "format_version=4\nversion=1\ntargets=['pdf']\n[[rule]]\nwhen=['scrollbar']\ngutter=0\noverflow_thickness=20\ntrack='#FF00FF'\nthumb='#FF00FF'\n").unwrap();
+	let source = format!(
+		"| ID | Value |\n| --- | --- |\n| A | {} |\n\n{}",
+		"UnbreakableValue".repeat(32),
+		"Paragraph after the table.\n\n".repeat(8),
+	);
+	success(run(
+		&[
+			"--format",
+			"png",
+			"--offline",
+			"--output",
+			output.to_str().unwrap(),
+			"--style-file",
+			style.to_str().unwrap(),
+		],
+		&source,
+	));
+	let png = image::open(&output).unwrap().into_rgba8();
+	assert!(
+		png.rows()
+			.filter(|row| {
+				row.clone().any(|pixel| pixel.0 == [255, 0, 255, 255])
+			})
+			.count()
+			>= 20
+	);
+}
+
+#[test]
+fn render_png_keeps_horizontal_scrollbars_in_their_gutter() {
+	let dir = markview_test_support::TestDir::new();
+	let source = dir.path().join("table.md");
+	let output = dir.path().join("table.png");
+	let fonts = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join("crates/markview-layout/tests/fonts");
+	let row = format!("| A | {} |\n", "UnbreakableValue".repeat(16));
+	let render = |rows| {
+		std::fs::write(
+			&source,
+			format!("| ID | Value |\n| --- | --- |\n{}", row.repeat(rows)),
+		)
+		.unwrap();
+		let result = Command::new(env!("CARGO_BIN_EXE_markview"))
+			.arg("render")
+			.arg(&source)
+			.arg("--output")
+			.arg(&output)
+			.arg("--fonts")
+			.arg(&fonts)
+			.args([
+				"--offline",
+				"--ignore-system-fonts",
+				"--style",
+				"light",
+				"--width",
+				"360",
+				"--height",
+				"250",
+				"--column",
+				"240",
+			])
+			.output()
+			.unwrap();
+		assert!(
+			result.status.success(),
+			"{}",
+			String::from_utf8_lossy(&result.stderr)
+		);
+		let image = image::open(&output).unwrap().into_rgba8();
+		image.rows().any(|row| {
+			row.filter(|pixel| pixel.0 == [93, 108, 128, 255]).count() >= 12
+		})
+	};
+	assert!(
+		render(1),
+		"the scrollbar must render in the short table's gutter"
+	);
+	assert!(
+		!render(35),
+		"the scrollbar must stay below the clipped table"
+	);
+}
 #[test]
 fn stdin_pdf_keeps_all_text_pagination_and_relative_images() {
 	let dir = markview_test_support::TestDir::new();
@@ -118,17 +207,144 @@ fn stdin_pdf_keeps_all_text_pagination_and_relative_images() {
 		text.contains("First snapshot") && text.contains("Last snapshot"),
 		"{text}"
 	);
-	assert!(
-		pdf.objects
-			.values()
-			.any(|object| object.as_stream().is_ok_and(|stream| stream
+	assert!(pdf_bitmaps(&pdf).next().is_some());
+}
+fn export_svg(svg: &str) -> lopdf::Document {
+	let dir = markview_test_support::TestDir::new();
+	std::fs::write(dir.path().join("image.svg"), svg).unwrap();
+	let output = dir.path().join("output.pdf");
+	success(run(
+		&[
+			"--output",
+			output.to_str().unwrap(),
+			"--base-dir",
+			dir.path().to_str().unwrap(),
+			"--document-trust",
+			"trusted",
+		],
+		"![svg](image.svg)",
+	));
+	lopdf::Document::load(output).unwrap()
+}
+
+fn pdf_bitmaps(pdf: &lopdf::Document) -> impl Iterator<Item = &lopdf::Stream> {
+	pdf.objects
+		.values()
+		.filter_map(|o| o.as_stream().ok())
+		.filter(|stream| {
+			stream
 				.dict
 				.get(b"Subtype")
-				.is_ok_and(|kind| kind
-					.as_name()
-					.is_ok_and(|name| name == b"Image"))))
+				.and_then(lopdf::Object::as_name)
+				.is_ok_and(|name| name == b"Image")
+		})
+}
+
+#[test]
+fn svg_exports_its_path_to_pdf() {
+	let pdf = export_svg(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 60"><path d="M1 2 C11 12 21 22 31 32" fill="none" stroke="red"/></svg>"#,
+	);
+	let content = lopdf::content::Content::decode(
+		&pdf.get_page_content(pdf.get_pages()[&1]),
+	)
+	.unwrap();
+	assert!(content.operations.iter().any(|op| {
+		op.operator == "c"
+			&& op
+				.operands
+				.iter()
+				.map(lopdf::Object::as_float)
+				.collect::<Result<Vec<_>, _>>()
+				.unwrap()
+				== [11., 12., 21., 22., 31., 32.]
+	}));
+	assert_eq!(pdf_bitmaps(&pdf).count(), 0);
+}
+
+#[test]
+fn mermaid_math_exports_glyph_outlines_to_pdf() {
+	let dir = markview_test_support::TestDir::new();
+	let output = dir.path().join("math.pdf");
+	success(run(
+		&["--output", output.to_str().unwrap(), "--offline"],
+		"```mermaid\nflowchart LR\nA[\"$$\\textcolor{red}{\\frac{x_1}{\\sqrt{y}}}$$\"]\n```",
+	));
+	let pdf = lopdf::Document::load(output).unwrap();
+	assert_eq!(pdf_bitmaps(&pdf).count(), 0);
+	let content = lopdf::content::Content::decode(
+		&pdf.get_page_content(pdf.get_pages()[&1]),
+	)
+	.unwrap();
+	// The only red ink is the formula, whose glyphs must reach the PDF as paths.
+	assert!(content.operations.iter().any(|op| {
+		op.operator == "rg"
+			&& op
+				.operands
+				.iter()
+				.map(lopdf::Object::as_float)
+				.collect::<Result<Vec<_>, _>>()
+				.unwrap()
+				== [1., 0., 0.]
+	}));
+	assert!(
+		content
+			.operations
+			.iter()
+			.filter(|op| op.operator == "c")
+			.count()
+			> 10
 	);
 }
+
+#[test]
+fn oversized_mermaid_math_exports_with_bounded_memory() {
+	if !markview_platform::test_support::shell_launch() {
+		return;
+	}
+	let dir = markview_test_support::TestDir::new();
+	let output = dir.path().join("bounded-math.pdf");
+	for latex in [
+		r"x^2",
+		r"\begin{array}{:c}\rule{1em}{1000000000em}\end{array}",
+	] {
+		let mut command = Command::new("sh");
+		// Limit address space to `1.5 GiB` so a regression cannot kill the test runner.
+		command.args([
+			"-c",
+			"ulimit -c 0 && ulimit -v 1572864 && exec \"$@\"",
+			"markview-test",
+			env!("CARGO_BIN_EXE_markview"),
+			"export",
+			"--stdin",
+			"--font-file",
+			&font(),
+			"--output",
+			output.to_str().unwrap(),
+			"--offline",
+		]);
+		success(invoke(
+			command,
+			&format!("```mermaid\nflowchart LR\nA[\"$${latex}$$\"]\n```"),
+		));
+	}
+	let pdf = lopdf::Document::load(output).unwrap();
+	assert_eq!(pdf.get_pages().len(), 1);
+	assert_eq!(pdf_bitmaps(&pdf).count(), 0);
+}
+
+#[test]
+fn svg_additive_blending_preserves_the_composited_color() {
+	let pdf = export_svg(
+		r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="red"/><rect width="4" height="4" fill="blue" style="mix-blend-mode:plus-lighter"/></svg>"#,
+	);
+	let blend = pdf_bitmaps(&pdf).next().unwrap();
+	assert_eq!(
+		blend.decompressed_content().unwrap(),
+		[255, 0, 255].repeat(16)
+	);
+}
+
 #[test]
 fn full_png_keeps_first_and_last_images_across_tiles() {
 	let dir = markview_test_support::TestDir::new();
@@ -226,7 +442,7 @@ fn buffer_exports_preserve_resource_trust_and_explicit_image_grants() {
 fn custom_templates_errors_and_cancellation_preserve_target() {
 	let dir = markview_test_support::TestDir::new();
 	let style = dir.path().join("custom.mvss.toml");
-	std::fs::write(&style, "format_version=3\nversion=1\ntargets=['pdf']\n[page]\nsize='a5'\n[mermaid]\nfont_family=['Diagram Literal']\n[[rule]]\nwhen=['code_block']\nfont=[{family='Code Literal'}]\n[[fontdef]]\nid='serif'\nlookfor=['Noto Serif']\n").unwrap();
+	std::fs::write(&style, "format_version=4\nversion=1\ntargets=['pdf']\n[page]\nsize='a5'\n[mermaid]\nfont_family=['Diagram Literal']\n[[rule]]\nwhen=['code_block']\nfont=[{family='Code Literal'}]\n[[fontdef]]\nid='serif'\nlookfor=['Noto Serif']\n").unwrap();
 	let output = dir.path().join("custom.pdf");
 	success(run(
 		&[
@@ -320,7 +536,7 @@ fn file_and_buffer_pdf_exports_share_templates_fonts_and_reading_options() {
 	let text = "# Snapshot\n\nBody paragraph.\n\n中文\n";
 	std::fs::write(&source, text).unwrap();
 	let style = dir.path().join("custom.mvss.toml");
-	std::fs::write(&style, "format_version=3\nversion=1\ntargets=['pdf']\n[page]\nsize='a5'\nlandscape=true\n[[rule]]\nwhen=['p']\nmedia=['landscape','pdf']\nline_height=1.8\n").unwrap();
+	std::fs::write(&style, "format_version=4\nversion=1\ntargets=['pdf']\n[page]\nsize='a5'\nlandscape=true\n[[rule]]\nwhen=['p']\nmedia=['landscape','pdf']\nline_height=1.8\n").unwrap();
 	let cjk = Path::new(env!("CARGO_MANIFEST_DIR")).join(
 		"crates/markview-render/tests/fonts/NotoSerifCJKtc-Regular-subset.otf",
 	);

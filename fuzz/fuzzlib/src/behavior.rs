@@ -41,6 +41,7 @@ pub fn draw(d: &Draw) -> Value {
 			version,
 			rect: r,
 			title,
+			..
 		} => {
 			json!({"kind":"image","src":src,"version":version,"rect":rect(*r),"title":title})
 		}

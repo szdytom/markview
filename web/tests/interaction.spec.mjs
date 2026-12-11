@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { decodePng } from "./png.mjs";
 
 test.setTimeout(120_000);
 
@@ -58,6 +59,98 @@ test("hover follows scrolling and pointer cancellation never activates", async (
   },image);
   expect(imageResult.action).toMatchObject({kind:"image",target:"demo.png"});
   expect(imageResult.cursor).not.toBe("pointer");
+});
+
+test("a sticky table scrollbar owns the cursor over a covered link", async ({ page }) => {
+  await ready(page);
+  await page.evaluate(() => {
+    window.mv.resize(400, 400, 1);
+    const row = "| [Target](https://example.com) | " + "unbreakable".repeat(18) + " |\n";
+    window.mv.setMarkdown("| Link | Value |\n| --- | --- |\n" + row.repeat(20));
+  });
+  const point = await target(page);
+  const result = await page.evaluate(({ x, y }) => {
+    const mv = window.mv;
+    mv.pointerDown(x, y);
+    const exposed = mv.pointerUp(x, y);
+    mv.cancelPointer();
+    mv.pointerDown(x, y);
+    // The reading area's bottom inset is 10 px and the grab band is 8 px.
+    const beforeResize = mv.stats().revision;
+    mv.resize(400, y + 14, 1);
+    const duringResize = mv.stats().revision;
+    const coveredRelease = mv.pointerUp(x, y);
+    mv.pointerMove(x, y);
+    const covered = mv.cursor();
+    mv.pointerDown(x, y);
+    const dragging = mv.cursor();
+    mv.pointerMove(380, y);
+    const released = mv.pointerUp(380, y);
+    return { exposed, covered, dragging, released, beforeResize, duringResize, coveredRelease };
+  }, point);
+  expect(result.exposed).toMatchObject({ kind: "link", target: "https://example.com" });
+  expect(result.released).toBeNull();
+  expect(result.dragging).toBe("default");
+  expect(result.covered).toBe("default");
+  expect(result.duringResize).toBe(result.beforeResize);
+  expect(result.coveredRelease).toBeNull();
+});
+
+test("paint and drag agree at fractional canvas heights", async ({ page }) => {
+  await ready(page);
+  await page.evaluate(() => {
+    const mv = window.mv;
+    mv.registerStylesheet("colored-scrollbar", "format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\nthumb='#FF00FF'\nthumb_hover='#FF00FF'");
+    mv.setStylesheets(["colored-scrollbar"]);
+    const row = "| Label | " + "unbreakable".repeat(18) + " |\n";
+    mv.setMarkdown("| Label | Value |\n| --- | --- |\n" + row.repeat(40));
+  });
+  const canvas = page.locator("#view");
+  async function thumb() {
+    const png = decodePng(await canvas.screenshot());
+    for (let y = 0; y < png.height; y++) {
+      for (let x = 0; x < png.width; x++) {
+        const i = (y * png.width + x) * png.channels;
+        if (png.data[i] > 250 && png.data[i + 1] < 5 && png.data[i + 2] > 250) {
+          return { x: x + 0.5, y: y + 0.5 };
+        }
+      }
+    }
+    return null;
+  }
+  const observed = [];
+  for (const [height, dpr] of [[27.75, 1], [35.75, 1], [60, 1], [100.55, 1], [396, 0.115]]) {
+    await page.evaluate(({ height, dpr }) => {
+      const mv = window.mv;
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: dpr });
+      document.querySelector("#view").style.cssText = `width:400px;height:${height}px;image-rendering:pixelated`;
+      mv.resize(400, height, dpr);
+    }, { height, dpr });
+    await page.waitForFunction(() => !window.mv.stats().pending);
+    await page.evaluate(() => {
+      const mv = window.mv;
+      mv.setScroll(100);
+      mv.frame();
+    });
+    const before = await thumb();
+    expect(await canvas.evaluate((element) => element.height)).toBe(Math.round(height * dpr));
+    if (!before) continue;
+    // A low-resolution backing pixel covers several CSS pixels.
+    const inset = dpr < 1 ? 0.5 / dpr : 0;
+    await page.evaluate(({ x, y }) => {
+      const mv = window.mv;
+      mv.pointerDown(x, y);
+      mv.pointerMove(x + 90, y);
+      mv.pointerUp(x + 90, y);
+      mv.frame();
+    }, { x: before.x + inset, y: before.y + inset });
+    const after = await thumb();
+    observed.push({ height, moved: after !== null && after.x > before.x + 50 });
+  }
+  expect(observed).toContainEqual({ height: 60, moved: true });
+  expect(observed).toContainEqual({ height: 100.55, moved: true });
+  expect(observed).toContainEqual({ height: 396, moved: true });
+  expect(observed.filter(({ moved }) => !moved)).toEqual([]);
 });
 
 test("details toggles preserve a pending layout and anchors expand hidden content", async ({ page }) => {

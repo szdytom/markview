@@ -1,11 +1,17 @@
 use super::*;
 use markview_layout::{
 	document::{BlockId, FieldId, LinkOccurrenceId},
+	image::ImageDimensions,
 	scene::{BlockLayout, Draw, LinkRect, Overflow, Paint, PlacedBlock},
 	text::{TextCluster, TextNode},
 };
 use proptest::prelude::*;
 use std::sync::Arc;
+
+const IMAGE_DIMENSIONS: ImageDimensions = ImageDimensions {
+	width: Some(80),
+	height: None,
+};
 
 pub(crate) fn fixture(y: f32, content_width: f32) -> LayoutSnapshot {
 	let text_rect = Rect {
@@ -48,6 +54,7 @@ pub(crate) fn fixture(y: f32, content_width: f32) -> LayoutSnapshot {
 						version: 7,
 						rect: image_rect,
 						title: "Image title".to_owned(),
+						dimensions: Some(Arc::new(IMAGE_DIMENSIONS)),
 					},
 				]
 				.into(),
@@ -85,6 +92,42 @@ pub(crate) fn fixture(y: f32, content_width: f32) -> LayoutSnapshot {
 
 proptest! {
 	#[test]
+	fn sticky_tracks_follow_the_visible_slice_of_each_overflow(
+		block_y in 0u16..128, viewport_height in 1u16..70, scroll in 0u16..200,
+		thickness in 1u16..17, offset in 0u16..97,
+	) {
+		let snapshot = fixture(f32::from(block_y), 160.0);
+		let viewport = Viewport {
+			width: 200.0, height: f32::from(24 + viewport_height), left: 12.0,
+			top: 16.0, bottom: 8.0, scroll: f32::from(scroll),
+		};
+		let horizontal = Horizontal::from([((0, 0), f32::from(offset))]);
+		let context = DocumentInteraction { snapshot: &snapshot, viewport, horizontal: &horizontal, revision: 1 };
+		let metrics = ScrollbarMetrics { thickness: f32::from(thickness) };
+		let start = f32::from(block_y) - f32::from(scroll);
+		let end = start + 40.0;
+		let height = f32::from(viewport_height);
+		let visible = height - start.max(0.0);
+		let natural_band = 8.0_f32.min(height / 2.0);
+		let sticky_band = natural_band.min((visible / 2.0).max(8.0));
+		let (expected_y, expected_h) = if height >= 8.0 && visible >= sticky_band && end + natural_band > height {
+			((end + (natural_band - sticky_band) / 2.0).min(height - sticky_band), sticky_band)
+		} else {
+			(end, natural_band)
+		};
+		let bar = context.overflow_bar(0, 0, metrics).unwrap();
+		prop_assert_eq!(bar.track.y, viewport.top + expected_y);
+		prop_assert_eq!(bar.track.h, expected_h);
+		prop_assert!((bar.scroll_for(bar.thumb.x, bar.track.y, 0.0) - f32::from(offset)).abs() < 0.001);
+		for row in -1..=viewport_height as i32 {
+			let y = row as f32 + 0.5;
+			let point = Point::new(40.0, viewport.top + y);
+			let on_track = (0.0..=height).contains(&y) && (expected_y..=expected_y + expected_h).contains(&y);
+			prop_assert_eq!(context.overflow_bar_at(point, metrics).is_some(), on_track);
+		}
+	}
+
+	#[test]
 	fn hover_and_cursor_follow_independent_clipped_window_regions(
 		left in 0i16..33, top in 0i16..33, scroll in 0i16..129, block_y in 0i16..129,
 		horizontal_offset in -64i16..257, x in -32i16..193, y in -32i16..257,
@@ -113,7 +156,11 @@ proptest! {
 				prop_assert!(rect.x >= 0.0 && rect.y >= f32::from(top));
 				prop_assert!(rect.x + rect.w <= 200.0 && rect.y + rect.h <= 224.0);
 			}
-			prop_assert_eq!(context.image(point), image.then_some(("image", Rect { x: 50.0, y: 5.0, w: 50.0, h: 20.0 }, "Image title")));
+			let placement = ImagePlacement {
+				rect: Rect { x: 50.0, y: 5.0, w: 50.0, h: 20.0 },
+				dimensions: IMAGE_DIMENSIONS,
+			};
+			prop_assert_eq!(context.image(point), image.then_some(("image", placement, "Image title")));
 			for links_clickable in [false, true] {
 				for images_clickable in [false, true] {
 					let cursor = if (link && links_clickable) || (image && images_clickable) { Cursor::Pointer } else if text { Cursor::Text } else { Cursor::Default };
@@ -152,7 +199,8 @@ proptest! {
 			prop_assert_eq!(context.overflow_at(point), inside.then_some((0, 0)));
 			let bar = context.overflow_bar(0, 0, ScrollbarMetrics { thickness: f32::from(thickness) }).unwrap();
 			prop_assert_eq!(bar.max_scroll(), f32::from(extra));
-			prop_assert_eq!(bar.track, Rect { x: 10.0, y: 50.0, w: 64.0, h: f32::from(thickness.max(8)) });
+			prop_assert_eq!(bar.track, Rect { x: 10.0, y: 50.0, w: 64.0, h: 8.0 });
+			prop_assert_eq!(bar.bars().0.h, f32::from(thickness.min(8)));
 			let pointer = Point::new(bar.track.x + bar.track.w * 0.5, bar.track.y + bar.track.h * 0.5);
 			prop_assert_eq!(context.overflow_bar_at(pointer, ScrollbarMetrics { thickness: f32::from(thickness) }).map(|(block, overflow, _)| (block, overflow)), Some((0, 0)));
 		}

@@ -1,4 +1,4 @@
-//! Markview Stylesheet v3: strict parsing, field-wise cascading and semantic text styles.
+//! Strict MVSS parsing, field-wise cascading and semantic text styles.
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
@@ -15,11 +15,14 @@ use super::{
 impl StylesheetSource {
 	pub fn parse(source: &str) -> Result<Self> {
 		let mut doc = source.parse::<toml_edit::DocumentMut>()?;
-		let format_version =
-			doc.remove("format_version").and_then(|v| v.as_integer());
-		if format_version != Some(super::FORMAT_VERSION) {
+		let format_version = doc
+			.remove("format_version")
+			.and_then(|v| v.as_integer())
+			.context("format_version: expected an integer")?;
+		if format_version != super::FORMAT_VERSION {
 			bail!(
-				"format_version: expected stylesheet format version = 3; formats 1 and 2 are no longer read. Upgrade guide: https://github.com/szdytom/markview/blob/main/docs/users/mvss-v3-upgrade.md"
+				"format_version: expected {}, found {format_version}. Upgrade guide: https://github.com/szdytom/markview/blob/main/docs/users/mvss-v4-upgrade.md",
+				super::FORMAT_VERSION
 			);
 		}
 		let version = doc

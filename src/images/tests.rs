@@ -5,7 +5,6 @@ use super::{
 };
 use base64::Engine;
 use image::{Rgb, RgbImage, Rgba, RgbaImage};
-use mermaid_rs_renderer::TextMetrics as _;
 use std::{fs, io::Cursor};
 
 /// Decodes with the pinned SVG font database, as a standalone image does.
@@ -15,7 +14,7 @@ fn decode(bytes: &[u8], target: Option<(u32, u32)>) -> Result<Decoded> {
 
 /// The diagram theme a test that never switches stylesheets renders with.
 fn diagram_theme() -> diagram::DiagramTheme {
-	diagram::resolve(&Stylesheet::default(), None)
+	diagram::resolve(&Stylesheet::default())
 }
 
 fn png(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
@@ -566,7 +565,7 @@ fn a_private_font_directory_draws_a_diagram() {
 	// shared with the renderer and the rasterizer for.
 	let config = crate::test_support::fonts();
 	let sheet = Stylesheet::parse(
-		"format_version=3\nversion=1\n\
+		"format_version=4\nversion=1\n\
 		 [mermaid]\ntheme='default'\nfont_family=['Noto Serif']",
 	)
 	.unwrap();
@@ -619,7 +618,7 @@ fn android_variable_font_draws_mermaid_labels() {
 		..Default::default()
 	};
 	let sheet = Stylesheet::parse(
-		"format_version=3\nversion=1\n\
+		"format_version=4\nversion=1\n\
 		 [svg.generic_font_family]\nsans-serif=['Roboto Flex']\n\
 		 [mermaid]\ntheme='dark'\nprimary_text_color='#ff0000'",
 	)
@@ -733,9 +732,26 @@ fn a_new_diagram_theme_redraws_the_diagram() {
 		pixels[&src].rgba.to_vec()
 	};
 	let light = painted(&images);
+	for background in ["#f9fafc", "#fff8e7"] {
+		let sheet = Stylesheet::parse(&format!(
+			"format_version=4\nversion=1\n[[rule]]\nwhen=['body']\nbackground='{background}'"
+		))
+		.unwrap();
+		images.prepare(
+			&doc,
+			Path::new("note.md"),
+			1,
+			false,
+			&sheet,
+			&crate::test_support::fonts(),
+		);
+		images.wait();
+		let expected = sheet.diagram_background().unwrap().0.to_be_bytes();
+		assert_eq!(&painted(&images)[..4], &expected);
+	}
 	// The same revision and the same source, only the stylesheet differs.
 	let dark = Stylesheet::parse(
-		"format_version=3\nversion=1\n[mermaid]\ntheme='dark'\nbackground='#101820'",
+		"format_version=4\nversion=1\n[mermaid]\ntheme='dark'\nbackground='#101820'",
 	)
 	.unwrap();
 	images.prepare(
@@ -843,7 +859,7 @@ fn a_diagram_failure_does_not_outlive_its_theme() {
 	let src = resource_key(specs[0], Path::new("note.md"));
 	let mut images = images(true);
 	let huge = Stylesheet::parse(
-		"format_version=3\nversion=1\n[mermaid]\nfont_size=4000",
+		"format_version=4\nversion=1\n[mermaid]\nfont_size=4000",
 	)
 	.unwrap();
 	images.prepare(
@@ -858,7 +874,7 @@ fn a_diagram_failure_does_not_outlive_its_theme() {
 	assert!(images.snapshot.entries[&src].error.is_some());
 	// The next theme draws a size that fits, and must get its own chance.
 	let dark = Stylesheet::parse(
-		"format_version=3\nversion=1\n[mermaid]\ntheme='dark'",
+		"format_version=4\nversion=1\n[mermaid]\ntheme='dark'",
 	)
 	.unwrap();
 	images.prepare(
@@ -911,7 +927,7 @@ fn a_failure_from_the_previous_theme_is_retried() {
 		e.ticket
 	};
 	let dark = Stylesheet::parse(
-		"format_version=3\nversion=1\n[mermaid]\ntheme='dark'",
+		"format_version=4\nversion=1\n[mermaid]\ntheme='dark'",
 	)
 	.unwrap();
 	images.prepare(&doc, path, 1, false, &dark, &crate::test_support::fonts());
@@ -931,6 +947,37 @@ fn a_failure_from_the_previous_theme_is_retried() {
 	assert!(entry.info.error.is_none(), "{:?}", entry.info.error);
 	assert!(entry.busy, "the diagram was not scheduled again");
 	assert_ne!(entry.ticket, old_ticket);
+}
+
+#[test]
+fn compatibility_fixtures_render_every_diagram() {
+	let fonts = crate::test_support::fonts();
+	let sheet = Stylesheet::default();
+	for (source, count) in [
+		(include_str!("../../tests/fixtures/diagrams/math.md"), 2),
+		(include_str!("../../tests/fixtures/diagrams/subgraph.md"), 1),
+		(
+			include_str!("../../tests/fixtures/diagrams/compatibility.md"),
+			5,
+		),
+	] {
+		let doc = markview_commonmark::parse(source);
+		let mut images =
+			Images::with_cache_and_fonts(true, None, fonts.clone());
+		images.prepare(&doc, Path::new("note.md"), 1, false, &sheet, &fonts);
+		images.wait();
+		assert_eq!(images.snapshot.entries.len(), count);
+		let pixels = images.snapshot.decoded();
+		assert_eq!(pixels.len(), count);
+		for (key, info) in &images.snapshot.entries {
+			assert!(info.error.is_none(), "{key}: {info:?}");
+			let (colors, _) = pixels[key].rgba.as_chunks::<4>();
+			assert!(
+				colors.iter().any(|pixel| *pixel != colors[0]),
+				"{key}: blank diagram"
+			);
+		}
+	}
 }
 
 #[test]
@@ -975,14 +1022,6 @@ fn broken_mermaid_diagram_becomes_an_error_placeholder() {
 	let key = resource_key(specs[0], Path::new("note.md"));
 	assert!(images.snapshot.entries[&key].error.is_none());
 	assert!(images.snapshot.decoded().contains_key(&key));
-}
-
-#[test]
-fn diagram_graph_budget_accepts_the_limit_and_rejects_one_more() {
-	assert!(diagram::within_graph_budget(diagram::MAX_GRAPH_ELEMENTS));
-	assert!(!diagram::within_graph_budget(
-		diagram::MAX_GRAPH_ELEMENTS + 1
-	));
 }
 
 #[test]
@@ -1050,10 +1089,8 @@ fn pathological_mermaid_chain_becomes_an_error_placeholder() {
 }
 
 #[test]
-fn mermaid_chain_just_under_the_graph_budget_renders() {
-	// Every edge adds one node and one edge, so a path of `n` edges spends
-	// `2n + 1` of the budget. This one stays just inside it.
-	let edges = diagram::MAX_GRAPH_ELEMENTS / 2 - 1;
+fn mermaid_chain_at_the_flowchart_edge_limit_renders() {
+	let edges = diagram::MAX_FLOWCHART_EDGES;
 	let mut code = String::from("flowchart TD\n");
 	for i in 0..edges {
 		code.push_str(&format!("N{i}-->N{}\n", i + 1));

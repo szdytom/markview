@@ -1,0 +1,1 @@
+Horizontal scrollbars stay within reach on wide tables, code blocks, and formulas. Markview also recognizes empty YAML front matter and fixes a Markdown parsing slowdown.

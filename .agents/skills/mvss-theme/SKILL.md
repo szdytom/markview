@@ -13,7 +13,7 @@ Choose a reading context and deliberate visual identity. Define paper, ink, surf
 
 - `builtin` is hidden and always last. Themes contain explicit differences, never a copy of all fallback rules. Reader style order is highest priority first; named themes must be merged as raw declarations.
 - Declare top-level `targets = ["ui"]`, `["pdf"]`, or `["ui", "pdf"]` for the intended destinations. Omission supports both; empty arrays, duplicates and unknown names are invalid. Targets apply to each file before merging. The export panel uses `pdf` for PDF and PNG; `--render` can preview either.
-- Use format version 2, a revision `version`, and useful `meta.name`/`meta.description`. Do not put personal reading width, base size or alignment preferences in the theme.
+- Use the `format_version` required by the stylesheet guide, a revision `version`, and useful `meta.name`/`meta.description`. Do not put personal reading width, base size or alignment preferences in the theme.
 - A `when` array is an unordered conjunction, not a CSS selector. Each condition set may occur only once per file. More specific rules and later-entered conditions can override broad rules independently of file order.
 - Font arrays replace inherited arrays. Prefer CJK candidates at weight 500, followed by an inherited-weight candidate for fonts without Medium; preserve Emoji at weight 400. Changing body font does not change the fallback's explicit serif italic `em` rule.
 - Complete palettes cover body, inline/block code and its syntax theme, quotes, lists/tasks, tables, captions/placeholders, selection, scrollbar and all UI surfaces/states. Keep foreground/background contrast readable, especially muted labels and focus indicators.

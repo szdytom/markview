@@ -8,6 +8,7 @@ import { FontLoader } from "@markview/fonts";
 import { browserResources, decodeImage } from "@markview/resources";
 import { PreviewScrollSync, type EditPosition } from "./scroll-sync-webview";
 import { PreviewScrollbar } from "./scrollbar";
+import { webviewText } from "../shared/l10n";
 declare global {
   interface Window {
     markviewHost: {
@@ -33,6 +34,7 @@ interface DocumentMessage {
   offset?: number;
 }
 const host = window.markviewHost;
+const text = webviewText();
 const status = document.querySelector<HTMLElement>("#status")!;
 const wasmUrl =
   document.querySelector<HTMLScriptElement>("script[data-wasm]")!.dataset.wasm!;
@@ -142,7 +144,7 @@ async function update(message: DocumentMessage, ticket: number) {
       return;
     }
     sync.attach(viewer);
-    scrollbar = new PreviewScrollbar(viewer, (y) => {
+    scrollbar = new PreviewScrollbar(viewer, text("previewScrollbar"), (y) => {
       sync.control();
       viewer?.scrollTo(y);
     });
@@ -165,7 +167,7 @@ async function update(message: DocumentMessage, ticket: number) {
   ) {
     viewer.registerStylesheet(
       "vscode-config",
-      `format_version=3\nversion=1\n[[rule]]\nwhen=["code_block"]\nwrap=${message.codeWrap ?? false}`,
+      `format_version=4\nversion=1\n[[rule]]\nwhen=["code_block"]\nwrap=${message.codeWrap ?? false}`,
     );
     if (message.stylesheet)
       viewer.registerStylesheet("vscode-custom", message.stylesheet);
@@ -184,9 +186,7 @@ async function update(message: DocumentMessage, ticket: number) {
     base: message.base,
     offset: viewer.readingPosition()?.offset ?? message.offset ?? 0,
   });
-  status.textContent = message.fonts.length
-    ? ""
-    : "未找到阅读字体，请配置 Markview 字体目录。";
+  status.textContent = message.fonts.length ? "" : text("previewFontsMissing");
 }
 window.addEventListener("message", (event) => {
   const message = event.data;

@@ -32,7 +32,7 @@ pub use types::{
 use types::{CHAIN_BITS, CHAIN_MASK};
 
 /// The supported MVSS file format version.
-pub const FORMAT_VERSION: i64 = 3;
+pub const FORMAT_VERSION: i64 = 4;
 
 /// The inline conditions this style activates, in application order.
 pub fn text_conditions(
@@ -388,9 +388,15 @@ impl Stylesheet {
 	/// Space an overflowing block reserves below its content for its
 	/// horizontal scrollbar.
 	pub fn scrollbar_gutter(&self) -> f32 {
-		self.rule(Condition::Scrollbar)
+		let gutter = self
+			.rule(Condition::Scrollbar)
 			.gutter
-			.unwrap_or(SCROLLBAR_GUTTER)
+			.unwrap_or(SCROLLBAR_GUTTER);
+		if self.media.is_pdf() {
+			gutter
+		} else {
+			self.overflow_scrollbar_metrics().overflow_band(gutter)
+		}
 	}
 	/// Extra indent the theme adds to a list, in base-size units. Ordered lists
 	/// use the `enum` condition, so a theme can inset the two kinds independently.
@@ -716,14 +722,26 @@ impl Stylesheet {
 		}
 		out
 	}
+	/// Diagram paper follows the document unless explicitly overridden.
+	pub fn diagram_background(&self) -> Option<Color> {
+		self.mermaid.background.or_else(|| {
+			self.rule(if self.media.is_pdf() {
+				Condition::Page
+			} else {
+				Condition::Body
+			})
+			.background
+		})
+	}
 	/// Identity of the diagram theme this sheet resolves to: the `[mermaid]`
-	/// table together with the font definitions its `font_family` names and
-	/// the Han faces its diagrams fall back to. Two sheets with the same key
-	/// draw every diagram identically, so a reader can tell a redraw from a
-	/// repeat.
+	/// table together with its resolved paper, the font definitions its
+	/// `font_family` names and the Han faces its diagrams fall back to. Two
+	/// sheets with the same key draw every diagram identically, so a reader
+	/// can tell a redraw from a repeat.
 	pub fn diagram_key(&self) -> u64 {
 		crate::document::fingerprint(&(
 			format!("{:?}", self.mermaid),
+			self.diagram_background(),
 			self.mermaid_font_families(),
 			self.svg_generic_font_families(),
 			self.cjk_families(),
@@ -731,7 +749,19 @@ impl Stylesheet {
 	}
 	/// Colors are resolved by the renderer; only geometry-affecting declarations invalidate layout.
 	pub fn layout_key(&self) -> u64 {
-		let mut s = format!("{:?}", self.cjk_type);
+		let overflow_hit_band = if self.media.is_pdf() {
+			SCROLLBAR_GUTTER
+		} else {
+			self.overflow_scrollbar_metrics()
+				.overflow_band(SCROLLBAR_GUTTER)
+		};
+		let mut s = format!(
+			"{:?}:{:?}:{:?}:{}",
+			self.cjk_type,
+			self.scrollbar_gutter(),
+			overflow_hit_band,
+			self.media.is_pdf(),
+		);
 		if self.has_child_rules() {
 			s.push_str("child-positions");
 		}

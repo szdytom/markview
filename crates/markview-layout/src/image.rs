@@ -184,21 +184,46 @@ impl ImageSnapshot {
 	}
 }
 
-/// The box this image occupies in a paragraph `available` wide: the explicit
-/// attribute, the intrinsic size, or a 160x96 placeholder while unknown.
-/// Images never grow past the available measure.
+/// The dimensions requested for one occurrence of an image.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImageDimensions {
+	pub width: Option<u32>,
+	pub height: Option<u32>,
+}
+
+impl From<&ImageSpec> for ImageDimensions {
+	fn from(image: &ImageSpec) -> Self {
+		Self {
+			width: image.width,
+			height: image.height,
+		}
+	}
+}
+
+impl ImageDimensions {
+	/// The unconstrained size, using the intrinsic aspect for any missing axis.
+	pub fn resolve(self, (iw, ih): (u32, u32)) -> (f32, f32) {
+		match (self.width, self.height) {
+			(Some(w), Some(h)) => (w as f32, h as f32),
+			(Some(w), None) => {
+				(w as f32, w as f32 * ih as f32 / iw.max(1) as f32)
+			}
+			(None, Some(h)) => {
+				(h as f32 * iw as f32 / ih.max(1) as f32, h as f32)
+			}
+			_ => (iw as f32, ih as f32),
+		}
+	}
+}
+
+/// The box this image occupies in a paragraph `available` wide.
 pub fn image_size(
 	image: &ImageSpec,
 	info: Option<&ImageInfo>,
 	available: f32,
 ) -> (f32, f32) {
-	let (iw, ih) = info.and_then(|i| i.size).unwrap_or((160, 96));
-	let (w, h) = match (image.width, image.height) {
-		(Some(w), Some(h)) => (w as f32, h as f32),
-		(Some(w), None) => (w as f32, w as f32 * ih as f32 / iw.max(1) as f32),
-		(None, Some(h)) => (h as f32 * iw as f32 / ih.max(1) as f32, h as f32),
-		_ => (iw as f32, ih as f32),
-	};
+	let intrinsic = info.and_then(|i| i.size).unwrap_or((160, 96));
+	let (w, h) = ImageDimensions::from(image).resolve(intrinsic);
 	let scale = (available.max(1.) / w.max(1.)).min(1.);
 	((w * scale).min(available.max(1.)), h * scale)
 }

@@ -47,9 +47,7 @@ impl<P: super::super::SendEvent> App<P> {
 			}
 			return None;
 		}
-		let hover = floating
-			.view()
-			.hover(Point::new(x, y), floating.state.captured());
+		let hover = floating.state.hover_at(&floating.view(), Point::new(x, y));
 		let cursor = hover.cursor;
 		let hover_changed = hover != floating.state.hover;
 		floating.state.hover = hover;
@@ -194,12 +192,12 @@ impl<P: super::super::SendEvent> App<P> {
 					self.open_link_target(&target, false);
 				}
 			}
-			ViewAction::Image { source, rect } => {
+			ViewAction::Image { source, placement } => {
 				if file {
-					self.activate_file_preview_image(&source, rect);
+					self.activate_file_preview_image(&source, placement);
 				} else {
 					self.dismiss_preview();
-					self.open_viewer_image(source, rect);
+					self.open_viewer_image(source, placement);
 				}
 			}
 			ViewAction::Scroll(_)

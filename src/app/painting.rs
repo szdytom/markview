@@ -71,7 +71,8 @@ impl<P: super::SendEvent> App<P> {
 		self.animations.set_advancing(false);
 		self.animations.set_active(active);
 		self.refresh_quick_open_preview();
-		let overlay = self.overlay();
+		let highlights = self.draw_search_highlights();
+		let overlay = self.draw_chrome();
 		self.sync_native_frame();
 		let (_, _, scale) = self.dimensions();
 		let insets = self.insets();
@@ -125,9 +126,10 @@ impl<P: super::SendEvent> App<P> {
 		let target = frame.texture.create_view(&Default::default());
 		let rasterized_before = renderer.raster_stats().rasterized;
 		let started = Instant::now();
-		let submission = renderer.render_document_scenes(
+		let submission = renderer.render_document_scenes_with_highlights(
 			&self.readers.session.display.snapshot,
 			&view,
+			&highlights,
 			&overlay,
 			preview.as_slice(),
 			&target,

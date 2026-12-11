@@ -67,6 +67,7 @@ pub enum WindowEvent {
 	},
 	PinchGesture {
 		device_id: DeviceId,
+		/// The fractional change from the previous scale.
 		delta: f64,
 		phase: TouchPhase,
 	},
@@ -90,6 +91,7 @@ pub enum WindowEvent {
 pub struct NativeInput {
 	touches: std::collections::HashMap<(DeviceId, u64), PhysicalPosition<f64>>,
 	drops: std::collections::HashSet<winit::event_loop::AsyncRequestSerial>,
+	wayland_pinch_scale: Option<f64>,
 	#[cfg(any(target_os = "android", test))]
 	keyboard: android_keyboard::Keyboard,
 }
@@ -271,12 +273,15 @@ impl NativeInput {
 					button,
 				})
 			}
-			event => Self::window_event(event),
+			event => self.window_event(event),
 		};
 		out.extend(mapped);
 		out
 	}
-	fn window_event(event: winit::event::WindowEvent) -> Option<WindowEvent> {
+	fn window_event(
+		&mut self,
+		event: winit::event::WindowEvent,
+	) -> Option<WindowEvent> {
 		use WindowEvent as O;
 		use winit::event::WindowEvent as E;
 		match event {
@@ -317,10 +322,13 @@ impl NativeInput {
 				delta,
 				phase,
 			}),
-			event => Self::gesture(event),
+			event => self.gesture(event),
 		}
 	}
-	fn gesture(event: winit::event::WindowEvent) -> Option<WindowEvent> {
+	fn gesture(
+		&mut self,
+		event: winit::event::WindowEvent,
+	) -> Option<WindowEvent> {
 		use WindowEvent as O;
 		use winit::event::WindowEvent as E;
 		match event {
@@ -330,7 +338,7 @@ impl NativeInput {
 				phase,
 			} => Some(O::PinchGesture {
 				device_id: DeviceId(device_id),
-				delta,
+				delta: self.pinch_delta(delta, phase),
 				phase,
 			}),
 			E::PanGesture {
@@ -356,6 +364,25 @@ impl NativeInput {
 			}),
 			_ => None,
 		}
+	}
+
+	fn pinch_delta(&mut self, delta: f64, phase: TouchPhase) -> f64 {
+		if cfg!(target_vendor = "apple") {
+			return delta;
+		}
+		// winit's Wayland backend subtracts consecutive scales relative to the
+		// start of the pinch. Convert `delta` to a fraction of the last scale.
+		if phase == TouchPhase::Started {
+			self.wayland_pinch_scale = None;
+		}
+		let previous = self.wayland_pinch_scale.unwrap_or(1.);
+		let current = previous + delta;
+		if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+			self.wayland_pinch_scale = None;
+		} else if current.is_finite() && current > 0. {
+			self.wayland_pinch_scale = Some(current);
+		}
+		delta / previous
 	}
 }
 fn file_paths(uris: &[String]) -> Vec<PathBuf> {

@@ -1645,7 +1645,7 @@ fn render_footnote_preview(styled: bool) -> anyhow::Result<()> {
 	let (mut app, events) = app();
 	if styled {
 		let mut stylesheet = (*app.preferences.values.stylesheet).clone();
-		stylesheet.merge(&markview_layout::style::Stylesheet::parse("format_version=3\nversion=1\n[[rule]]\nwhen=['preview']\nbackground='#fff8e7'\nborder_color='#b99852'\nborder_width=2\nradius=8\npadding=0.75\n[[rule]]\nwhen=['preview','p']\ncolor='#483c27'\nline_height=1.5")?);
+		stylesheet.merge(&markview_layout::style::Stylesheet::parse("format_version=4\nversion=1\n[[rule]]\nwhen=['preview']\nbackground='#fff8e7'\nborder_color='#b99852'\nborder_width=2\nradius=8\npadding=0.75\n[[rule]]\nwhen=['preview','p']\ncolor='#483c27'\nline_height=1.5")?);
 		app.preferences.values.stylesheet = std::sync::Arc::new(stylesheet);
 		app.ui
 			.set_stylesheet(app.preferences.values.stylesheet.clone());

@@ -67,6 +67,7 @@ fn snapshot() -> LayoutSnapshot {
 					src: "image".into(),
 					version: 1,
 					title: "Image title".into(),
+					dimensions: None,
 				}]
 				.into(),
 				links: vec![LinkRect {

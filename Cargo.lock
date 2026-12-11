@@ -3,6 +3,22 @@
 version = 4
 
 [[package]]
+name = "ab_glyph"
+version = "0.2.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01c0457472c38ea5bd1c3b5ada5e368271cb550be7a4ca4a0b4634e9913f6cc2"
+dependencies = [
+ "ab_glyph_rasterizer",
+ "owned_ttf_parser",
+]
+
+[[package]]
+name = "ab_glyph_rasterizer"
+version = "0.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "366ffbaa4442f4684d91e2cd7c5ea7c4ed8add41959a31447066e279e432b618"
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -791,9 +807,9 @@ dependencies = [
 
 [[package]]
 name = "comrak"
-version = "1.2.0"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a253d04a12dff46b9ff641890e76bad5f6475afa891faac93d736a04fed5804e"
+checksum = "dc179d5a9febc067dc026c37f750662d63cafa8f35ebe6ff797acb44d38e195f"
 dependencies = [
  "caseless",
  "entities",
@@ -2211,16 +2227,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "json5"
-version = "1.3.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0348cde6df2b507ba3c3753beba226baba8567af588d6568cdb9877f02c75b60"
-dependencies = [
- "serde",
- "ucd-trie",
-]
-
-[[package]]
 name = "keyboard-types"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2285,6 +2291,7 @@ dependencies = [
  "png",
  "rayon",
  "rustc-hash 2.1.3",
+ "rustybuzz",
  "siphasher",
  "skrifa 0.42.1",
  "smallvec",
@@ -2293,6 +2300,22 @@ dependencies = [
  "xmp-writer",
  "yoke",
  "zune-jpeg",
+]
+
+[[package]]
+name = "krilla-svg"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1237d7c37b16ca9fbc2e72dde13a10d321f9a44aceee35c062bc0a43bfc7ce16"
+dependencies = [
+ "flate2",
+ "fontdb 0.23.0",
+ "krilla",
+ "resvg 0.47.0",
+ "skrifa 0.42.1",
+ "smallvec",
+ "tiny-skia",
+ "usvg 0.47.0",
 ]
 
 [[package]]
@@ -2426,7 +2449,7 @@ dependencies = [
 
 [[package]]
 name = "markview"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2454,14 +2477,18 @@ dependencies = [
  "markview-test-support",
  "markview-ui-core",
  "markview-webpage",
- "mermaid-rs-renderer",
  "nucleo-matcher",
  "parley",
+ "pele-rs",
  "percent-encoding",
  "pollster 1.0.1",
  "proptest",
+ "ratex-layout",
+ "ratex-parser",
+ "ratex-svg",
+ "ratex-types",
  "reqwest",
- "resvg",
+ "resvg 0.49.0",
  "serde",
  "serde_json",
  "sha2",
@@ -2483,7 +2510,7 @@ dependencies = [
 
 [[package]]
 name = "markview-commonmark"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "comrak",
  "html-escape",
@@ -2494,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "markview-document"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "percent-encoding",
  "proptest",
@@ -2503,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "markview-font-archive"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2517,14 +2544,14 @@ dependencies = [
 
 [[package]]
 name = "markview-geometry"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "markview-i18n"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "proc-macro2",
  "proptest",
@@ -2535,28 +2562,28 @@ dependencies = [
 
 [[package]]
 name = "markview-icon"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "proptest",
  "quote",
  "syn 3.0.10",
- "usvg",
+ "usvg 0.49.0",
 ]
 
 [[package]]
 name = "markview-image"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "image",
  "markview-layout",
  "proptest",
- "resvg",
+ "resvg 0.49.0",
 ]
 
 [[package]]
 name = "markview-interaction"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "markview-layout",
  "proptest",
@@ -2565,7 +2592,7 @@ dependencies = [
 
 [[package]]
 name = "markview-layout"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "codex",
@@ -2601,10 +2628,11 @@ dependencies = [
 
 [[package]]
 name = "markview-pdf"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "krilla",
+ "krilla-svg",
  "log",
  "lopdf",
  "markview-commonmark",
@@ -2621,11 +2649,12 @@ dependencies = [
  "skrifa 0.42.1",
  "swash",
  "tempfile",
+ "usvg 0.47.0",
 ]
 
 [[package]]
 name = "markview-platform"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -2661,7 +2690,7 @@ dependencies = [
 
 [[package]]
 name = "markview-render"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2688,14 +2717,14 @@ dependencies = [
 
 [[package]]
 name = "markview-test-support"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "markview-ui-core"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "markview-geometry",
  "proptest",
@@ -2703,7 +2732,7 @@ dependencies = [
 
 [[package]]
 name = "markview-web"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -2729,7 +2758,7 @@ dependencies = [
 
 [[package]]
 name = "markview-webpage"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "dom_smoothie",
  "markview-document",
@@ -2782,22 +2811,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
-]
-
-[[package]]
-name = "mermaid-rs-renderer"
-version = "0.3.1"
-source = "git+https://github.com/szdytom/mermaid-rs-renderer?rev=8d540ab4994383b69d509868a5a2405b1da681f4#8d540ab4994383b69d509868a5a2405b1da681f4"
-dependencies = [
- "anyhow",
- "fontdb 0.23.0",
- "json5",
- "once_cell",
- "regex",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "ttf-parser",
 ]
 
 [[package]]
@@ -3282,6 +3295,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "owned_ttf_parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "36820e9051aca1014ddc75770aab4d68bc1e9e632f0f5627c4086bc216fb583b"
+dependencies = [
+ "ttf-parser",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3377,6 +3399,11 @@ dependencies = [
  "memchr",
  "ryu",
 ]
+
+[[package]]
+name = "pele-rs"
+version = "0.6.0"
+source = "git+https://github.com/nexmoe/pele-rs?rev=06674734b52c31275659d2a38bfadf621210eb98#06674734b52c31275659d2a38bfadf621210eb98"
 
 [[package]]
 name = "percent-encoding"
@@ -3880,6 +3907,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ratex-font-loader"
+version = "0.1.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6db43078a3fddf8dfe3174499d16588d9f5d588782fec032efa6be974d3a2259"
+dependencies = [
+ "ab_glyph",
+ "ratex-font",
+ "ratex-katex-fonts",
+ "ratex-types",
+ "ratex-unicode-font",
+]
+
+[[package]]
 name = "ratex-katex-fonts"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3930,12 +3970,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "ratex-svg"
+version = "0.1.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7c973fd0f91efc8588780c3ab0596295a9ae26932fd9a70561d5403d626c2f6"
+dependencies = [
+ "ab_glyph",
+ "base64 0.22.1",
+ "ratex-font",
+ "ratex-font-loader",
+ "ratex-katex-fonts",
+ "ratex-types",
+ "ratex-unicode-font",
+]
+
+[[package]]
 name = "ratex-types"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae81208192f9898cbd2424aa42fd4472bd79c44a52092673b101cdca72c89b7c"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "ratex-unicode-font"
+version = "0.1.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b6ff8cf7f5e091b741bad835485932287f47edbdff21bed6b1b6f575ac1bd72"
+dependencies = [
+ "fontdb 0.23.0",
+ "system-fonts",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -4106,6 +4172,23 @@ dependencies = [
 
 [[package]]
 name = "resvg"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9be183ad6a216aa96f33e4c8033b0988b8b3ea6fd2359d19af5bac4643fd8e81"
+dependencies = [
+ "gif",
+ "image-webp",
+ "log",
+ "pico-args",
+ "rgb",
+ "svgtypes",
+ "tiny-skia",
+ "usvg 0.47.0",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "resvg"
 version = "0.49.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1572844b6727a1bf842190e9947641a68ac44bed83f50afb4bd1407a2564bee8"
@@ -4118,7 +4201,7 @@ dependencies = [
  "rgb",
  "svgtypes",
  "tiny-skia",
- "usvg",
+ "usvg 0.49.0",
  "zune-jpeg",
 ]
 
@@ -4293,6 +4376,24 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "rustybuzz"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3c7c96f8a08ee34eff8857b11b49b07d71d1c3f4e88f8a88d4c9e9f90b1702"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "core_maths",
+ "log",
+ "smallvec",
+ "ttf-parser",
+ "unicode-bidi-mirroring",
+ "unicode-ccc",
+ "unicode-properties",
+ "unicode-script",
+]
 
 [[package]]
 name = "ryu"
@@ -4758,6 +4859,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "system-fonts"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46ba78ea149d4bb0626dacad10aa789eedc83395889890a0e6e7ec69a4577442"
+dependencies = [
+ "fontdb 0.23.0",
+ "sys-locale",
+ "web-sys",
+]
+
+[[package]]
 name = "tar"
 version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5109,12 +5221,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
-name = "ucd-trie"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2896d95c02a80c6d6a5d6e953d479f5ddf2dfdb6a244441010e373ac0fb88971"
-
-[[package]]
 name = "uds_windows"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5142,6 +5248,18 @@ name = "unicode-bidi"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5c1cb5db39152898a79168971543b1cb5020dff7fe43c8dc468b0885f5e29df5"
+
+[[package]]
+name = "unicode-bidi-mirroring"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5dfa6e8c60bb66d49db113e0125ee8711b7647b5579dc7f5f19c42357ed039fe"
+
+[[package]]
+name = "unicode-ccc"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce61d488bcdc9bc8b5d1772c404828b17fc481c0a582b5581e95fb233aef503e"
 
 [[package]]
 name = "unicode-ident"
@@ -5212,6 +5330,34 @@ name = "urlencoding"
 version = "2.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
+
+[[package]]
+name = "usvg"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d46cf96c5f498d36b7a9693bc6a7075c0bb9303189d61b2249b0dc3d309c07de"
+dependencies = [
+ "base64 0.22.1",
+ "data-url",
+ "flate2",
+ "fontdb 0.23.0",
+ "imagesize 0.14.0",
+ "kurbo",
+ "log",
+ "pico-args",
+ "roxmltree 0.21.2",
+ "rustybuzz",
+ "simplecss",
+ "siphasher",
+ "strict-num",
+ "svgtypes",
+ "tiny-skia-path",
+ "ttf-parser",
+ "unicode-bidi",
+ "unicode-script",
+ "unicode-vo",
+ "xmlwriter",
+]
 
 [[package]]
 name = "usvg"
@@ -6410,18 +6556,18 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xtask"
-version = "0.6.1"
+version = "0.6.3"
 dependencies = [
  "anyhow",
  "ico",
  "markview-test-support",
  "proc-macro2",
  "proptest",
- "resvg",
+ "resvg 0.49.0",
  "serde_json",
  "syn 3.0.10",
  "tiny-skia",
- "usvg",
+ "usvg 0.49.0",
 ]
 
 [[package]]

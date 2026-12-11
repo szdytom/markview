@@ -1,5 +1,7 @@
 import * as vscode from "vscode";
 import { randomBytes } from "node:crypto";
+import { escapeHtml, progressText, text, webviewLanguage } from "./host-l10n";
+import type { Message } from "./l10n";
 import type { Services } from "./service";
 import type { Family, FontStatus, Template } from "./types";
 
@@ -14,7 +16,7 @@ export class FontPanel implements vscode.Disposable {
   readonly panel: vscode.WebviewPanel;
   disposed = false;
   private destination = "ui";
-  private template: Template = { id: "default", name: "阅读字体" };
+  private template: Template = { id: "default", name: text("readingFonts") };
   private rows: FontStatus[] = [];
   private document?: vscode.Uri;
   private selected?: Template;
@@ -26,7 +28,7 @@ export class FontPanel implements vscode.Disposable {
     const media = vscode.Uri.joinPath(services.context.extensionUri, "media");
     this.panel = vscode.window.createWebviewPanel(
       "markview.fonts",
-      "Markview 字体管理",
+      text("fontManagerTitle"),
       vscode.ViewColumn.Active,
       {
         enableScripts: true,
@@ -37,16 +39,17 @@ export class FontPanel implements vscode.Disposable {
     const nonce = randomBytes(16).toString("hex");
     const uri = (file: string) =>
       this.panel.webview.asWebviewUri(vscode.Uri.joinPath(media, file));
-    this.panel.webview.html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${this.panel.webview.cspSource}; style-src ${this.panel.webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${uri("fonts.css")}"></head><body>
-<header><img src="${uri("brand.svg")}" alt="" width="32" height="32"><div><h1>字体管理</h1><p>查看本地字体，补齐阅读和导出模板需要的字体。</p></div></header>
-<nav aria-label="字体用途"><button data-action="ui" aria-pressed="true">阅读字体</button><button data-action="pdf" aria-pressed="false">导出模板字体</button></nav>
-<section class="tools"><h2 id="template">阅读字体</h2><button data-action="template" hidden>选择模板…</button><button data-action="download-all">下载全部缺失字体</button><button data-action="refresh">刷新</button><button data-action="directory">添加字体目录…</button></section>
-<div class="notice"><p id="status" role="status">正在检查本地字体…</p><progress id="progress" hidden></progress><button data-action="cancel" hidden>取消下载</button></div>
-<main id="fonts" aria-label="字体列表"></main><script nonce="${nonce}" src="${uri("fonts.js")}"></script></body></html>`;
+    const label = (key: Message) => escapeHtml(text(key));
+    this.panel.webview.html = `<!doctype html><html ${webviewLanguage()}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${this.panel.webview.cspSource}; style-src ${this.panel.webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${uri("fonts.css")}"></head><body>
+<header><img src="${uri("brand.svg")}" alt="" width="32" height="32"><div><h1>${label("fontManager")}</h1><p>${label("fontManagerDescription")}</p></div></header>
+<nav aria-label="${label("fontPurpose")}"><button data-action="ui" aria-pressed="true">${label("readingFonts")}</button><button data-action="pdf" aria-pressed="false">${label("exportTemplateFonts")}</button></nav>
+<section class="tools"><h2 id="template">${label("readingFonts")}</h2><button data-action="template" hidden>${label("chooseTemplate")}</button><button data-action="download-all">${label("downloadAllMissing")}</button><button data-action="refresh">${label("refresh")}</button><button data-action="directory">${label("addFontDirectory")}</button></section>
+<div class="notice"><p id="status" role="status">${label("checkingFonts")}</p><progress id="progress" hidden></progress><button data-action="cancel" hidden>${label("cancelDownload")}</button></div>
+<main id="fonts" aria-label="${label("fontList")}"></main><script nonce="${nonce}" src="${uri("fonts.js")}"></script></body></html>`;
     this.subscriptions.push(
       this.panel.webview.onDidReceiveMessage((message) => {
         void this.handle(message).catch((error) =>
-          this.notify(`操作失败：${String(error)}`, false),
+          this.notify(text("fontActionFailed", String(error)), false),
         );
       }),
       services.changed.event(() => {
@@ -140,7 +143,7 @@ export class FontPanel implements vscode.Disposable {
           canSelectFolders: true,
           canSelectFiles: false,
           canSelectMany: false,
-          title: "添加字体目录",
+          title: text("chooseFontDirectory"),
         });
         if (!folders?.[0]) return;
         const directories = [
@@ -195,8 +198,8 @@ export class FontPanel implements vscode.Disposable {
     if (!families.length) {
       this.notify(
         unavailable
-          ? `${unavailable} 项缺失字体没有下载来源，请添加本地字体目录。`
-          : "没有需要下载的字体。",
+          ? text("unavailableFontsAddDirectory", unavailable)
+          : text("nothingToDownload"),
         false,
       );
       return;
@@ -204,7 +207,7 @@ export class FontPanel implements vscode.Disposable {
     const controller = (this.download = new AbortController());
     const failed: string[] = [];
     let completed = 0;
-    this.notify(`准备下载 ${families.length} 个字体家族…`, true, 0);
+    this.notify(text("preparingDownload", families.length), true, 0);
     try {
       await this.services.withTemplate(this.template, async (template) => {
         for (const [index, family] of families.entries()) {
@@ -218,7 +221,11 @@ export class FontPanel implements vscode.Disposable {
               controller.signal,
               (event) =>
                 this.notify(
-                  `${label} · ${event.message ?? event.phase ?? "正在下载…"}`,
+                  text(
+                    "fontDetail",
+                    label,
+                    progressText(event) ?? text("downloading"),
+                  ),
                   true,
                   (index + (event.fraction ?? 0)) / families.length,
                 ),
@@ -226,7 +233,7 @@ export class FontPanel implements vscode.Disposable {
             completed++;
           } catch (error) {
             if (controller.signal.aborted) break;
-            failed.push(`${family.lookfor[0]}：${String(error)}`);
+            failed.push(`${family.lookfor[0]}: ${String(error)}`);
           }
         }
       });
@@ -236,13 +243,14 @@ export class FontPanel implements vscode.Disposable {
     }
     const summary = [
       controller.signal.aborted
-        ? "下载已取消"
-        : `下载完成：${completed} 个字体家族`,
+        ? text("downloadCancelled")
+        : text("downloadComplete", completed),
     ];
+    const separator = text("downloadSummarySeparator");
     if (failed.length)
-      summary.push(`下载失败：${failed.join("；")}。可重新点击下载按钮重试。`);
-    if (unavailable) summary.push(`${unavailable} 项缺失字体没有下载来源`);
-    this.notify(summary.join("；"), false);
+      summary.push(text("downloadFailed", failed.join(separator)));
+    if (unavailable) summary.push(text("unavailableFonts", unavailable));
+    this.notify(summary.join(separator), false);
   }
   dispose() {
     this.panel.dispose();

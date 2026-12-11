@@ -533,7 +533,8 @@ impl Markview {
 			left: self.left(),
 			// A small inset keeps the first and last line off the canvas edge.
 			top: INSET,
-			bottom: INSET,
+			// Preserve the CSS reading edge when the backing store rounds.
+			bottom: height as f32 / self.scale - (self.logical.1 - INSET),
 			theme: self.theme(),
 			horizontal: &self.horizontal,
 			hovered_link: hover.link.as_ref().map(|link| link.link_ref()),
@@ -553,8 +554,14 @@ impl Markview {
 		};
 		let target = frame.texture.create_view(&Default::default());
 		let before = self.renderer.raster_stats().rasterized;
+		let viewport = self.viewport();
 		self.renderer
-			.render(&self.published.snapshot, &view, &[], &target)
+			.render_in_viewport(
+				&self.published.snapshot,
+				&view,
+				viewport,
+				&target,
+			)
 			.map_err(|error| fail(format!("{error:#}")))?;
 		self.glyphs += self.renderer.raster_stats().rasterized - before;
 		self.renderer.present(frame);
@@ -700,10 +707,7 @@ impl Markview {
 		self.pointer.set_dragged(false);
 		self.pressed_image = None;
 		let point = Point::new(x as f32, y as f32);
-		if let Some((b, o, bar)) = self.context().overflow_bar_at(
-			point,
-			self.published_stylesheet.overflow_scrollbar_metrics(),
-		) {
+		if let Some((b, o, bar)) = self.overflow_bar_at(point) {
 			let grab = if bar.on_thumb(point.x, point.y) {
 				bar.grab(point.x, point.y)
 			} else {
@@ -772,10 +776,14 @@ impl Markview {
 		}
 		self.pointer_move(x, y);
 		let point = Point::new(x as f32, y as f32);
-		let link = self
-			.context()
-			.link_ref(point)
-			.map(|link| (link.url.to_owned(), link.target.clone()));
+		let covered = self.overflow_bar_at(point).is_some();
+		let link = if covered {
+			None
+		} else {
+			self.context()
+				.link_ref(point)
+				.map(|link| (link.url.to_owned(), link.target.clone()))
+		};
 		let activated = self.pointer.release(
 			point.x,
 			point.y,
@@ -793,6 +801,7 @@ impl Markview {
 			return self.action_json("link", &url);
 		}
 		if let Some((src, _)) = self.pressed_image.take()
+			&& !covered
 			&& !self.pointer.dragged()
 			&& self
 				.context()
@@ -823,12 +832,13 @@ impl Markview {
 		let Some((x, y)) = self.cursor else {
 			return "default".into();
 		};
-		if self.overflow_drag.is_some() {
+		let point = Point::new(x, y);
+		if self.overflow_owns_pointer(point) {
 			return "default".into();
 		}
 		let idle = self.pointer.drag().is_none();
 		self.context()
-			.cursor(Point::new(x, y), idle, idle && self.images_clickable)
+			.cursor(point, idle, idle && self.images_clickable)
 			.css()
 			.into()
 	}
@@ -1013,16 +1023,31 @@ impl Markview {
 		}
 	}
 	fn hover(&self) -> Hover {
-		if self.overflow_drag.is_some() {
-			return Hover::default();
-		}
 		let Some((x, y)) = self.cursor else {
 			return Hover::default();
 		};
+		let point = Point::new(x, y);
+		if self.overflow_owns_pointer(point) {
+			return Hover::default();
+		}
 		self.context().hover(
-			Point::new(x, y),
-			self.pointer.drag().is_some() || self.overflow_drag.is_some(),
+			point,
+			self.pointer.drag().is_some(),
 			self.images_clickable,
+		)
+	}
+	fn overflow_owns_pointer(&self, point: Point) -> bool {
+		self.overflow_drag.is_some()
+			|| (self.pointer.drag().is_none()
+				&& self.overflow_bar_at(point).is_some())
+	}
+	fn overflow_bar_at(
+		&self,
+		point: Point,
+	) -> Option<(usize, usize, markview_layout::scene::Scrollbar)> {
+		self.context().overflow_bar_at(
+			point,
+			self.published_stylesheet.overflow_scrollbar_metrics(),
 		)
 	}
 	fn follow_pointer(&mut self) {

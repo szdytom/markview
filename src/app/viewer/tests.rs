@@ -1,5 +1,5 @@
 use super::*;
-use markview_layout::image::raster_size;
+use markview_layout::{image::ImageDimensions, scene::Rect};
 
 #[test]
 fn viewer_fits_without_upscaling_and_zoom_keeps_the_pointer_spot() {
@@ -8,9 +8,8 @@ fn viewer_fits_without_upscaling_and_zoom_keeps_the_pointer_spot() {
 	// from upscaling past the pixels the rasterizer produced.
 	let mut viewer = Viewer {
 		src: "mermaid:x".into(),
-		pixels: (1000., 4000.),
-		intrinsic: None,
-		provisional: false,
+		placement: ImagePlacement::default(),
+		size: Some(SourceSize::Bitmap((1000, 4000))),
 		scale: 2.,
 		zoom: 1.,
 		pan: (0., 0.),
@@ -23,8 +22,8 @@ fn viewer_fits_without_upscaling_and_zoom_keeps_the_pointer_spot() {
 	// fills the window's content height and stays sharp.
 	assert!((rect.h - 752.).abs() < 0.5, "{rect:?}");
 	assert_eq!(rect.w, rect.h / 4., "the aspect survives fitting");
-	for pixels in [(1., 1000.), (4000., 1.)] {
-		viewer.pixels = pixels;
+	for size in [(1, 1000), (4000, 1)] {
+		viewer.size = Some(SourceSize::Bitmap(size));
 		let rect = viewer.rect(window);
 		assert!(
 			rect.w <= window.0 - VIEWER_MARGIN
@@ -34,14 +33,14 @@ fn viewer_fits_without_upscaling_and_zoom_keeps_the_pointer_spot() {
 		assert!(rect.w >= 1. && rect.h >= 1.);
 	}
 	// A small picture stays at its native logical size rather than blurring.
-	viewer.pixels = (300., 200.);
+	viewer.size = Some(SourceSize::Bitmap((300, 200)));
 	let rect = viewer.rect(window);
 	assert!((rect.w - 150.).abs() < 0.5, "{rect:?}");
 
 	// Zooming about a point keeps that point over the same picture spot.
 	// The picture is wider than the window, so both axes can pan and the
 	// invariant holds on both.
-	viewer.pixels = (4000., 1000.);
+	viewer.size = Some(SourceSize::Bitmap((4000, 1000)));
 	viewer.scale = 1.;
 	let spot = (300., 400.);
 	let before = viewer.rect(window);
@@ -62,7 +61,7 @@ fn viewer_fits_without_upscaling_and_zoom_keeps_the_pointer_spot() {
 	let rect = viewer.rect(window);
 	assert!(rect.x + rect.w > 0. && rect.x < window.0);
 	viewer.zoom = 1.;
-	viewer.pixels = (300., 200.);
+	viewer.size = Some(SourceSize::Bitmap((300, 200)));
 	viewer.pan_by((10_000., 10_000.), window);
 	assert_eq!(viewer.pan, (0., 0.));
 
@@ -79,8 +78,12 @@ fn viewer_fits_without_upscaling_and_zoom_keeps_the_pointer_spot() {
 #[test]
 fn pinch_clamps_after_combining_zoom_and_midpoint_pan() {
 	let window = (1200., 800.);
-	let mut viewer =
-		Viewer::new("picture".into(), (400., 400.), None, true, 1.);
+	let mut viewer = Viewer::new(
+		"picture".into(),
+		ImagePlacement::default(),
+		Some(SourceSize::Bitmap((400, 400))),
+		1.,
+	);
 	viewer.zoom = 4.;
 	viewer.pan = (150., 0.);
 	viewer.pinch(0.8, (600., 400.), (-100., 0.), window);
@@ -88,66 +91,33 @@ fn pinch_clamps_after_combining_zoom_and_midpoint_pan() {
 	assert_eq!(viewer.rect(window).x, -20.);
 }
 
-/// Wheeling in asks for a raster the size of the picture on screen. The
-/// viewer must not fit that raster back: otherwise every sharper copy moves
-/// the picture, and wheeling out cannot return to the size it opened at.
 #[test]
-fn a_sharper_vector_raster_never_moves_the_fitted_picture() {
+fn an_svg_uses_logical_dimensions_at_every_display_scale() {
 	let window = (1200., 800.);
-	let scale = 2.;
-	let intrinsic = Some((800, 600));
-	let mut viewer =
-		Viewer::new("mermaid:x".into(), (800., 600.), intrinsic, true, scale);
-	let fitted = viewer.rect(window);
-	assert_eq!((fitted.w, fitted.h), (400., 300.));
-
-	viewer.zoom_at(2., (600., 400.), window);
-	let zoomed = viewer.rect(window);
-	assert_eq!((zoomed.w, zoomed.h), (800., 600.));
-	for _ in 0..5 {
-		let size = raster_size(zoomed.w * scale, zoomed.h * scale);
-		viewer.refresh(
-			Some((size.0 as f32, size.1 as f32)),
-			intrinsic,
-			true,
-			scale,
-			window,
-		);
+	let placement = ImagePlacement {
+		rect: Rect {
+			w: 300.,
+			h: 180.,
+			..Default::default()
+		},
+		dimensions: ImageDimensions {
+			width: Some(300),
+			height: None,
+		},
+	};
+	let mut viewer = Viewer::new("picture.svg".into(), placement, None, 2.);
+	let displayed = |viewer: &Viewer| {
 		let rect = viewer.rect(window);
-		assert_eq!((rect.w, rect.h), (zoomed.w, zoomed.h));
-	}
+		(rect.w, rect.h)
+	};
+	assert_eq!(displayed(&viewer), (300., 180.));
 
-	viewer.zoom_at(0.5, (600., 400.), window);
-	for _ in 0..5 {
-		let rect = viewer.rect(window);
-		let size = raster_size(rect.w * scale, rect.h * scale);
-		viewer.refresh(
-			Some((size.0 as f32, size.1 as f32)),
-			intrinsic,
-			true,
-			scale,
-			window,
-		);
-		let rect = viewer.rect(window);
-		assert!((rect.w - fitted.w).abs() < 0.01);
-		assert!((rect.h - fitted.h).abs() < 0.01);
-	}
-}
+	viewer.refresh(Some(SourceSize::Svg((400, 200))), 2., window);
+	assert_eq!(displayed(&viewer), (300., 150.));
 
-#[test]
-fn a_first_decoded_raster_sets_the_fit_and_later_sharpening_does_not() {
-	let window = (1200., 800.);
-	let intrinsic = Some((400, 200));
-	let mut viewer =
-		Viewer::new("vector:x".into(), (400., 200.), intrinsic, false, 1.);
-	assert_eq!((viewer.rect(window).w, viewer.rect(window).h), (400., 200.));
+	viewer.refresh(Some(SourceSize::Svg((400, 200))), 1.25, window);
+	assert_eq!(displayed(&viewer), (300., 150.));
 
-	viewer.refresh(Some((800., 400.)), intrinsic, true, 1., window);
-	assert_eq!((viewer.rect(window).w, viewer.rect(window).h), (800., 400.));
-	viewer.refresh(Some((1600., 800.)), intrinsic, true, 1., window);
-	assert_eq!((viewer.rect(window).w, viewer.rect(window).h), (800., 400.));
-
-	// A real content change carries a new intrinsic size and may move the fit.
-	viewer.refresh(Some((600., 300.)), Some((300, 150)), true, 1., window);
-	assert_eq!((viewer.rect(window).w, viewer.rect(window).h), (600., 300.));
+	viewer.refresh(Some(SourceSize::Svg((400, 300))), 1.25, window);
+	assert_eq!(displayed(&viewer), (300., 225.));
 }

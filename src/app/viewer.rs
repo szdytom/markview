@@ -4,10 +4,29 @@
 //! zooms, and a click or Escape closes. `Model` owns the picture on show and
 //! its zoom, pan and press; the rest of the application opens or closes it
 //! with a `Message`, and drawing borrows it read-only.
+use markview_layout::{image::ImageInfo, scene::ImagePlacement};
 use markview_ui_core::{Component, Invalidation, Update};
 
 /// The margin the fitted picture keeps to the window's edges.
 const VIEWER_MARGIN: f32 = 48.0;
+
+#[derive(Clone, Copy)]
+pub(crate) enum SourceSize {
+	Bitmap((u32, u32)),
+	Svg((u32, u32)),
+}
+
+impl SourceSize {
+	pub(crate) fn from_info(info: &ImageInfo) -> Option<Self> {
+		info.size.map(|size| {
+			if info.svg {
+				Self::Svg(size)
+			} else {
+				Self::Bitmap(size)
+			}
+		})
+	}
+}
 
 /// The picture an opened image shows.
 ///
@@ -17,16 +36,9 @@ const VIEWER_MARGIN: f32 = 48.0;
 pub(crate) struct Viewer {
 	/// The image's alias, as the page's `Draw::Image` spells it.
 	src: String,
-	/// The size the viewer fits and zooms, fixed when the page's raster is
-	/// known, so later sharpening requests never move the picture.
-	pixels: (f32, f32),
-	/// The image's intrinsic size, which tells a content change from a
-	/// resolution-only re-raster.
-	intrinsic: Option<(u32, u32)>,
-	/// Whether `pixels` came from the page's laid-out rect while the real
-	/// raster was still decoding.
-	provisional: bool,
-	/// The window scale, which puts the pixels in logical units.
+	placement: ImagePlacement,
+	size: Option<SourceSize>,
+	/// The display scale that puts bitmap pixels in logical units.
 	scale: f32,
 	/// Zoom over the fitted size, `1.0` showing the whole image.
 	zoom: f32,
@@ -43,16 +55,14 @@ pub(crate) struct Viewer {
 impl Viewer {
 	fn new(
 		src: String,
-		pixels: (f32, f32),
-		intrinsic: Option<(u32, u32)>,
-		decoded: bool,
+		placement: ImagePlacement,
+		size: Option<SourceSize>,
 		scale: f32,
 	) -> Self {
 		Self {
 			src,
-			pixels,
-			intrinsic,
-			provisional: !decoded,
+			placement,
+			size,
 			scale,
 			zoom: 1.,
 			pan: (0., 0.),
@@ -62,30 +72,16 @@ impl Viewer {
 		}
 	}
 
-	/// Adopts a first decoded raster or a changed intrinsic size, never a
-	/// sharper copy the viewer's own zoom demand produced.
+	/// Adopts intrinsic dimensions as soon as the image metadata is available.
 	fn refresh(
 		&mut self,
-		pixels: Option<(f32, f32)>,
-		intrinsic: Option<(u32, u32)>,
-		decoded: bool,
+		size: Option<SourceSize>,
 		scale: f32,
 		window: (f32, f32),
 	) {
-		if self.intrinsic != intrinsic {
-			self.intrinsic = intrinsic;
-			if let Some(pixels) = pixels {
-				self.pixels = pixels;
-			}
-			self.provisional = !decoded;
-		} else if self.provisional && decoded {
-			if let Some(pixels) = pixels {
-				self.pixels = pixels;
-			}
-			self.provisional = false;
-		}
+		self.size = size.or(self.size);
 		self.scale = scale;
-		self.pan_by((0., 0.), window);
+		self.clamp_pan(window);
 	}
 
 	/// The image's alias, as the page's `Draw::Image` spells it.
@@ -95,15 +91,19 @@ impl Viewer {
 
 	/// The picture's displayed size at the current zoom.
 	fn displayed(&self, window: (f32, f32)) -> (f32, f32) {
-		// Fitting shows everything without upscaling past the source pixels
-		// the page already rendered, so the opened size stays sharp.
-		let fit = ((window.0 - VIEWER_MARGIN) / self.pixels.0.max(1.))
-			.min((window.1 - VIEWER_MARGIN) / self.pixels.1.max(1.))
-			.min(1. / self.scale.max(1.));
-		(
-			(self.pixels.0 * fit).max(1.) * self.zoom,
-			(self.pixels.1 * fit).max(1.) * self.zoom,
-		)
+		let ((w, h), scale) = match self.size {
+			Some(SourceSize::Bitmap((w, h))) => {
+				((w as f32, h as f32), self.scale.max(1.))
+			}
+			Some(SourceSize::Svg(size)) => {
+				(self.placement.dimensions.resolve(size), 1.)
+			}
+			None => ((self.placement.rect.w, self.placement.rect.h), 1.),
+		};
+		let fit = ((window.0 - VIEWER_MARGIN) / w.max(1.))
+			.min((window.1 - VIEWER_MARGIN) / h.max(1.))
+			.min(1. / scale);
+		((w * fit).max(1.) * self.zoom, (h * fit).max(1.) * self.zoom)
 	}
 
 	/// The picture's rect at the current zoom and pan.
@@ -243,15 +243,11 @@ pub(crate) struct Model {
 
 /// The viewer's control-flow transitions.
 pub(crate) enum Message {
-	/// Show `src` over the window, fitted from `pixels` at `scale`.
-	///
-	/// `intrinsic` and `decoded` tell `refresh` whether a later raster is a
-	/// content change or only a sharper copy of the same picture.
+	/// Show `src` over the window, fitted from its placement and metadata.
 	Open {
 		src: String,
-		pixels: (f32, f32),
-		intrinsic: Option<(u32, u32)>,
-		decoded: bool,
+		placement: ImagePlacement,
+		size: Option<SourceSize>,
 		scale: f32,
 	},
 	/// Close the viewer, whatever it was showing.
@@ -293,13 +289,11 @@ impl Component for Model {
 		match message {
 			Message::Open {
 				src,
-				pixels,
-				intrinsic,
-				decoded,
+				placement,
+				size,
 				scale,
 			} => {
-				self.current =
-					Some(Viewer::new(src, pixels, intrinsic, decoded, scale));
+				self.current = Some(Viewer::new(src, placement, size, scale));
 			}
 			Message::Close => self.current = None,
 			Message::Zoom {
@@ -359,21 +353,15 @@ impl Model {
 		self.view()
 	}
 
-	/// Re-fits the picture after decoded pixels or the window scale arrive.
-	///
-	/// Only the first decoded raster and a change of the image's intrinsic
-	/// size may move the fitted geometry. A raster the viewer itself demanded
-	/// at a larger resolution must not feed back into its own size.
+	/// Re-fits the picture when image metadata or the window scale changes.
 	pub(crate) fn refresh(
 		&mut self,
-		pixels: Option<(f32, f32)>,
-		intrinsic: Option<(u32, u32)>,
-		decoded: bool,
+		size: Option<SourceSize>,
 		scale: f32,
 		window: (f32, f32),
 	) {
 		if let Some(viewer) = self.current.as_mut() {
-			viewer.refresh(pixels, intrinsic, decoded, scale, window);
+			viewer.refresh(size, scale, window);
 		}
 	}
 

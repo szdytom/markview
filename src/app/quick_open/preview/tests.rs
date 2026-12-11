@@ -533,6 +533,151 @@ fn picker_doc(app: &App<Proxy>) -> &FloatingDocument {
 		.unwrap()
 }
 
+fn install_overflow_test_style(app: &mut App<Proxy>, thickness: u32) {
+	use markview_layout::style::Stylesheet;
+	let mut sheet = (*app.preferences.values.stylesheet).clone();
+	sheet.merge(&Stylesheet::parse(&format!(
+		"format_version=4\nversion=1\n[[rule]]\nwhen=['scrollbar']\ntrack='#FF00FF'\noverflow_thickness={thickness}\ngutter=0",
+	)).unwrap());
+	app.preferences.values.stylesheet = Arc::new(sheet);
+}
+
+fn wide_code_picker(
+	thickness: u32,
+) -> (TestDir, App<Proxy>, mpsc::Receiver<Event>) {
+	let dir = TestDir::new();
+	let line = format!("{}\n", "an_unwrapped_line_".repeat(48));
+	fs::write(
+		dir.path().join("wide.md"),
+		format!("```text\n{}```\n", line.repeat(40)),
+	)
+	.unwrap();
+	let (mut app, events) = setup(dir.path());
+	install_overflow_test_style(&mut app, thickness);
+	app.preferences.values.codeblock_wrap = false;
+	query(&mut app, &events, "wide");
+	settle(&mut app, &events, |app| {
+		let preview = &app.interaction.overlays.quick_open.preview;
+		preview.document.is_some() && !preview.pending
+	});
+	(dir, app, events)
+}
+
+#[test]
+fn quick_open_can_scroll_beyond_the_final_wide_block_into_its_gutter() {
+	let (_dir, mut app, _) = wide_code_picker(48);
+	let metrics = app
+		.preferences
+		.values
+		.stylesheet
+		.overflow_scrollbar_metrics();
+	let doc = app
+		.interaction
+		.overlays
+		.quick_open
+		.preview
+		.document
+		.as_mut()
+		.unwrap();
+	let max = doc.view().max_scroll();
+	assert!(max > 100.0);
+	doc.scroll.jump_to(max);
+	let view = doc.view();
+	let context = view.context;
+	let placed = &doc.snapshot.blocks[0];
+	assert_eq!(placed.layout.overflow.len(), 1, "code block overflows");
+	let overflow = placed.overflow_rect(0).expect("code block overflows");
+	assert_eq!(placed.layout.overflow[0].gutter, metrics.thickness);
+	assert!(context.viewport.clip().h > metrics.thickness);
+	let mut end = overflow;
+	end.y += placed.y;
+	let end = context.viewport.window_rect(end);
+	let paint = context.overflow_bar(0, 0, metrics).unwrap().bars().0;
+	assert!(
+		paint.intersect(end).is_none(),
+		"the final lines must clear the scrollbar: {end:?}, {paint:?}"
+	);
+	assert_eq!(paint.intersect(context.viewport.clip()), Some(paint));
+}
+
+#[test]
+fn quick_open_drag_tracks_the_painted_scrollbar_after_a_style_reload() {
+	use markview_interaction::{Point, ViewInput};
+
+	let (_dir, mut app, events) = wide_code_picker(8);
+	let body = picker_doc(&app).body();
+	let point = Point::new(body.x + 24.0, body.y + body.h - 20.0);
+	assert!(
+		!picker_doc(&app)
+			.view()
+			.context
+			.overflow_bar(
+				0,
+				0,
+				app.preferences
+					.values
+					.stylesheet
+					.overflow_scrollbar_metrics()
+			)
+			.unwrap()
+			.hit(24.0, body.h - 20.0)
+	);
+	install_overflow_test_style(&mut app, 32);
+	let metrics = app
+		.preferences
+		.values
+		.stylesheet
+		.overflow_scrollbar_metrics();
+	let paint_view = picker_doc(&app).view();
+	let old_thumb = Point::new(point.x, body.y + body.h - 4.0);
+	let old_probe = paint_view.local(old_thumb);
+	let new_probe = paint_view.local(point);
+	let track = paint_view.context.overflow_bar(0, 0, metrics).unwrap();
+	assert!(
+		track.on_thumb(old_probe.x, old_probe.y)
+			&& !track.hit(new_probe.x, new_probe.y),
+		"the existing layout reserves space only for the old thumb"
+	);
+
+	app.refresh_quick_open_preview();
+	if app
+		.interaction
+		.overlays
+		.quick_open
+		.preview
+		.document
+		.is_some()
+	{
+		assert!(app.preview_input(ViewInput::Press {
+			point: old_thumb,
+			modifiers: Default::default(),
+			at: Instant::now(),
+		}));
+		assert_eq!(
+			picker_doc(&app).state.held_overflow(),
+			Some((0, 0)),
+			"if the preview is still painted, its thumb must be grabbable"
+		);
+		app.preview_input(ViewInput::Release(old_thumb));
+	}
+	settle(&mut app, &events, |app| {
+		let preview = &app.interaction.overlays.quick_open.preview;
+		preview.document.is_some() && !preview.pending
+	});
+	app.preview_input(ViewInput::Press {
+		point,
+		modifiers: Default::default(),
+		at: Instant::now(),
+	});
+	app.preview_input(ViewInput::Move(Point::new(point.x + 80.0, point.y)));
+	assert!(
+		picker_doc(&app)
+			.horizontal
+			.get(&(0, 0))
+			.is_some_and(|offset| *offset > 0.0)
+	);
+}
+
 fn preview_has_decoded_images(app: &App<Proxy>) -> bool {
 	app.interaction
 		.overlays
@@ -541,6 +686,71 @@ fn preview_has_decoded_images(app: &App<Proxy>) -> bool {
 		.document
 		.as_ref()
 		.is_some_and(|doc| !doc.snapshot.images.decoded().is_empty())
+}
+
+#[test]
+fn touch_swiping_the_preview_thumb_pans_its_block() {
+	use markview_interaction::Point;
+	use markview_platform::event::{DeviceId, Touch, TouchPhase};
+
+	let (_dir, mut app, _) = wide_code_picker(8);
+	let doc = app
+		.interaction
+		.overlays
+		.quick_open
+		.preview
+		.document
+		.as_mut()
+		.unwrap();
+	let block = &doc.snapshot.blocks[0];
+	let overflow = block.overflow_rect(0).unwrap();
+	let body = doc.body();
+	let scroll = block.y + overflow.y + overflow.h - body.h + 4.0;
+	doc.scroll.jump_to(scroll);
+	assert_eq!(doc.scroll.offset(), scroll);
+	let view = doc.view();
+	let metrics = markview_layout::scene::ScrollbarMetrics { thickness: 8.0 };
+	let thumb = view.context.overflow_bar(0, 0, metrics).unwrap().bars().1;
+	let x = thumb.x + thumb.w / 2.0;
+	let y = body.h - 2.0;
+	let point = Point::new(x, y);
+	assert!(thumb.contains(point.x, point.y));
+	assert!(view.context.overflow_bar_at(point, metrics).is_some());
+	assert!(view.context.overflow_at(point).is_none());
+	for (id, y) in [(1, body.y + body.h - 20.0), (2, body.y + y)] {
+		app.interaction
+			.overlays
+			.quick_open
+			.preview
+			.document
+			.as_mut()
+			.unwrap()
+			.horizontal
+			.clear();
+		for (phase, dx) in [
+			(TouchPhase::Started, 0.0),
+			(TouchPhase::Moved, -100.0),
+			(TouchPhase::Ended, -100.0),
+		] {
+			app.handle_touch(Touch {
+				device_id: DeviceId::from_raw(0),
+				id,
+				phase,
+				location: winit::dpi::PhysicalPosition::new(
+					f64::from(body.x + x + dx),
+					f64::from(y),
+				),
+				force: None,
+			});
+		}
+		assert!(
+			picker_doc(&app)
+				.horizontal
+				.get(&(0, 0))
+				.is_some_and(|offset| *offset > 0.0),
+			"touch {id} must pan its wide block"
+		);
+	}
 }
 
 #[test]

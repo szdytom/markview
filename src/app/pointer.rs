@@ -9,9 +9,9 @@ use std::{path::PathBuf, time::Instant};
 use winit::{cursor::CursorIcon, keyboard::ModifiersState};
 
 use super::modal::{Message, Modal, PermissionAction};
-use super::viewer::Message as ViewerMessage;
+use super::viewer::{Message as ViewerMessage, SourceSize};
 use super::{App, LINE_STEP, TOP, anchor, chrome};
-use markview_layout::scene::LinkTarget;
+use markview_layout::scene::{ImagePlacement, LinkTarget};
 use markview_platform::{WheelAmount, WheelNotch};
 
 /// Everything the pointer owns between events: the press in flight, what it
@@ -273,12 +273,6 @@ pub(super) fn wheel_mode(
 /// Whether a `dy` of input has a finite distance to ease over.
 fn eases(dy: f32) -> bool {
 	dy.is_finite() && dy != 0.0
-}
-
-struct ViewerFit {
-	pixels: (f32, f32),
-	intrinsic: Option<(u32, u32)>,
-	decoded: bool,
 }
 
 impl<P: super::SendEvent> App<P> {
@@ -857,6 +851,9 @@ impl<P: super::SendEvent> App<P> {
 		px: f32,
 		py: f32,
 	) -> Option<LinkTarget> {
+		if self.overflow_scrollbar_at(px, py).is_some() {
+			return None;
+		}
 		self.document_interaction()
 			.link_ref(markview_interaction::Point::new(px, py))
 			.map(|link| link.target.clone())
@@ -934,18 +931,17 @@ impl<P: super::SendEvent> App<P> {
 			&& !self.interaction.overlays.modal_open()
 			&& !holding
 			&& !over_outline;
-		let document_hover = if idle {
-			self.document_interaction().hover(
-				markview_interaction::Point::new(
-					self.interaction.pointer.cursor().0,
-					self.interaction.pointer.cursor().1,
-				),
-				false,
-				true,
-			)
-		} else {
-			markview_interaction::Hover::default()
-		};
+		let (x, y) = self.interaction.pointer.cursor();
+		let document_hover =
+			if idle && self.overflow_scrollbar_at(x, y).is_none() {
+				self.document_interaction().hover(
+					markview_interaction::Point::new(x, y),
+					false,
+					true,
+				)
+			} else {
+				markview_interaction::Hover::default()
+			};
 		let cursor = self.hover_cursor(
 			document_hover.cursor,
 			document_hover.link.is_some(),
@@ -1029,54 +1025,27 @@ impl<P: super::SendEvent> App<P> {
 
 	/// The image under the cursor, named the way the viewer and the renderer
 	/// name textures.
-	pub(super) fn image_at_cursor(
-		&self,
-	) -> Option<(String, markview_layout::scene::Rect)> {
+	pub(super) fn image_at_cursor(&self) -> Option<(String, ImagePlacement)> {
+		let (x, y) = self.interaction.pointer.cursor();
+		if self.overflow_scrollbar_at(x, y).is_some() {
+			return None;
+		}
 		self.document_interaction()
-			.image(markview_interaction::Point::new(
-				self.interaction.pointer.cursor().0,
-				self.interaction.pointer.cursor().1,
-			))
-			.map(|(src, rect, _)| (src.to_owned(), rect))
-	}
-
-	/// The picture's bounds and provenance for viewer fitting. A downsampled
-	/// bitmap reports its intrinsic size; a vector reports the rendered raster
-	/// so an explicitly displayed aspect wins. `intrinsic` and `decoded` let
-	/// the viewer tell a content change from a sharper copy of the same image.
-	fn viewer_fit(
-		images: &markview_layout::image::ImageSnapshot,
-		src: &str,
-	) -> Option<ViewerFit> {
-		let info = images.entries.get(src)?;
-		let decoded = images.pixels.get(src, info.version);
-		let raster = decoded
-			.as_ref()
-			.map(|pixels| (pixels.width as f32, pixels.height as f32));
-		let intrinsic = info.size;
-		let pixels = if info.svg {
-			raster.or_else(|| intrinsic.map(|(w, h)| (w as f32, h as f32)))?
-		} else {
-			intrinsic.map(|(w, h)| (w as f32, h as f32)).or(raster)?
-		};
-		Some(ViewerFit {
-			pixels,
-			intrinsic,
-			decoded: decoded.is_some(),
-		})
+			.image(markview_interaction::Point::new(x, y))
+			.map(|(src, placement, _)| (src.to_owned(), placement))
 	}
 
 	/// Opens the full-size viewer over the image under the cursor, if any.
 	pub(super) fn open_viewer_at_cursor(&mut self) {
-		if let Some((source, rect)) = self.image_at_cursor() {
-			self.open_viewer_image(source, rect);
+		if let Some((source, placement)) = self.image_at_cursor() {
+			self.open_viewer_image(source, placement);
 		}
 	}
 
 	pub(super) fn open_viewer_image(
 		&mut self,
 		src: String,
-		rect: markview_layout::scene::Rect,
+		placement: ImagePlacement,
 	) {
 		if self.interaction.overlays.viewer_open() {
 			return;
@@ -1088,27 +1057,22 @@ impl<P: super::SendEvent> App<P> {
 			return;
 		}
 		// A failed source has no picture to show, so the viewer stays closed.
-		let images = &self.readers.session.display.snapshot.images;
-		if images
+		let info = self
+			.readers
+			.session
+			.display
+			.snapshot
+			.images
 			.entries
-			.get(&src)
-			.is_some_and(|info| info.error.is_some())
-		{
+			.get(&src);
+		if info.is_some_and(|info| info.error.is_some()) {
 			return;
 		}
-		// The fitted size is fixed once the page's raster is known. A picture
-		// still decoding fits its laid-out rect first and adopts the decoded
-		// raster when it arrives.
-		let (pixels, intrinsic, decoded) = Self::viewer_fit(images, &src)
-			.map_or(((rect.w.max(1.), rect.h.max(1.)), None, false), |fit| {
-				(fit.pixels, fit.intrinsic, fit.decoded)
-			});
 		let scale = self.dimensions().2;
 		self.interaction.overlays.viewer.send(ViewerMessage::Open {
 			src,
-			pixels,
-			intrinsic,
-			decoded,
+			placement,
+			size: info.and_then(SourceSize::from_info),
 			scale,
 		});
 		self.cancel_gestures();
@@ -1121,32 +1085,27 @@ impl<P: super::SendEvent> App<P> {
 		self.redraw();
 	}
 
-	/// Decoded pixels can arrive while the viewer is already open.
+	/// Image metadata can arrive while the viewer is already open.
 	pub(super) fn refresh_viewer(&mut self) {
 		let (width, height, scale) = self.dimensions();
-		let Some(src) = self
-			.interaction
-			.overlays
-			.viewer()
-			.map(|viewer| viewer.src().to_owned())
-		else {
+		let Some(viewer) = self.interaction.overlays.viewer() else {
 			return;
 		};
-		let images = &self.readers.session.display.snapshot.images;
-		// A picture that failed while open has nothing left to fit.
-		if images
+		let info = self
+			.readers
+			.session
+			.display
+			.snapshot
+			.images
 			.entries
-			.get(&src)
-			.is_some_and(|info| info.error.is_some())
-		{
+			.get(viewer.src());
+		// A picture that failed while open has nothing left to fit.
+		if info.is_some_and(|info| info.error.is_some()) {
 			self.interaction.overlays.viewer.send(ViewerMessage::Close);
 			return;
 		}
-		let fit = Self::viewer_fit(images, &src);
 		self.interaction.overlays.viewer.refresh(
-			fit.as_ref().map(|fit| fit.pixels),
-			fit.as_ref().and_then(|fit| fit.intrinsic),
-			fit.is_some_and(|fit| fit.decoded),
+			info.and_then(SourceSize::from_info),
 			scale,
 			(width, height),
 		);

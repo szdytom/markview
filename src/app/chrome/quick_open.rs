@@ -456,7 +456,7 @@ mod tests {
 			if let Some(background) = background {
 				sheet.merge(&markview_layout::style::Stylesheet::parse(
 					&format!(
-						"format_version=3\nversion=1\n[[rule]]\nwhen=['preview']\nbackground='{background}'"
+						"format_version=4\nversion=1\n[[rule]]\nwhen=['preview']\nbackground='{background}'"
 					),
 				)?);
 			}

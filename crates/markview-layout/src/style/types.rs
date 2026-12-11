@@ -1,4 +1,4 @@
-//! Markview Stylesheet v3: conditions, field-wise cascading and semantic text styles.
+//! MVSS conditions, field-wise cascading and semantic text styles.
 //!
 //! A rule is keyed by a *set* of conditions rather than by one hierarchical
 //! role name. A condition is one thing that is true of a rendered run: the
@@ -1271,17 +1271,12 @@ impl PageStyle {
 	}
 }
 
-/// The `[mermaid]` table: how Mermaid diagrams are drawn. Each field mirrors
-/// one field of the renderer's theme, and a field the table leaves out keeps
-/// the value from the preset named by `theme`.
-///
-/// Colors are hex, so the renderer's derived palettes can be overridden but
-/// not replaced by a CSS function. `git_colors`, `git_inv_colors`,
-/// `git_branch_label_colors` and `pie_colors` replace a whole palette.
+/// The `[mermaid]` font and palette overrides. Fields overlay the selected
+/// preset. Each series palette replaces all eight colors.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MermaidStyle {
-	/// Built-in preset: `default`, `dark`, `forest`, `neutral` or `modern`.
+	/// Built-in palette preset.
 	pub theme: Option<String>,
 	/// Families in priority order. A name that matches a `fontdef` id is that
 	/// definition's families, exactly as in a rule's `font`; any other name is
@@ -1293,8 +1288,6 @@ pub struct MermaidStyle {
 	pub primary_border_color: Option<Color>,
 	pub line_color: Option<Color>,
 	pub secondary_color: Option<Color>,
-	pub tertiary_color: Option<Color>,
-	pub edge_label_background: Option<Color>,
 	pub cluster_background: Option<Color>,
 	pub cluster_border: Option<Color>,
 	pub background: Option<Color>,
@@ -1302,42 +1295,46 @@ pub struct MermaidStyle {
 	pub sequence_actor_border: Option<Color>,
 	pub sequence_actor_line: Option<Color>,
 	pub sequence_note_fill: Option<Color>,
-	pub sequence_note_border: Option<Color>,
-	pub sequence_activation_fill: Option<Color>,
-	pub sequence_activation_border: Option<Color>,
 	pub text_color: Option<Color>,
+	#[serde(default, deserialize_with = "parse_mermaid_series")]
 	pub git_colors: Option<[Color; 8]>,
-	pub git_inv_colors: Option<[Color; 8]>,
-	pub git_branch_label_colors: Option<[Color; 8]>,
-	pub git_commit_label_color: Option<Color>,
-	pub git_commit_label_background: Option<Color>,
-	pub git_tag_label_color: Option<Color>,
-	pub git_tag_label_background: Option<Color>,
-	pub git_tag_label_border: Option<Color>,
-	pub pie_colors: Option<[Color; 12]>,
-	pub pie_title_text_size: Option<f32>,
-	pub pie_title_text_color: Option<Color>,
-	pub pie_section_text_size: Option<f32>,
-	pub pie_section_text_color: Option<Color>,
-	pub pie_legend_text_size: Option<f32>,
-	pub pie_legend_text_color: Option<Color>,
-	pub pie_stroke_color: Option<Color>,
-	pub pie_stroke_width: Option<f32>,
-	pub pie_outer_stroke_width: Option<f32>,
-	pub pie_outer_stroke_color: Option<Color>,
-	pub pie_opacity: Option<f32>,
+	#[serde(default, deserialize_with = "parse_mermaid_series")]
+	pub pie_colors: Option<[Color; 8]>,
+}
+
+fn parse_mermaid_series<'de, D>(
+	deserializer: D,
+) -> Result<Option<[Color; 8]>, D::Error>
+where
+	D: serde::Deserializer<'de>,
+{
+	// Deserialize the whole sequence so extra colors cannot be discarded.
+	let colors = Vec::<Color>::deserialize(deserializer)?;
+	colors.try_into().map(Some).map_err(|colors: Vec<_>| {
+		serde::de::Error::invalid_length(colors.len(), &"exactly eight colors")
+	})
 }
 
 impl MermaidStyle {
-	/// The presets the renderer resolves by name. This is the renderer's own
-	/// list; a name outside it is a typo the stylesheet should hear about.
+	/// The palette names accepted by MVSS.
 	pub const PRESETS: &[&str] = &[
 		"default", "base", "mermaid", "dark", "forest", "neutral", "modern",
 	];
 
 	/// The preset name, or the renderer's default when the table names none.
 	pub fn preset(&self) -> &str {
-		self.theme.as_deref().unwrap_or("modern")
+		self.theme
+			.as_deref()
+			.and_then(Self::find_preset)
+			.unwrap_or("modern")
+	}
+
+	fn find_preset(name: &str) -> Option<&'static str> {
+		let name = name.trim();
+		Self::PRESETS
+			.iter()
+			.copied()
+			.find(|preset| preset.eq_ignore_ascii_case(name))
 	}
 
 	pub fn overlay(&mut self, higher: &Self) {
@@ -1351,8 +1348,6 @@ impl MermaidStyle {
 			primary_border_color,
 			line_color,
 			secondary_color,
-			tertiary_color,
-			edge_label_background,
 			cluster_background,
 			cluster_border,
 			background,
@@ -1360,38 +1355,16 @@ impl MermaidStyle {
 			sequence_actor_border,
 			sequence_actor_line,
 			sequence_note_fill,
-			sequence_note_border,
-			sequence_activation_fill,
-			sequence_activation_border,
 			text_color,
 			git_colors,
-			git_inv_colors,
-			git_branch_label_colors,
-			git_commit_label_color,
-			git_commit_label_background,
-			git_tag_label_color,
-			git_tag_label_background,
-			git_tag_label_border,
-			pie_colors,
-			pie_title_text_size,
-			pie_title_text_color,
-			pie_section_text_size,
-			pie_section_text_color,
-			pie_legend_text_size,
-			pie_legend_text_color,
-			pie_stroke_color,
-			pie_stroke_width,
-			pie_outer_stroke_width,
-			pie_outer_stroke_color,
-			pie_opacity
+			pie_colors
 		);
 	}
 
 	/// Rejects a table the renderer could not honour.
 	pub fn validate(&self) -> anyhow::Result<()> {
 		if let Some(name) = &self.theme
-			&& !Self::PRESETS
-				.contains(&name.trim().to_ascii_lowercase().as_str())
+			&& Self::find_preset(name).is_none()
 		{
 			anyhow::bail!(
 				"mermaid.theme: expected one of {}",
@@ -1412,25 +1385,10 @@ impl MermaidStyle {
 				}
 			}
 		}
-		for (field, value) in [
-			("font_size", self.font_size),
-			("pie_title_text_size", self.pie_title_text_size),
-			("pie_section_text_size", self.pie_section_text_size),
-			("pie_legend_text_size", self.pie_legend_text_size),
-			("pie_stroke_width", self.pie_stroke_width),
-			("pie_outer_stroke_width", self.pie_outer_stroke_width),
-		] {
-			if value.is_some_and(|v| !v.is_finite() || v <= 0.) {
-				anyhow::bail!(
-					"mermaid.{field}: expected a finite positive number"
-				);
-			}
-		}
-		if self
-			.pie_opacity
-			.is_some_and(|v| !v.is_finite() || !(0. ..=1.).contains(&v))
-		{
-			anyhow::bail!("mermaid.pie_opacity: expected a number in 0..=1");
+		if self.font_size.is_some_and(|v| !v.is_finite() || v <= 0.) {
+			anyhow::bail!(
+				"mermaid.font_size: expected a finite positive number"
+			);
 		}
 		Ok(())
 	}

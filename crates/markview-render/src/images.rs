@@ -309,6 +309,7 @@ mod tests {
 				version: 1,
 				rect: Rect { x: 0., y: 0., w, h },
 				title: String::new(),
+				dimensions: None,
 			}]
 			.into(),
 			height: h,

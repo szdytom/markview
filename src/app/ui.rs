@@ -648,7 +648,13 @@ impl<P: super::SendEvent> App<P> {
 	pub(super) fn buttons(&mut self) -> Vec<Button> {
 		self.ui_layout().buttons
 	}
+	#[cfg(test)]
 	pub(super) fn overlay(&mut self) -> Vec<Draw> {
+		let mut draws = self.draw_search_highlights();
+		draws.extend(self.draw_chrome());
+		draws
+	}
+	pub(super) fn draw_chrome(&mut self) -> Vec<Draw> {
 		self.refresh_viewer();
 		self.ensure_outline();
 		self.normalize_tab_scroll();
@@ -685,11 +691,9 @@ impl<P: super::SendEvent> App<P> {
 			inputs.extend(self.draw_search());
 			inputs.extend(self.draw_search_input());
 		}
-		let mut out = self.draw_search_highlights();
 		let mut chrome = self.chrome();
 		chrome.input_draws = inputs;
-		let (draws, body) = chrome.overlay_with_form(layout.form.as_ref());
-		out.extend(draws);
+		let (mut out, body) = chrome.overlay_with_form(layout.form.as_ref());
 		self.preview.set_body(body);
 		if let Some(target) = self.interaction.overlays.tooltip.hint.visible() {
 			let (width, height, _) = self.dimensions();

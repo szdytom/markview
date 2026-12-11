@@ -5,7 +5,7 @@ use crate::state::{
 use crate::state::{Command, Selection, WheelAxis, WheelStep};
 use log::{error, info};
 use markview_platform::event::{
-	ElementState, MouseButton, MouseScrollDelta, WindowEvent,
+	ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent,
 };
 use std::time::{Duration, Instant};
 use winit::monitor::Fullscreen;
@@ -128,9 +128,6 @@ impl<P: super::SendEvent> App<P> {
 		match event {
 			WindowEvent::Touch(touch) => {
 				self.dispatch_touch(event_loop, touch);
-			}
-			WindowEvent::PinchGesture { .. } => {
-				// TODO: implement viewport zoom without changing the document layout.
 			}
 			WindowEvent::DroppedFile(path) => self.open(path),
 			WindowEvent::ModifiersChanged(m) => {
@@ -941,20 +938,11 @@ impl<P: super::SendEvent> App<P> {
 						.send(ViewerMessage::Release);
 				}
 			},
-			WindowEvent::MouseWheel { delta, .. } => {
-				let factor = match delta {
-					MouseScrollDelta::LineDelta(_, y) => (0.2 * y).exp(),
-					MouseScrollDelta::PixelDelta(p) => {
-						(p.y as f32 / 240.).exp()
-					}
-					_ => 1.0,
-				};
-				let pointer = self.interaction.pointer.cursor();
-				self.interaction.overlays.viewer.send(ViewerMessage::Zoom {
-					factor,
-					pointer,
-					window: (width, height),
-				});
+			WindowEvent::MouseWheel { .. }
+			| WindowEvent::PinchGesture { .. } => {
+				if !self.viewer_zoom(event, (width, height)) {
+					return true;
+				}
 			}
 			WindowEvent::KeyboardInput { event, .. } => {
 				if event.state == ElementState::Pressed {
@@ -963,7 +951,6 @@ impl<P: super::SendEvent> App<P> {
 			}
 			WindowEvent::MouseInput { .. }
 			| WindowEvent::Ime(_)
-			| WindowEvent::PinchGesture { .. }
 			| WindowEvent::PanGesture { .. }
 			| WindowEvent::RotationGesture { .. }
 			| WindowEvent::DoubleTapGesture { .. } => return true,
@@ -975,6 +962,38 @@ impl<P: super::SendEvent> App<P> {
 		}
 		self.refresh_hover();
 		self.redraw();
+		true
+	}
+
+	fn viewer_zoom(&mut self, event: &WindowEvent, window: (f32, f32)) -> bool {
+		let factor = match event {
+			WindowEvent::MouseWheel { delta, .. } => match delta {
+				MouseScrollDelta::LineDelta(_, y) => (0.2 * y).exp(),
+				MouseScrollDelta::PixelDelta(p) => (p.y as f32 / 240.).exp(),
+				_ => 1.0,
+			},
+			WindowEvent::PinchGesture { delta, phase, .. }
+				if *phase != TouchPhase::Cancelled =>
+			{
+				let factor = (1. + delta) as f32;
+				if !factor.is_finite() || factor <= 0. || factor == 1. {
+					return false;
+				}
+				factor
+			}
+			_ => return false,
+		};
+		let pointer = self.interaction.pointer.cursor();
+		let pointer = if pointer.0.is_finite() && pointer.1.is_finite() {
+			pointer
+		} else {
+			(window.0 / 2., window.1 / 2.)
+		};
+		self.interaction.overlays.viewer.send(ViewerMessage::Zoom {
+			factor,
+			pointer,
+			window,
+		});
 		true
 	}
 

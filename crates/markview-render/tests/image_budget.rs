@@ -44,6 +44,7 @@ fn image_block(
 				h,
 			},
 			title: String::new(),
+			dimensions: None,
 		}]
 		.into(),
 		height: h,

@@ -6,8 +6,8 @@ use crate::Point;
 use markview_layout::{
 	layout::LayoutSnapshot,
 	scene::{
-		LinkId, LinkRef, LinkTarget, Rect, Scrollbar, ScrollbarMetrics,
-		Viewport,
+		ImagePlacement, LinkId, LinkRef, LinkTarget, Rect, Scrollbar,
+		ScrollbarMetrics, Viewport,
 	},
 	text::SemanticPosition,
 };
@@ -126,7 +126,7 @@ impl DocumentInteraction<'_> {
 				.intersect(self.viewport.clip())
 		})
 	}
-	pub fn image(&self, point: Point) -> Option<(&str, Rect, &str)> {
+	pub fn image(&self, point: Point) -> Option<(&str, ImagePlacement, &str)> {
 		if !self.contains(point) {
 			return None;
 		}
@@ -134,7 +134,7 @@ impl DocumentInteraction<'_> {
 		self.snapshot
 			.image_at(x, y, self.horizontal)
 			.filter(|(src, _, _, _)| !src.is_empty())
-			.map(|(src, _, rect, title)| (src, rect, title))
+			.map(|(src, _, placement, title)| (src, placement, title))
 	}
 	pub fn overflow_bar(
 		&self,
@@ -142,24 +142,15 @@ impl DocumentInteraction<'_> {
 		overflow: usize,
 		metrics: ScrollbarMetrics,
 	) -> Option<Scrollbar> {
-		let placed = self.snapshot.blocks.get(block)?;
-		let item = placed.layout.overflow.get(overflow)?;
-		let rect = placed.overflow_rect(overflow)?;
-		let track = self.viewport.window_rect(Rect {
-			x: rect.x,
-			y: placed.y + rect.y + rect.h,
-			w: item.rect.w,
-			h: metrics.overflow_band(item.gutter),
-		});
-		Scrollbar::horizontal(
-			track,
+		self.snapshot.blocks.get(block)?.overflow_scrollbar(
+			overflow,
+			self.viewport,
 			self.horizontal
 				.get(&(block, overflow))
 				.copied()
 				.unwrap_or(0.0),
-			item.content_width,
-			item.rect.w,
 			metrics,
+			true,
 		)
 	}
 	pub fn overflow_bar_at(
@@ -167,17 +158,24 @@ impl DocumentInteraction<'_> {
 		point: Point,
 		metrics: ScrollbarMetrics,
 	) -> Option<(usize, usize, Scrollbar)> {
-		if !self.contains(point) {
+		let clip = self.viewport.clip();
+		if !clip.contains(point.x, point.y) || point.y >= clip.y + clip.h {
 			return None;
 		}
 		let (_, y) = self.viewport.document_point(point.x, point.y);
-		for (block, placed) in self.snapshot.blocks.iter().enumerate() {
-			if y < placed.y || y > placed.y + placed.height() {
-				continue;
-			}
-			for overflow in 0..placed.layout.overflow.len() {
+		let blocks = &self.snapshot.blocks;
+		let start =
+			blocks.partition_point(|placed| placed.y + placed.height() < y);
+		let end = blocks.partition_point(|placed| placed.y <= y);
+		for (block, placed) in
+			blocks[..end].iter().enumerate().skip(start).rev()
+		{
+			for overflow in (0..placed.layout.overflow.len()).rev() {
 				if let Some(bar) = self.overflow_bar(block, overflow, metrics)
-					&& bar.hit(point.x, point.y)
+					&& bar
+						.track
+						.intersect(clip)
+						.is_some_and(|track| track.contains(point.x, point.y))
 				{
 					return Some((block, overflow, bar));
 				}
@@ -201,6 +199,15 @@ impl DocumentInteraction<'_> {
 				.map(|(oi, _)| oi)
 				.map(|oi| (bi, oi))
 		})
+	}
+	pub fn overflow_pan_target(
+		&self,
+		point: Point,
+		metrics: ScrollbarMetrics,
+	) -> Option<(usize, usize)> {
+		self.overflow_bar_at(point, metrics)
+			.map(|(block, overflow, _)| (block, overflow))
+			.or_else(|| self.overflow_at(point))
 	}
 	/// Resolves document cursor priority for the actions this host supports.
 	pub fn cursor(

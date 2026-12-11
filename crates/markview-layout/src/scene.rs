@@ -98,6 +98,13 @@ pub struct IconPath {
 	pub stroke_width: f32,
 }
 
+/// One image occurrence's laid-out rectangle and authored dimensions.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ImagePlacement {
+	pub rect: Rect,
+	pub dimensions: crate::image::ImageDimensions,
+}
+
 #[derive(Clone, Debug)]
 pub enum Draw {
 	/// A group clipped to a local rectangle.
@@ -110,6 +117,8 @@ pub enum Draw {
 		version: u64,
 		rect: Rect,
 		title: String,
+		/// Width and height authored for this occurrence.
+		dimensions: Option<Arc<crate::image::ImageDimensions>>,
 	},
 	Glyph(Glyph),
 	Rect(Rect, Paint),
@@ -408,7 +417,8 @@ pub struct LayoutSnapshot {
 
 impl LayoutSnapshot {
 	/// The furthest this snapshot scrolls, keeping its last visible line at the
-	/// top. A centered picture that still fits has no scrollable tail.
+	/// top and the final overflow gutter reachable. A centered picture that
+	/// still fits has no scrollable tail.
 	pub fn scroll_limit(&self, viewport: f32) -> f32 {
 		if self.centered && self.height <= viewport {
 			return 0.0;
@@ -430,9 +440,13 @@ impl LayoutSnapshot {
 				block.rect(cluster.command, cluster.rect)
 			})
 			.max_by(|a, b| a.y.total_cmp(&b.y));
-		last_line.map_or(block.y.max(bottom), |rect| {
+		let line_limit = last_line.map_or(block.y.max(bottom), |rect| {
 			block.y + rect.y + (rect.h - viewport).max(0.0)
-		})
+		});
+		if viewport < SCROLLBAR_GUTTER {
+			return line_limit;
+		}
+		line_limit.max(block.overflow_bottom(viewport) - viewport)
 	}
 	/// The document y a typed anchor should scroll to, once it has been laid
 	/// out. A prefix snapshot only answers for anchors it already contains.
@@ -464,16 +478,13 @@ impl LayoutSnapshot {
 			.map(|(_, _, _, title)| title)
 			.filter(|title| !title.is_empty())
 	}
-	/// The image under a point in document coordinates: its alias, the
-	/// version the page drew it with, its rect and its title. The alias and
-	/// version name the texture the viewer draws; the rect carries the aspect
-	/// the layout chose for it.
+	/// The image under a point in document coordinates.
 	pub fn image_at(
 		&self,
 		x: f32,
 		y: f32,
 		horizontal: &HashMap<(usize, usize), f32>,
-	) -> Option<(&str, u64, Rect, &str)> {
+	) -> Option<(&str, u64, ImagePlacement, &str)> {
 		for (bi, b) in self.blocks.iter().enumerate() {
 			if y < b.y || y > b.y + b.height() {
 				continue;
@@ -487,6 +498,7 @@ impl LayoutSnapshot {
 					version,
 					rect,
 					title,
+					dimensions,
 				} = d
 				{
 					let (offset, clip) = b.command_view(i, bi, horizontal);
@@ -494,7 +506,18 @@ impl LayoutSnapshot {
 					if clip.is_none_or(|r| r.contains(x, y - b.y))
 						&& rect.contains(x + offset, y - b.y)
 					{
-						return Some((src, *version, rect, title));
+						return Some((
+							src,
+							*version,
+							ImagePlacement {
+								rect,
+								dimensions: dimensions
+									.as_deref()
+									.copied()
+									.unwrap_or_default(),
+							},
+							title,
+						));
 					}
 				}
 			}

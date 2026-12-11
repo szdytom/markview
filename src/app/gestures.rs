@@ -217,9 +217,12 @@ impl<P: super::SendEvent> App<P> {
 		}
 		let buttons = self.buttons();
 		let layout = super::widgets::layout(&buttons);
-		if let Some(widget) =
-			layout.hit_touch(self.interaction.pointer.cursor(), 44.0)
-		{
+		if let Some(widget) = layout.hit_touch((x, y), 44.0).filter(|widget| {
+			!matches!(
+				widget.message,
+				Command::Document(DocumentCommand::CopyCode { .. })
+			) || self.overflow_scrollbar_at(x, y).is_none()
+		}) {
 			return widget.enabled.then_some(match widget.message {
 				Command::Chrome(ChromeCommand::FolderEntry(id)) => {
 					Tap::FolderEntry(widget.id, id)
@@ -251,7 +254,9 @@ impl<P: super::SendEvent> App<P> {
 
 	fn touch_document(&mut self) -> Option<Tap> {
 		let (x, y) = self.interaction.pointer.cursor();
-		if !self.view_geometry().clip().contains(x, y) {
+		if !self.view_geometry().clip().contains(x, y)
+			|| self.overflow_scrollbar_at(x, y).is_some()
+		{
 			return None;
 		}
 		if let Some(link) = self.link_target_at(x, y) {
@@ -315,10 +320,10 @@ impl<P: super::SendEvent> App<P> {
 			.input_document()
 			.filter(|doc| doc.rect.contains(x, y))?;
 		let view = doc.view();
-		let local = view.local(markview_interaction::Point::new(x, y));
+		let point = markview_interaction::Point::new(x, y);
 		Some(Surface::Floating(
 			doc.snapshot.presentation_key,
-			view.context.overflow_at(local),
+			view.overflow_pan_target(point),
 		))
 	}
 
@@ -363,30 +368,22 @@ impl<P: super::SendEvent> App<P> {
 	}
 
 	fn document_surface(&self, x: f32, y: f32) -> Surface {
-		let geometry = self.view_geometry();
-		if !geometry.clip().contains(x, y) {
+		let document = self.document_interaction();
+		let point = markview_interaction::Point::new(x, y);
+		if !document.contains(point) {
 			return Surface::None;
 		}
-		let (dx, dy) = geometry.document_point(x, y);
-		for (index, block) in self
-			.readers
-			.session
-			.display
-			.snapshot
-			.blocks
-			.iter()
-			.enumerate()
-		{
-			for overflow in 0..block.layout.overflow.len() {
-				if block
-					.overflow_rect(overflow)
-					.is_some_and(|rect| rect.contains(dx, dy - block.y))
-				{
-					return Surface::Overflow(index, overflow);
-				}
-			}
-		}
-		Surface::Document
+		document
+			.overflow_pan_target(
+				point,
+				self.preferences
+					.values
+					.stylesheet
+					.overflow_scrollbar_metrics(),
+			)
+			.map_or(Surface::Document, |(block, overflow)| {
+				Surface::Overflow(block, overflow)
+			})
 	}
 
 	/// Returns a native drag on contact or a caption action on release.
