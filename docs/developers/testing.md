@@ -44,6 +44,17 @@ CI separates regular tests, property tests and Linux visual baselines. See the
 copy those pins into this guide. Visual comparisons are run explicitly through
 `bash scripts/render-env.sh`, which uses the same pinned container as CI.
 
+To run the regular CI suite with the native environment above, install
+`cargo-nextest` and run:
+
+```sh
+cargo nextest run --workspace --locked --all-targets --profile ci --no-tests fail
+```
+
+The `ci` profile excludes `proptests::` everywhere and `rendering_baselines`
+on Linux. It uses zero retries and writes `target/nextest/ci/junit.xml`, which
+the workflow uploads for each platform.
+
 The regular CI suite and Clippy also run on native ARM64 Linux. Its renderer
 checks cover Vulkan, forced GLES, and automatic GLES fallback with the Vulkan
 driver unavailable. To reproduce the fallback check on ARM Linux with Mesa:

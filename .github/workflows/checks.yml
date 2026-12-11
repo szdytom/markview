@@ -83,15 +83,25 @@ jobs:
       - name: ARM Linux GLES software driver
         if: runner.os == 'Linux' && runner.arch == 'ARM64'
         run: bash scripts/ci_install_packages.sh libegl1 libgles2 libgl1-mesa-dri
-      # Keep the non-Linux search GPU assertions in the regular suite.
+      - name: Install nextest
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: nextest@0.9.152
+          fallback: none
       - name: Run regular tests
-        run: >-
-          cargo test --workspace --locked --all-targets --
-          --skip proptests::
-          ${{ runner.os == 'Linux' && '--skip rendering_baselines' || '' }}
+        id: regular-tests
+        run: cargo nextest run --workspace --locked --all-targets --profile ci --no-tests fail
         env:
           # Linux sees no installed fonts, so missing test configuration fails.
           FONTCONFIG_FILE: ${{ github.workspace }}/tests/fontconfig.conf
+      - name: Upload regular test report
+        if: ${{ !cancelled() && steps.regular-tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: nextest-junit-${{ runner.os }}-${{ runner.arch }}
+          path: target/nextest/ci/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Symlink temporary-root regressions
         if: runner.os == 'Linux' && runner.arch == 'X64'
         run: python3 scripts/test_paths.py --symlink-only

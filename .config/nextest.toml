@@ -1,0 +1,12 @@
+[profile.ci]
+default-filter = 'not test(~proptests::)'
+retries = 0
+
+[profile.ci.junit]
+path = "junit.xml"
+
+# Linux runs rendering baselines in the pinned container. The other runners
+# include them in the regular suite.
+[[profile.ci.overrides]]
+platform = 'cfg(target_os = "linux")'
+default-filter = 'not (test(~proptests::) | test(~rendering_baselines))'
