@@ -69,6 +69,8 @@ brew install --cask Stevvven777/tap/markview
 
 **桌面版：**打开 Markdown 文件，或在**打开方式**中选择 Markview。**Android：**打开或分享文档时选择**在 Markview 中阅读**。如果文档包含本地图片或相邻章节，请导入所在文件夹。
 
+**Windows 便携模式：**在 ZIP 版本中，运行 `markview.exe` 旁的 `enable-portable.bat`，然后重启 Markview。设置及其他应用数据将保存在可执行文件旁的 `data/` 中；现有设置不会自动迁移。[详情](docs/users/installation.md#portable-mode)。
+
 **macOS：**将 Markview 移入“应用程序”后，在**系统设置 → 隐私与安全性**中点击**仍要打开**，或运行：
 
 ```sh

@@ -70,6 +70,11 @@ brew install --cask Stevvven777/tap/markview
 **Android:** open or share a document to **Read in Markview**. Import its folder
 when you want to read linked chapters and local images together.
 
+**Windows portable mode:** in the ZIP version, run `enable-portable.bat` beside
+`markview.exe`, then restart Markview. Settings and other app data are stored in
+`data/` beside the executable; existing settings are not copied automatically.
+[Details](docs/users/installation.md#portable-mode).
+
 **macOS:** after moving Markview to Applications, allow it in
 **System Settings → Privacy & Security → Open Anyway**, or run:
 
