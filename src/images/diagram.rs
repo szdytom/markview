@@ -4,6 +4,8 @@
 //! apart: one parse per source, and one SVG per source and theme. Switching
 //! themes therefore lays out and renders again, but never parses again.
 
+mod math;
+
 use super::fonts::DiagramFonts;
 use anyhow::{Result, anyhow, bail};
 use markview_layout::style::{Color, MermaidStyle, Stylesheet};
@@ -298,6 +300,7 @@ fn render_bounded(code: &str, theme: &DiagramTheme) -> Result<String> {
 		limits: LIMITS,
 		links: false,
 		images: false,
+		math: Some(Box::new(math::render)),
 		..RenderOptions::default()
 	};
 	let mut svg = parsed
@@ -434,6 +437,79 @@ mod tests {
 	#[test]
 	fn malformed_source_is_an_error() {
 		assert!(svg("flowchart LR\n--> B\n", &default_theme()).is_err());
+	}
+
+	#[test]
+	fn math_renders_in_nodes_edges_and_sequence_labels() {
+		for code in [
+			r#"flowchart LR
+			A["Value $$x_1$$"] -->|"$$\frac{1}{2}$$"| B["$$\sqrt{y}$$"]"#,
+			r#"sequenceDiagram
+			participant A as Value $$x_1$$
+			A->>B: $$\frac{1}{2}$$
+			Note over B: $$\sqrt{y}$$"#,
+		] {
+			let svg = svg(code, &default_theme()).unwrap();
+			assert!(svg.matches("class=\"pele-math\"").count() >= 3, "{svg}");
+			assert!(!svg.contains("$$"), "{svg}");
+			assert!(!svg.contains("foreignObject"), "{svg}");
+			assert!(!svg.contains(r"\frac"), "{svg}");
+		}
+	}
+
+	#[test]
+	fn math_pixels_follow_the_label_color_and_keep_authored_colors() {
+		for foreground in ["#ff0000", "#ffffff"] {
+			let svg = svg(
+				r#"flowchart LR
+				A["$$x + \textcolor{blue}{y}$$"]"#,
+				&theme(&format!(
+					"theme='dark'\nprimary_text_color='{foreground}'"
+				)),
+			)
+			.unwrap();
+			let tree =
+				markview_image::parse_svg(svg.as_bytes(), None, &[]).unwrap();
+			let decoded = markview_image::rasterize_svg(&tree, None).unwrap();
+			let colors = decoded.pixels.rgba.as_chunks::<4>().0;
+			let expected = if foreground == "#ff0000" {
+				[255, 0, 0, 255]
+			} else {
+				[255, 255, 255, 255]
+			};
+			assert!(
+				colors.contains(&expected),
+				"missing label color {foreground}"
+			);
+			assert!(
+				colors.contains(&[0, 0, 255, 255]),
+				"missing authored blue"
+			);
+		}
+	}
+
+	#[test]
+	fn invalid_math_stays_literal_without_hiding_valid_math() {
+		let svg = svg(
+			r#"flowchart LR
+			A["$$\frac{$$ and $$x^2$$"]"#,
+			&default_theme(),
+		)
+		.unwrap();
+		assert!(svg.contains(r"$$\frac{$$"), "{svg}");
+		assert_eq!(svg.matches("class=\"pele-math\"").count(), 1);
+	}
+
+	#[test]
+	fn over_budget_math_stays_literal() {
+		let latex = r"\begin{array}{:c}\rule{1em}{30000em}\end{array}";
+		let svg = svg(
+			&format!("flowchart LR\nA[\"$${latex}$$\"]"),
+			&default_theme(),
+		)
+		.unwrap();
+		assert!(!svg.contains("class=\"pele-math\""), "{svg}");
+		assert!(svg.contains(&format!("$${latex}$$")), "{svg}");
 	}
 
 	#[test]

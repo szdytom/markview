@@ -263,6 +263,77 @@ fn svg_exports_its_path_to_pdf() {
 }
 
 #[test]
+fn mermaid_math_exports_glyph_outlines_to_pdf() {
+	let dir = markview_test_support::TestDir::new();
+	let output = dir.path().join("math.pdf");
+	success(run(
+		&["--output", output.to_str().unwrap(), "--offline"],
+		"```mermaid\nflowchart LR\nA[\"$$\\textcolor{red}{\\frac{x_1}{\\sqrt{y}}}$$\"]\n```",
+	));
+	let pdf = lopdf::Document::load(output).unwrap();
+	assert_eq!(pdf_bitmaps(&pdf).count(), 0);
+	let content = lopdf::content::Content::decode(
+		&pdf.get_page_content(pdf.get_pages()[&1]),
+	)
+	.unwrap();
+	// The only red ink is the formula, whose glyphs must reach the PDF as paths.
+	assert!(content.operations.iter().any(|op| {
+		op.operator == "rg"
+			&& op
+				.operands
+				.iter()
+				.map(lopdf::Object::as_float)
+				.collect::<Result<Vec<_>, _>>()
+				.unwrap()
+				== [1., 0., 0.]
+	}));
+	assert!(
+		content
+			.operations
+			.iter()
+			.filter(|op| op.operator == "c")
+			.count()
+			> 10
+	);
+}
+
+#[test]
+fn oversized_mermaid_math_exports_with_bounded_memory() {
+	if !markview_platform::test_support::shell_launch() {
+		return;
+	}
+	let dir = markview_test_support::TestDir::new();
+	let output = dir.path().join("bounded-math.pdf");
+	for latex in [
+		r"x^2",
+		r"\begin{array}{:c}\rule{1em}{1000000000em}\end{array}",
+	] {
+		let mut command = Command::new("sh");
+		// Limit address space to `1.5 GiB` so a regression cannot kill the test runner.
+		command.args([
+			"-c",
+			"ulimit -c 0 && ulimit -v 1572864 && exec \"$@\"",
+			"markview-test",
+			env!("CARGO_BIN_EXE_markview"),
+			"export",
+			"--stdin",
+			"--font-file",
+			&font(),
+			"--output",
+			output.to_str().unwrap(),
+			"--offline",
+		]);
+		success(invoke(
+			command,
+			&format!("```mermaid\nflowchart LR\nA[\"$${latex}$$\"]\n```"),
+		));
+	}
+	let pdf = lopdf::Document::load(output).unwrap();
+	assert_eq!(pdf.get_pages().len(), 1);
+	assert_eq!(pdf_bitmaps(&pdf).count(), 0);
+}
+
+#[test]
 fn svg_additive_blending_preserves_the_composited_color() {
 	let pdf = export_svg(
 		r#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="red"/><rect width="4" height="4" fill="blue" style="mix-blend-mode:plus-lighter"/></svg>"#,

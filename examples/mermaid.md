@@ -25,6 +25,15 @@ sequenceDiagram
 	W-->>R: cached geometry
 ```
 
+Use `$$…$$` for LaTeX math in labels. Ratex renders formulas locally as vectors,
+including in PDF exports. Text and math can share a label; invalid formulas
+remain literal.
+
+```mermaid
+flowchart LR
+	A["Input $$x_1$$"] -->|"$$\frac{1}{2}$$"| B["$$\frac{x_1}{\sqrt{y}}$$"]
+```
+
 An unsupported or malformed diagram keeps its place as an error placeholder
 instead of breaking the document:
 

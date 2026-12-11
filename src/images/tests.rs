@@ -937,6 +937,7 @@ fn compatibility_fixtures_render_every_diagram() {
 	let fonts = crate::test_support::fonts();
 	let sheet = Stylesheet::default();
 	for (source, count) in [
+		(include_str!("../../tests/fixtures/diagrams/math.md"), 2),
 		(include_str!("../../tests/fixtures/diagrams/subgraph.md"), 1),
 		(
 			include_str!("../../tests/fixtures/diagrams/compatibility.md"),

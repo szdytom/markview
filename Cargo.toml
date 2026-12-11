@@ -110,6 +110,7 @@ ratex-layout = "=0.1.15"
 ratex-types = "=0.1.15"
 ratex-font = "=0.1.15"
 ratex-katex-fonts = "=0.1.15"
+ratex-svg = { version = "=0.1.15", features = ["embed-fonts"] }
 # The pinned fork adds the non-serializing `Readability::extract` entry point
 # and re-exports `dom_query`, so both the webpage front end and the benchmark
 # use one versioned DOM API.
@@ -159,6 +160,10 @@ resvg = "0.49"
 ttf-parser = { version = "0.25", features = ["gvar-alloc"] }
 # Use the SVG-only library and keep Markview's own SVG and PDF pipeline.
 pele-rs = { git = "https://github.com/nexmoe/pele-rs", rev = "06674734b52c31275659d2a38bfadf621210eb98" }
+ratex-parser.workspace = true
+ratex-layout.workspace = true
+ratex-types.workspace = true
+ratex-svg.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "socks"] }
 futures-util = "0.3"
 tokio-util = { version = "0.7", features = ["rt"] }

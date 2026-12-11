@@ -71,7 +71,7 @@ fn diagrams_match_rendering_baselines() -> Result<()> {
 		let sheet = Arc::new(sheet);
 		renderer.set_stylesheet(sheet.clone());
 		renderer.set_fonts(fonts.clone());
-		for kind in ["flowchart", "sequence", "git", "pie", "svg"] {
+		for kind in ["flowchart", "sequence", "git", "pie", "svg", "math"] {
 			let name = format!("{kind}-{preset}");
 			let path = root.join(format!("tests/fixtures/diagrams/{kind}.md"));
 			let doc = markview_commonmark::parse(fs::read_to_string(&path)?);

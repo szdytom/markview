@@ -21,6 +21,10 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+### Added
+
+- Render `$$…$$` math in Mermaid diagram labels with Ratex, preserving vector formulas in PDF exports.
+
 ### Changed
 
 - Render Mermaid diagrams with pele-rs, including left-to-right subgraphs inside top-to-bottom flowcharts (#29, #110). Diagram layout and the effect of some custom styles change.
