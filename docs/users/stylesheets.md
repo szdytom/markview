@@ -420,6 +420,11 @@ font = [
 
 Bundled reader and PDF themes prefer upright **LXGW WenKai** for Simplified Chinese `em` (`--cjk-type SC`), while Latin keeps a real italic. The SC-only `regularscript[cjk]` definition tries LXGW WenKai, KaiTi, STKaiti and Kaiti SC in order before the synthetic CJK fallback, which still handles missing fonts or glyphs; TC and JP keep their existing italic fallback. Download WenKai from the Fonts page or with `markview fonts download lxgw-wenkai`. Its full Light, Regular and Medium TTFs are available from GitHub releases, SourceForge, and archlinuxcn packages (European origin and TUNA mirror in China), pinned to v1.522. The architecture-independent archlinuxcn package is fetched from the `x86_64` directory on every platform; both sources pin the same SHA-256 and extract only the three font files. These files exceed jsDelivr’s 20 MB limit; CTAN’s GB Lite variant and Debian’s older package are not interchangeable mirrors of this release.
 
+Place [Italic Emphasis](appearance.md#utility-styles) ahead of your theme to use
+`serif` and `serif[cjk]` for emphasis, including when `serif[cjk]` is set to
+WenKai. The overlay replaces the entire `em` font list, so a theme that uses
+sans-serif emphasis will render it in serif with this overlay enabled.
+
 The flag applies only to `variant = "italic"` or `"oblique"`; a real italic or oblique face is still preferred when one exists. CJK variants may be defined with `type = "SC"`, `"TC"`, or `"JP"`. A user may override a definition with `[[fontdef-override]]`. A `fontdef` says what a short name means; it never names a file, and downloadable families live in their own table, described below.
 
 An Emoji definition sets `emoji = true`, which makes the family the face for Emoji text rather than one candidate among the reading fonts:

@@ -49,6 +49,31 @@ fn empty_style_overrides_legacy_theme_and_survives_save() {
 }
 
 #[test]
+fn installed_style_case_variant_preserves_saved_preferences() {
+	let tmp = crate::test_support::TestDir::new();
+	let path = tmp.path().join("settings.toml");
+	let dir = tmp.path().join("styles");
+	fs::create_dir(&dir).unwrap();
+	fs::write(
+		dir.join("Italic-Emphasis.mvss.toml"),
+		"format_version=4\nversion=1\n[[rule]]\nwhen=['body']\ncolor='#123456'",
+	)
+	.unwrap();
+	fs::write(&path, "style=['Italic-Emphasis']\nfont_size=22.0\n").unwrap();
+	let (store, warning) = SettingsStore::load(Some(path));
+	assert!(warning.is_none(), "{warning:?}");
+	let settings = store.settings();
+	assert_eq!(settings.font_size, 22.0);
+	let ids = settings.style.unwrap();
+	assert_eq!(ids, ["Italic-Emphasis"]);
+	let sheet =
+		crate::stylesheet::load_for_run(Some(&ids), Some(&dir), CjkType::Sc)
+			.unwrap();
+	use markview_layout::style::{Color, Condition};
+	assert_eq!(sheet.rule(Condition::Body).color, Some(Color(0x123456ff)));
+}
+
+#[test]
 fn a_run_selects_a_cjk_variant_whatever_styles_it_loads() {
 	// A variant has to be selected for the `[cjk]` font definitions to exist at
 	// all: leaving it unselected made every diagnostic render draw CJK text in

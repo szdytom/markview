@@ -1,4 +1,4 @@
-//! User stylesheet discovery and atomic installation. Bundled IDs cannot be shadowed.
+//! User stylesheet discovery and atomic installation.
 use anyhow::{Context, Result, bail};
 use markview_layout::style::{
 	CjkType, MediaContext, StyleTarget, Stylesheet, StylesheetSource,
@@ -44,7 +44,10 @@ pub fn directory() -> Option<PathBuf> {
 		.and_then(|p| p.parent().map(|p| p.join("styles")))
 }
 fn reserved(id: &str) -> bool {
-	Stylesheet::bundled_ids()
+	Stylesheet::READER_THEMES
+		.iter()
+		.chain(Stylesheet::PDF_THEMES)
+		.copied()
 		.chain(["builtin"])
 		.any(|name| id.eq_ignore_ascii_case(name))
 }
@@ -55,9 +58,7 @@ pub fn validate_id(id: &str) -> Result<()> {
 		|| id.contains(['/', '\\', ':'])
 		|| id.chars().any(char::is_control)
 		|| id.ends_with(['.', ' '])
-		|| (reserved(id)
-			&& !Stylesheet::READER_THEMES.contains(&id)
-			&& !Stylesheet::PDF_THEMES.contains(&id))
+		|| (reserved(id) && !Stylesheet::bundled_ids().any(|name| name == id))
 	{
 		bail!("Invalid stylesheet ID {id:?}");
 	}
@@ -207,20 +208,50 @@ pub struct Entry {
 	/// Font families the sheet offers to download, in declaration order.
 	pub font_families: Vec<markview_layout::style::FontFamily>,
 }
-fn read_rules(id: &str, dir: Option<&Path>) -> Result<Arc<StylesheetSource>> {
-	validate_id(id)?;
-	if let Some(sheet) = StylesheetSource::named_rules(id) {
-		return Ok(sheet);
+fn installed_path(dir: Option<&Path>, id: &str) -> Option<PathBuf> {
+	dir.map(|dir| dir.join(format!("{id}{SUFFIX}")))
+}
+
+fn overrides_utility(id: &str, path: Option<&Path>) -> bool {
+	Stylesheet::UTILITY_STYLES.contains(&id) && path.is_some_and(Path::is_file)
+}
+
+enum StyleOrigin {
+	Bundled(Arc<StylesheetSource>),
+	Installed(Option<PathBuf>),
+}
+
+impl StyleOrigin {
+	fn find(id: &str, dir: Option<&Path>) -> Self {
+		let path = installed_path(dir, id);
+		if let Some(sheet) = StylesheetSource::named_rules(id)
+			&& !overrides_utility(id, path.as_deref())
+		{
+			return Self::Bundled(sheet);
+		}
+		Self::Installed(path)
 	}
-	let path = dir
-		.context("No user stylesheet directory")?
-		.join(format!("{id}{SUFFIX}"));
-	let source = fs::read_to_string(&path)
-		.with_context(|| format!("Cannot read {}", path.display()))?;
-	Ok(Arc::new(
-		StylesheetSource::parse(&source)
-			.with_context(|| path.display().to_string())?,
-	))
+
+	fn description(&self) -> String {
+		match self {
+			Self::Bundled(_) => "Bundled".into(),
+			Self::Installed(Some(path)) => path.display().to_string(),
+			Self::Installed(None) => String::new(),
+		}
+	}
+
+	fn read(self, id: &str) -> Result<Arc<StylesheetSource>> {
+		validate_id(id)?;
+		match self {
+			Self::Bundled(sheet) => Ok(sheet),
+			Self::Installed(Some(path)) => validate(&path).map(Arc::new),
+			Self::Installed(None) => bail!("No user stylesheet directory"),
+		}
+	}
+}
+
+fn read_rules(id: &str, dir: Option<&Path>) -> Result<Arc<StylesheetSource>> {
+	StyleOrigin::find(id, dir).read(id)
 }
 
 pub fn catalog(dir: Option<&Path>, selected: Option<&[String]>) -> Vec<Entry> {
@@ -236,13 +267,7 @@ pub fn catalog_for(
 		StyleTarget::Ui => Stylesheet::READER_THEMES,
 		StyleTarget::Pdf => Stylesheet::PDF_THEMES,
 	};
-	let mut ids: Vec<String> = preferred
-		.iter()
-		.copied()
-		.chain(Stylesheet::bundled_ids().filter(|id| !preferred.contains(id)))
-		.map(str::to_owned)
-		.collect();
-	let bundled_count = ids.len();
+	let mut installed = Vec::new();
 	if let Some(dir) = dir
 		&& let Ok(files) = fs::read_dir(dir)
 	{
@@ -257,11 +282,22 @@ pub fn catalog_for(
 				.and_then(|n| n.strip_suffix(SUFFIX))
 				&& !reserved(id)
 			{
-				ids.push(id.into());
+				installed.push(id.to_owned());
 			}
 		}
 	}
-	ids[bundled_count..].sort();
+	installed.sort();
+	let mut ids: Vec<String> = preferred
+		.iter()
+		.copied()
+		.chain(Stylesheet::bundled_ids().filter(|id| !preferred.contains(id)))
+		.filter(|id| {
+			!installed.iter().any(|file| file.eq_ignore_ascii_case(id))
+				|| !overrides_utility(id, installed_path(dir, id).as_deref())
+		})
+		.map(str::to_owned)
+		.collect();
+	ids.extend(installed);
 	for id in selected.into_iter().flatten() {
 		if !id.eq_ignore_ascii_case("builtin") && !ids.contains(id) {
 			ids.push(id.clone());
@@ -269,7 +305,9 @@ pub fn catalog_for(
 	}
 	ids.into_iter()
 		.filter_map(|id| {
-			let result = read_rules(&id, dir);
+			let origin = StyleOrigin::find(&id, dir);
+			let source = origin.description();
+			let result = origin.read(&id);
 			let selected = selected.is_some_and(|ids| ids.contains(&id));
 			let incompatible = result
 				.as_ref()
@@ -293,14 +331,6 @@ pub fn catalog_for(
 				))
 			} else {
 				result.err().map(|e| format!("{e:#}"))
-			};
-			let source = if StylesheetSource::named_rules(&id).is_some() {
-				"Bundled".into()
-			} else {
-				dir.map(|p| {
-					p.join(format!("{id}{SUFFIX}")).display().to_string()
-				})
-				.unwrap_or_default()
 			};
 			Some(Entry {
 				id,
@@ -502,7 +532,9 @@ mod tests {
 		assert!(load(&["missing".into()], Some(&dir)).is_err());
 		assert_eq!(
 			catalog(Some(&dir), None).len(),
-			Stylesheet::READER_THEMES.len() + 1
+			Stylesheet::READER_THEMES.len()
+				+ Stylesheet::UTILITY_STYLES.len()
+				+ 1
 		);
 		fs::write(
 			&source,
@@ -799,7 +831,7 @@ mod paper_theme_tests {
 					.iter()
 					.map(|entry| entry.id.as_str())
 					.collect::<Vec<_>>(),
-				expected
+				[expected, Stylesheet::UTILITY_STYLES].concat()
 			);
 			let ids: std::collections::HashSet<_> =
 				catalog.iter().map(|entry| &entry.id).collect();
@@ -889,6 +921,97 @@ mod paper_theme_tests {
 			mono.rule(Condition::CodeBlock).theme.as_deref(),
 			Some("none")
 		);
+	}
+}
+
+#[cfg(test)]
+mod utility_style_tests {
+	use super::*;
+	use markview_layout::style::{
+		CaptionSource, Color, Condition as C, Decoration, TextAlign, chain_of,
+	};
+
+	#[test]
+	fn installed_style_wins_over_a_bundled_utility_with_the_same_id() {
+		let dir = crate::test_support::TestDir::new();
+		let id = "underlined-links";
+		let path = dir.path().join(format!("{id}{SUFFIX}"));
+		fs::write(
+			&path,
+			"format_version=4\nversion=1\n[meta]\nname='My Links'\n[[rule]]\nwhen=['body']\ncolor='#123456'",
+		).unwrap();
+		let ids = [id.into()];
+		let sheet =
+			load_for_run(Some(&ids), Some(dir.path()), CjkType::Sc).unwrap();
+		assert_eq!(sheet.rule(C::Body).color, Some(Color(0x123456ff)));
+		let entries = catalog(Some(dir.path()), Some(&ids));
+		let matching: Vec<_> = entries.iter().filter(|e| e.id == id).collect();
+		assert_eq!(matching.len(), 1);
+		assert_eq!(matching[0].name, "My Links");
+		assert_eq!(matching[0].source, path.display().to_string());
+		let paper =
+			load_for_pdf(Some(&ids), Some(dir.path()), CjkType::Sc, None)
+				.unwrap();
+		assert_eq!(paper.rule(C::Body).color, Some(Color(0x123456ff)));
+		fs::remove_file(path).unwrap();
+		let fallback =
+			load_for_run(Some(&ids), Some(dir.path()), CjkType::Sc).unwrap();
+		assert_eq!(
+			fallback.rule(C::Link).decoration,
+			Some(vec![Decoration::Underline])
+		);
+	}
+
+	#[test]
+	fn utility_styles_stack_over_reader_and_export_themes() {
+		for target in [StyleTarget::Ui, StyleTarget::Pdf] {
+			let catalog = catalog_for(None, None, target);
+			let mut ids = Vec::new();
+			for &id in Stylesheet::UTILITY_STYLES {
+				assert!(
+					catalog.iter().any(|e| e.id == id && e.error.is_none())
+				);
+				ids.push(id.to_owned());
+			}
+			let theme = if target == StyleTarget::Ui {
+				"dark"
+			} else {
+				"print"
+			};
+			ids.push(theme.to_owned());
+			let load = |ids: &[String]| match target {
+				StyleTarget::Ui => {
+					load_with_cjk_type(ids, None, CjkType::Sc).unwrap()
+				}
+				StyleTarget::Pdf => {
+					load_for_pdf(Some(ids), None, CjkType::Sc, None).unwrap()
+				}
+			};
+			let base = load(&ids[ids.len() - 1..]);
+			let styled = load(&ids);
+			assert_eq!(styled.rule(C::Body), base.rule(C::Body));
+			assert_eq!(styled.rule(C::CodeBlock), base.rule(C::CodeBlock));
+			assert_eq!(styled.page(), base.page());
+			assert_eq!(styled.rule(C::Link).color, base.rule(C::Link).color);
+			assert_eq!(
+				styled.rule(C::Link).decoration.as_deref(),
+				Some(&[Decoration::Underline][..])
+			);
+			assert_eq!(
+				styled
+					.element_rule(chain_of(&[C::CodeBlock, C::Label]), C::Label)
+					.show,
+				Some(false)
+			);
+			assert_eq!(
+				styled
+					.element_rule(chain_of(&[C::Image, C::Caption]), C::Caption)
+					.source,
+				Some(CaptionSource::Title)
+			);
+			assert_eq!(styled.rule(C::Enum).align, Some(TextAlign::Right));
+			assert_ne!(styled.rule(C::Em).font, base.rule(C::Em).font);
+		}
 	}
 }
 

@@ -185,7 +185,10 @@ pub fn cases() -> Vec<Case> {
 			cases.push(case);
 		}
 	}
-	for theme in std::iter::once("builtin").chain(Stylesheet::bundled_ids()) {
+	for theme in std::iter::once("builtin").chain(
+		Stylesheet::bundled_ids()
+			.filter(|id| !Stylesheet::UTILITY_STYLES.contains(id)),
+	) {
 		for (device, width, height) in
 			[(Media::Desktop, 560., 2000.), (Media::Phone, 320., 2600.)]
 		{

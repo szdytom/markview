@@ -24,6 +24,7 @@ at the same level, without `[brackets]`.
 ### Added
 
 - Render `$$…$$` math in Mermaid diagram labels with Ratex, preserving vector formulas in PDF exports.
+- Stack bundled utility styles over reader and paper themes to underline links, hide code language labels, use image titles for captions, right-align list numbers, or use italic emphasis, including for WenKai (#63).
 
 ### Changed
 

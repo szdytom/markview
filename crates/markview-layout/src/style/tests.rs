@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn underlined_links_keep_strikethrough_on_linked_text() {
+	use crate::document::BlockKind;
+	let mut theme = (*Stylesheet::bundled(true)).clone();
+	theme.merge(&Stylesheet::named_rules("underlined-links").unwrap());
+	let document = markview_commonmark::parse("[~~old~~](https://example.com)");
+	let BlockKind::Paragraph(inlines) = document.blocks()[0].kind() else {
+		panic!("Expected a paragraph");
+	};
+	let inline = &inlines[0];
+	assert!(inline.style.strike);
+	assert!(inline.link.is_some());
+	let appearance = theme.inline_run(
+		&TextAppearance::default(),
+		&inline.style,
+		false,
+		false,
+		inline.link.is_some(),
+	);
+	assert_eq!(
+		appearance.decoration,
+		[Decoration::Underline, Decoration::Strike]
+	);
+}
+
+#[test]
 fn text_edges_validate_inherit_and_invalidate_layout() {
 	for declaration in [
 		"top_edge='descender'",

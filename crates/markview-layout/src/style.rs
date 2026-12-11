@@ -530,14 +530,27 @@ impl Stylesheet {
 	pub const PDF_THEMES: &[&str] =
 		&["print", "monochrome", "qibaishi", "vangogh", "mondrian"];
 
-	/// Bundled IDs in display order, with shared themes listed once.
+	/// Focused overlays for both the reader and exports.
+	pub const UTILITY_STYLES: &[&str] = &[
+		"underlined-links",
+		"hide-code-language",
+		"caption-from-title",
+		"right-align-list-numbers",
+		"italic-emphasis",
+	];
+
+	/// Bundled IDs with shared themes listed once and tools after themes.
 	pub fn bundled_ids() -> impl Iterator<Item = &'static str> {
-		Self::READER_THEMES.iter().copied().chain(
-			Self::PDF_THEMES
-				.iter()
-				.copied()
-				.filter(|id| !Self::READER_THEMES.contains(id)),
-		)
+		Self::READER_THEMES
+			.iter()
+			.copied()
+			.chain(
+				Self::PDF_THEMES
+					.iter()
+					.copied()
+					.filter(|id| !Self::READER_THEMES.contains(id)),
+			)
+			.chain(Self::UTILITY_STYLES.iter().copied())
 	}
 
 	/// Shared declarations beneath every reader and export stylesheet.

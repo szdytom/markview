@@ -72,6 +72,32 @@ impl StylesheetSource {
 						"mondrian",
 						include_str!("../../styles/mondrian.mvss.toml"),
 					),
+					(
+						"underlined-links",
+						include_str!("../../styles/underlined-links.mvss.toml"),
+					),
+					(
+						"hide-code-language",
+						include_str!(
+							"../../styles/hide-code-language.mvss.toml"
+						),
+					),
+					(
+						"caption-from-title",
+						include_str!(
+							"../../styles/caption-from-title.mvss.toml"
+						),
+					),
+					(
+						"right-align-list-numbers",
+						include_str!(
+							"../../styles/right-align-list-numbers.mvss.toml"
+						),
+					),
+					(
+						"italic-emphasis",
+						include_str!("../../styles/italic-emphasis.mvss.toml"),
+					),
 				]
 				.into_iter()
 				.map(|(id, source)| {

@@ -556,6 +556,60 @@ fn bundled_emphasis_prefers_upright_wenkai_only_for_sc() {
 }
 
 #[test]
+fn italic_emphasis_slants_wenkai_body_text() {
+	use crate::style::CjkType;
+
+	let mut shaper = shaper();
+	let wenkai = "LXGW WenKai";
+	shaper.font_context().collection.register_fonts(
+		parley::fontique::Blob::new(Arc::new(
+			include_bytes!(
+				"../../tests/fonts/NotoSerifCJKsc-Regular-subset.otf"
+			)
+			.as_slice(),
+		)),
+		Some(parley::fontique::FontInfoOverride {
+			family_name: Some(wenkai),
+			..Default::default()
+		}),
+	);
+	let mut sheet = (*Stylesheet::bundled(false)).clone();
+	sheet.set_cjk_type(CjkType::Sc);
+	let font_overrides = [
+		("serif".into(), "Primary".into()),
+		("serif[cjk]".into(), wenkai.into()),
+	];
+	sheet.apply_font_overrides(&font_overrides).unwrap();
+	let emphasis = TextStyle {
+		italic: true,
+		..Default::default()
+	};
+	shaper.set_stylesheet(Arc::new(sheet.clone()));
+	let body = shaper
+		.stylesheet
+		.text(&shaper.appearance, crate::style::Condition::Body);
+	let plain = shaper.choose_font("中", &body).unwrap();
+	assert_eq!(plain.family, wenkai);
+	assert!(!plain.synthetic_italic);
+	let appearance = shaper.stylesheet.inline(&body, &emphasis);
+	let upright = shaper.choose_font("中", &appearance).unwrap();
+	assert_eq!(upright.family, wenkai);
+	assert!(!upright.synthetic_italic);
+
+	sheet.merge(&Stylesheet::named_rules("italic-emphasis").unwrap());
+	sheet.apply_font_overrides(&font_overrides).unwrap();
+	shaper.set_stylesheet(Arc::new(sheet));
+	let appearance = shaper.stylesheet.inline(&body, &emphasis);
+	let han = shaper.choose_font("中", &appearance).unwrap();
+	assert_eq!(han.family, wenkai);
+	assert!(han.synthetic_italic);
+	let latin = shaper.choose_font("a", &appearance).unwrap();
+	assert_eq!(latin.family, "Primary");
+	assert_eq!(latin.style, FontStyle::Italic);
+	assert!(!latin.synthetic_italic);
+}
+
+#[test]
 fn regularscript_uses_the_first_available_kai_family() {
 	let families = ["LXGW WenKai", "KaiTi", "STKaiti", "Kaiti SC"];
 	for first in 0..families.len() {

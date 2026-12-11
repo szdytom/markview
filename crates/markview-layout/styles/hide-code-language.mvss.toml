@@ -1,0 +1,11 @@
+format_version = 4
+version = 1
+targets = ["ui", "pdf"]
+
+[meta]
+name = "Hide Code Language"
+description = "Hide code block language labels"
+
+[[rule]]
+when = ["code_block", "label"]
+show = false

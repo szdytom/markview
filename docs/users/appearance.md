@@ -10,6 +10,22 @@ Use [reading settings](settings.md) for size, measure and paragraph preferences,
 and [Fonts](fonts.md) to select families. An MVSS theme controls visual roles,
 colors, spacing and decorations.
 
+## Utility styles
+
+Place utility styles ahead of your complete theme in **Settings → Styles** or
+in the export styles list. You can combine several. For example,
+`markview document.md --style underlined-links --style dark` underlines links
+using Dark's colors. All five utilities are available in the reader and in
+PDF/PNG exports.
+
+| Style | Effect |
+| --- | --- |
+| Underlined Links (`underlined-links`) | Underline document links. |
+| Hide Code Language (`hide-code-language`) | Hide the language label on fenced code blocks. |
+| Caption from Title (`caption-from-title`) | Show a caption only when a standalone image has a Markdown title. |
+| Right-align List Numbers (`right-align-list-numbers`) | Right-align ordered list labels in their marker column. |
+| Italic Emphasis (`italic-emphasis`) | Use the serif stack for emphasis, with synthetic slant for CJK faces that have no italic. This also works with WenKai selected as the CJK serif. |
+
 ## Install and select a style
 
 ```sh
@@ -30,7 +46,7 @@ The directory is next to `settings.toml`:
 | macOS | `~/Library/Application Support/markview/styles/` |
 | Windows | `%APPDATA%/markview/styles/` |
 
-The filename without `.mvss.toml` is the style ID. Only the first directory level is scanned. The bundled IDs `light`, `dark`, `celadon`, `blueprint`, `rosewood`, `8-bit`, `print`, `monochrome`, `qibaishi`, `vangogh`, `mondrian`, and `builtin` are reserved (including case variants).
+The filename without `.mvss.toml` is the style ID. Only the first directory level is scanned. The IDs `light`, `dark`, `celadon`, `blueprint`, `rosewood`, `8-bit`, `print`, `monochrome`, `qibaishi`, `vangogh`, `mondrian`, and `builtin` are reserved (including case variants). An installed stylesheet with a utility's ID takes precedence over that bundled utility.
 
 In the Settings panel's **Styles** tab you can enable, disable, and reorder styles. The leftmost selected style has the highest priority. `--style` replaces the session's selected list and is not saved. It cannot be combined with `--light` or `--dark`.
 
