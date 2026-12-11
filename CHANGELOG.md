@@ -24,6 +24,7 @@ at the same level, without `[brackets]`.
 ### Added
 
 - Render `$$…$$` math in Mermaid diagram labels with Ratex, preserving vector formulas in PDF exports.
+- On macOS, closing a directly launched reader keeps Markview available in the Dock. Readers launched for a document or as a new window quit on close after any active export finishes.
 
 ### Changed
 
