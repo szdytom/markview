@@ -722,14 +722,26 @@ impl Stylesheet {
 		}
 		out
 	}
+	/// Diagram paper follows the document unless explicitly overridden.
+	pub fn diagram_background(&self) -> Option<Color> {
+		self.mermaid.background.or_else(|| {
+			self.rule(if self.media.is_pdf() {
+				Condition::Page
+			} else {
+				Condition::Body
+			})
+			.background
+		})
+	}
 	/// Identity of the diagram theme this sheet resolves to: the `[mermaid]`
-	/// table together with the font definitions its `font_family` names and
-	/// the Han faces its diagrams fall back to. Two sheets with the same key
-	/// draw every diagram identically, so a reader can tell a redraw from a
-	/// repeat.
+	/// table together with its resolved paper, the font definitions its
+	/// `font_family` names and the Han faces its diagrams fall back to. Two
+	/// sheets with the same key draw every diagram identically, so a reader
+	/// can tell a redraw from a repeat.
 	pub fn diagram_key(&self) -> u64 {
 		crate::document::fingerprint(&(
 			format!("{:?}", self.mermaid),
+			self.diagram_background(),
 			self.mermaid_font_families(),
 			self.svg_generic_font_families(),
 			self.cjk_families(),

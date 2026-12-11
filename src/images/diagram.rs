@@ -125,7 +125,10 @@ impl DiagramTheme {
 
 /// Resolves the SVG font list once for both drawing and measurement.
 pub(super) fn resolve(sheet: &Stylesheet) -> DiagramTheme {
-	let style = sheet.mermaid.clone();
+	let style = MermaidStyle {
+		background: sheet.diagram_background(),
+		..sheet.mermaid.clone()
+	};
 	let font_family = candidate_families(sheet)
 		.into_iter()
 		.map(|family| quote(&family))
@@ -397,6 +400,35 @@ mod tests {
 		assert_ne!(light, dark_svg);
 		assert!(dark_svg.contains(r##"height="100%" fill="#1e1e1e""##));
 		assert!(Arc::ptr_eq(&dark_svg, &svg(code, &dark()).unwrap()));
+	}
+
+	#[test]
+	fn diagram_paper_and_edge_labels_follow_the_document() {
+		let code = "graph TD\n A--> |label| B\n";
+		for (mut sheet, condition) in [
+			((*Stylesheet::bundled(false)).clone(), "body"),
+			((*Stylesheet::bundled_print()).clone(), "page"),
+		] {
+			for color in ["#f9fafc", "#fff8e7"] {
+				sheet.merge(
+					&Stylesheet::parse(&format!(
+						"format_version=4\nversion=1\n[[rule]]\nwhen=['{condition}']\nbackground='{color}'"
+					))
+					.unwrap(),
+				);
+				let svg = svg(code, &resolve(&sheet)).unwrap();
+				assert!(
+					svg.contains(&format!(r#"height="100%" fill="{color}""#))
+				);
+				let label =
+					svg.split("class=\"pele-edge-label\"").nth(1).unwrap();
+				let patch = label.split("/>").next().unwrap();
+				assert!(
+					patch.contains(&format!(r#"fill="{color}""#)),
+					"{patch}"
+				);
+			}
+		}
 	}
 
 	#[test]

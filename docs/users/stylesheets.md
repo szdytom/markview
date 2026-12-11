@@ -373,6 +373,8 @@ line_color = "#A5B3C5"
 
 The `theme` preset sets the starting palette. `default`, `base`, `mermaid` and `modern` select Pele's light palette. `dark`, `forest` and `neutral` select their own palettes. Names are case-insensitive.
 
+Without an explicit `background`, diagram paper and edge-label backgrounds follow the document's `body` background, or the `page` background for PDF exports. If that background is also unset, the preset supplies it.
+
 The table supports `font_family`, `font_size`, `background`, `primary_color` and `line_color`. The foreground uses `primary_text_color` with `text_color` as a fallback. The shared border uses `primary_border_color` with `cluster_border` as a fallback. The alternate fill uses `cluster_background` with `secondary_color` as a fallback. For sequence diagrams, `sequence_actor_fill`, `sequence_actor_border` and `sequence_note_fill` override the main fill, shared border and alternate fill. `sequence_actor_line` supplies the sequence line color when `line_color` is absent.
 
 `git_colors` for Git graphs and `pie_colors` for pie charts each take exactly eight colors. The renderer cycles through the array. The parser rejects unsupported keys. The [upgrade guide](mvss-v4-upgrade.md#retired-mermaid-fields) lists the keys retired in version 4.

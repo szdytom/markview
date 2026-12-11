@@ -410,6 +410,21 @@ fn han_faces_follow_the_body_text_cjk_candidate() {
 }
 
 #[test]
+fn explicit_diagram_paper_ignores_document_background_changes() {
+	let mut sheet = (*Stylesheet::bundled(true)).clone();
+	let key = sheet.diagram_key();
+	let background = sheet.diagram_background();
+	sheet.merge(
+		&Stylesheet::parse(
+			"format_version=4\nversion=1\n[[rule]]\nwhen=['body']\nbackground='#fff8e7'",
+		)
+		.unwrap(),
+	);
+	assert_eq!(sheet.diagram_background(), background);
+	assert_eq!(sheet.diagram_key(), key);
+}
+
+#[test]
 fn diagram_identity_follows_the_font_definitions_it_names() {
 	let sheet = |reading: &str, aside: &str, mermaid: &str| {
 		Stylesheet::parse(&format!(

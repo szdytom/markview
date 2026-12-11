@@ -732,6 +732,23 @@ fn a_new_diagram_theme_redraws_the_diagram() {
 		pixels[&src].rgba.to_vec()
 	};
 	let light = painted(&images);
+	for background in ["#f9fafc", "#fff8e7"] {
+		let sheet = Stylesheet::parse(&format!(
+			"format_version=4\nversion=1\n[[rule]]\nwhen=['body']\nbackground='{background}'"
+		))
+		.unwrap();
+		images.prepare(
+			&doc,
+			Path::new("note.md"),
+			1,
+			false,
+			&sheet,
+			&crate::test_support::fonts(),
+		);
+		images.wait();
+		let expected = sheet.diagram_background().unwrap().0.to_be_bytes();
+		assert_eq!(&painted(&images)[..4], &expected);
+	}
 	// The same revision and the same source, only the stylesheet differs.
 	let dark = Stylesheet::parse(
 		"format_version=4\nversion=1\n[mermaid]\ntheme='dark'\nbackground='#101820'",
