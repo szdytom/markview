@@ -33,6 +33,10 @@ pub(crate) enum DocumentCommand {
 	RemoteLoadAll,
 	/// Open or close the table-of-contents drawer.
 	Outline,
+	OutlineTab,
+	Backlinks,
+	BacklinksTab,
+	Backlink(u64, Option<usize>),
 	/// Scroll the document to the heading of one outline entry.
 	OutlineGoto(usize),
 	OutlineToggle(usize),

@@ -6,6 +6,7 @@ mod controls;
 pub(in crate::app) mod empty;
 mod export;
 use super::font_panel::view as fonts;
+pub(in crate::app) mod backlinks;
 pub(in crate::app) mod folder;
 mod footer;
 mod frame;
@@ -318,34 +319,114 @@ impl<'a> Chrome<'a> {
 		}
 	}
 
-	/// The footer's path as a control of its own, while the footer shows it: a
-	/// press on the absolute path copies it, so the label is its own hit target.
-	fn path_button(&mut self) -> Option<Button> {
-		if self.session.doc.search.open
-			|| self.status.line.current(self.session.now).is_some()
-			|| self.status.hover_hint.is_some()
-		{
-			return None;
-		}
-		let path = self.footer_path()?;
-		let size = (self.frame.width, self.frame.height);
-		let (_, used) = footer::counts_label(
-			self.ui,
-			(!self.session.doc.layout_pending)
+	fn footer_backlinks(&self) -> Option<String> {
+		let workspace = &self.session.folder?.backlinks;
+		let count = workspace.count(self.session.doc)?;
+		let lang = self.settings.model.lang();
+		let label = match count {
+			super::backlinks::Count::Indexing => {
+				lang.backlinks_indexing().to_owned()
+			}
+			super::backlinks::Count::Known(count) => {
+				lang.backlinks_count(count)
+			}
+		};
+		Some(format!(" · {label}"))
+	}
+
+	fn outline_backlinks_button(&self) -> Option<Button> {
+		self.session.folder?.backlinks.count(self.session.doc)?;
+		outline::backlinks_button(
+			self.outline_drawer(),
+			self.settings.model.lang(),
+		)
+	}
+
+	fn footer_counts<'b>(
+		&self,
+		backlinks: Option<&'b str>,
+	) -> footer::Counts<'b> {
+		footer::Counts {
+			document: (!self.session.doc.layout_pending)
 				.then_some(self.session.doc.counts),
-			self.interaction.selection_counts.map(|(_, counts)| counts),
-			self.frame.width - self.footer_inset(),
+			selected: self
+				.interaction
+				.selection_counts
+				.map(|(_, counts)| counts),
+			backlinks,
+		}
+	}
+
+	fn footer_buttons(&mut self) -> Vec<Button> {
+		if self.session.doc.search.open {
+			return Vec::new();
+		}
+		let path = self.footer_path().filter(|_| {
+			self.status.line.current(self.session.now).is_none()
+				&& self.status.hover_hint.is_none()
+		});
+		let backlinks = self.footer_backlinks();
+		if path.is_none() && backlinks.is_none() {
+			return Vec::new();
+		}
+		let size = (self.frame.width, self.frame.height);
+		let counts = self.footer_counts(backlinks.as_deref());
+		let inset = self.footer_inset();
+		let labels = footer::leading(
+			self.ui,
+			counts,
+			size,
+			inset,
 			self.settings.model.lang(),
 		);
-		let (_, rect) =
-			footer::trailing(self.ui, &path, used + self.footer_inset(), size)?;
-		// The label holds the whole path, so a copy never depends on what fit.
-		let label: std::sync::Arc<str> = std::sync::Arc::from(&*path);
-		Some(components::button(
-			label,
-			Command::Document(DocumentCommand::CopyPath),
-			rect,
-		))
+		let mut buttons = Vec::new();
+		if let Some((_, rect)) = labels.backlinks {
+			let label = backlinks.unwrap();
+			buttons.push(components::button(
+				std::sync::Arc::<str>::from(label.trim_start_matches(" · ")),
+				Command::Document(DocumentCommand::Backlinks),
+				rect,
+			));
+		}
+		if let Some(path) = path
+			&& let Some((_, rect)) =
+				footer::trailing(self.ui, &path, labels.used, size)
+		{
+			let label: std::sync::Arc<str> = std::sync::Arc::from(&*path);
+			buttons.push(components::button(
+				label,
+				Command::Document(DocumentCommand::CopyPath),
+				rect,
+			));
+		}
+		buttons
+	}
+
+	fn backlinks_page(&self) -> Option<backlinks::Page<'a>> {
+		if !self.interaction.overlays.outline.backlinks() {
+			return None;
+		}
+		let workspace = &self.session.folder?.backlinks;
+		let root = workspace.root.as_deref()?;
+		workspace.count(self.session.doc)?;
+		let lang = self.settings.model.lang();
+		let status = if !workspace.complete() {
+			Some(lang.backlinks_indexing())
+		} else if workspace.skipped() != 0 {
+			Some(lang.backlinks_incomplete())
+		} else if workspace.view.len() == 0 {
+			Some(lang.backlinks_empty())
+		} else {
+			None
+		};
+		Some(backlinks::Page {
+			drawer: self.outline_drawer(),
+			view: &workspace.view,
+			root,
+			status,
+			scroll: self.interaction.overlays.outline.scroll_offset(),
+			lang,
+		})
 	}
 
 	/// The open option list, measured against the page that holds its row.
@@ -657,7 +738,11 @@ impl<'a> Chrome<'a> {
 				self.settings.model.lang(),
 			));
 		}
-		if self.interaction.overlays.outline.open() {
+		if self.interaction.overlays.outline.open()
+			&& let Some(page) = self.backlinks_page()
+		{
+			buttons.extend(page.buttons());
+		} else if self.interaction.overlays.outline.open() {
 			let lang = self.settings.model.lang();
 			let entries = self.session.doc.outline_entries();
 			let rows = self.interaction.overlays.outline.rows(
@@ -666,6 +751,7 @@ impl<'a> Chrome<'a> {
 			);
 			buttons
 				.extend(outline::header_buttons(self.outline_drawer(), lang));
+			buttons.extend(self.outline_backlinks_button());
 			buttons.extend(outline::buttons_with_rows(
 				self.outline_drawer(),
 				entries,
@@ -677,7 +763,7 @@ impl<'a> Chrome<'a> {
 		}
 		// The footer's path answers a press last: nothing else in the
 		// reading view reaches the band it sits in.
-		buttons.extend(self.path_button());
+		buttons.extend(self.footer_buttons());
 		let main = Rect {
 			x: self.frame.layout.left_inset,
 			y: 0.,
@@ -875,13 +961,11 @@ impl<'a> Chrome<'a> {
 		if !self.session.doc.search.open {
 			let secondary = self.secondary();
 			let inset = self.footer_inset();
+			let backlinks = self.footer_backlinks();
+			let counts = self.footer_counts(backlinks.as_deref());
 			out.extend(draw_footer(
 				self.ui,
-				(
-					(!self.session.doc.layout_pending)
-						.then_some(self.session.doc.counts),
-					self.interaction.selection_counts.map(|(_, counts)| counts),
-				),
+				counts,
 				warning,
 				&secondary,
 				(self.frame.width, self.frame.height),
@@ -1122,7 +1206,13 @@ impl<'a> Chrome<'a> {
 				true,
 			));
 		}
-		if self.interaction.overlays.outline.reveal(self.session.now) > 0.0 {
+		if self.interaction.overlays.outline.reveal(self.session.now) > 0.0
+			&& let Some(page) = self.backlinks_page()
+		{
+			out.extend(page.draw(self.ui, &self.interaction));
+		} else if self.interaction.overlays.outline.reveal(self.session.now)
+			> 0.0
+		{
 			let entries = self.session.doc.outline_entries();
 			let rows = self.interaction.overlays.outline.rows(
 				&self.session.doc.outline_tree.rows(entries),
@@ -1140,6 +1230,14 @@ impl<'a> Chrome<'a> {
 				self.outline_drawer(),
 				self.settings.model.lang(),
 			));
+			if let Some(button) = self.outline_backlinks_button() {
+				out.extend(components::draw_button(
+					self.ui,
+					&self.interaction,
+					&button,
+					true,
+				));
+			}
 		}
 		let tabs_reveal = self.tabs_reveal();
 		if tabs_reveal > 0.0 {

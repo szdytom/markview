@@ -302,6 +302,9 @@ impl<P: super::SendEvent> App<P> {
 			Event::FolderUpdated { generation, update } => {
 				self.folder_updated(generation, update)
 			}
+			Event::BacklinksUpdated { generation, update } => {
+				self.backlinks_updated(generation, update)
+			}
 			Event::FolderLoaded {
 				generation,
 				select,

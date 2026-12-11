@@ -132,7 +132,11 @@ fn settings_and_selection_frame() -> Result<()> {
 		];
 		overlay.extend(draw_footer(
 			&mut crate::test_support::shaper(),
-			(Some(counts), Some(counts)),
+			footer::Counts {
+				document: Some(counts),
+				selected: Some(counts),
+				backlinks: None,
+			},
 			None,
 			"",
 			(width, height),
@@ -320,7 +324,11 @@ fn notice_strip_and_confirmation_frames() -> Result<()> {
 			.into_iter()
 			.chain(draw_footer(
 				ui,
-				(None, None),
+				footer::Counts {
+					document: None,
+					selected: None,
+					backlinks: None,
+				},
 				None,
 				"",
 				(width, height),
@@ -2668,7 +2676,11 @@ fn artist_reader_frames() -> Result<()> {
 			);
 			overlay.extend(draw_footer(
 				&mut ui,
-				(Some(counts), None),
+				footer::Counts {
+					document: Some(counts),
+					selected: None,
+					backlinks: None,
+				},
 				None,
 				"reading.md",
 				(width, height),

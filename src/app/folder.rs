@@ -18,8 +18,8 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Child {
-	path: PathBuf,
-	directory: bool,
+	pub(super) path: PathBuf,
+	pub(super) directory: bool,
 	excluded: bool,
 }
 
@@ -402,6 +402,7 @@ impl Tree {
 pub(super) struct Browser {
 	pub start: super::start::State,
 	pub tree: Option<Tree>,
+	pub(super) backlinks: super::backlinks::Workspace,
 	pub open: bool,
 	pub scroll: ScrollSurface,
 	pub grab: Option<f32>,
@@ -415,7 +416,7 @@ pub(super) struct Browser {
 	pub navigation_revision: u64,
 	pending_root: Option<PathBuf>,
 	scan_navigation_revision: u64,
-	generation: Arc<AtomicU64>,
+	pub(super) generation: Arc<AtomicU64>,
 	observer: Option<Observer>,
 	revision: u64,
 	view_revision: u64,
@@ -730,6 +731,7 @@ impl<P: SendEvent> App<P> {
 
 	pub(super) fn open_folder(&mut self, root: PathBuf, select: bool) {
 		self.folder.observer = None;
+		self.folder.backlinks = Default::default();
 		self.folder.revision = 0;
 		self.folder.view_revision = 0;
 		self.folder.pending_reveal = None;
@@ -792,6 +794,7 @@ impl<P: SendEvent> App<P> {
 					tree.rebuild_rows();
 				}
 				let initial = tree.initial();
+				let index_root = tree.root.clone();
 				self.folder
 					.start
 					.record(tree.root.clone(), tree.name.clone());
@@ -829,6 +832,7 @@ impl<P: SendEvent> App<P> {
 					self.expand_folder_to_tab();
 				}
 				self.request(false);
+				self.start_backlinks(generation, index_root);
 			}
 			Err(error) => {
 				self.status.set_message(
@@ -913,7 +917,9 @@ impl<P: SendEvent> App<P> {
 		let show = tree.show_excluded;
 		let generation = self.folder.generation.load(Ordering::Relaxed);
 		let proxy = self.proxy.clone();
+		let index = self.folder.backlinks.observer(root.clone());
 		let observer = Observer::new(root, move |update| {
+			index(&update);
 			proxy.send(Event::FolderUpdated { generation, update });
 		});
 		// A pending scan can receive view commands before its observer exists.

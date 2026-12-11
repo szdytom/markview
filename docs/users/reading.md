@@ -95,6 +95,11 @@ To embed an entire list, place its `^id` on a separate line after a blank
 line. Place the ID within a list item to embed that item with its marker and
 task state.
 
+The status bar shows the open note's backlink count. Click the count to open
+the backlinks drawer, expand a source note, then click a reference to jump to
+it. The count includes links and note embeds from other Markdown files in the
+folder. It updates after external saves while the folder is open.
+
 Markview reads notes and vault configuration without writing to them. See
 [Markdown dialect](settings.md#markdown-dialect) for parsing choices.
 

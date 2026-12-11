@@ -22,6 +22,9 @@ pub(in crate::app) struct Update {
 	pub revision: u64,
 	pub view_revision: u64,
 	pub directories: Vec<(PathBuf, Vec<Child>)>,
+	pub catalog_changed: HashSet<PathBuf>,
+	pub files: HashMap<PathBuf, bool>,
+	pub audit_files: bool,
 	pub error: Option<String>,
 }
 
@@ -108,8 +111,11 @@ impl Observer {
 					working.store(true, Ordering::Release);
 				}
 				if schedule.take_due(now) {
-					let update =
+					let mut update =
 						state.refresh(std::mem::take(&mut schedule.dirty));
+					update.files = std::mem::take(&mut schedule.files);
+					update.audit_files =
+						std::mem::take(&mut schedule.audit_files);
 					produced.store(update.revision, Ordering::Release);
 					working.store(false, Ordering::Release);
 					if !stopped.load(Ordering::Relaxed) {
@@ -227,6 +233,8 @@ impl Events {
 
 struct Schedule {
 	dirty: HashSet<PathBuf>,
+	files: HashMap<PathBuf, bool>,
+	audit_files: bool,
 	due: Option<Instant>,
 	poll: Instant,
 	audit: Instant,
@@ -238,6 +246,8 @@ impl Schedule {
 		let now = Instant::now();
 		Self {
 			dirty: HashSet::from([root]),
+			files: HashMap::new(),
+			audit_files: false,
 			due: Some(now),
 			poll: now + POLL,
 			audit: now + AUDIT,
@@ -275,6 +285,7 @@ impl Schedule {
 	) {
 		match request {
 			Request::Refresh => {
+				self.audit_files = true;
 				self.audit(state);
 				self.due = Some(Instant::now());
 			}
@@ -308,6 +319,11 @@ impl Schedule {
 			EventKind::Create | EventKind::Remove | EventKind::Rename
 		);
 		for path in event.paths {
+			if self.files.len() < 4096 {
+				*self.files.entry(path.clone()).or_default() |= structural;
+			} else {
+				self.audit_files = true;
+			}
 			if structural && state.snapshots.contains_key(&path) {
 				self.dirty.extend(state.invalidate_watches(&path));
 			}
@@ -325,9 +341,9 @@ impl Schedule {
 	fn tick(&mut self, state: &mut State, overflow: &AtomicBool, now: Instant) {
 		if now >= self.poll {
 			for path in state.snapshots.keys() {
-				if !state.watched.contains(path)
-					|| state.stamps.get(path) != Some(&stamp(path))
-				{
+				let unwatched = !state.watched.contains(path);
+				self.audit_files |= unwatched;
+				if unwatched || state.stamps.get(path) != Some(&stamp(path)) {
 					self.dirty.insert(path.clone());
 				}
 			}
@@ -340,10 +356,9 @@ impl Schedule {
 			state.register();
 			self.retry = now + RETRY;
 		}
-		if now >= self.audit
-			|| overflow.swap(false, Ordering::Relaxed)
-			|| self.dirty.len() > 4096
-		{
+		let overflowed = overflow.swap(false, Ordering::Relaxed);
+		if now >= self.audit || overflowed || self.dirty.len() > 4096 {
+			self.audit_files = true;
 			self.audit(state);
 			self.audit = now + AUDIT;
 		}
@@ -559,6 +574,9 @@ impl State {
 			revision: self.revision,
 			view_revision: self.view_revision,
 			directories: Vec::new(),
+			catalog_changed: HashSet::new(),
+			files: HashMap::new(),
+			audit_files: false,
 			error: None,
 		};
 		let mut pending: Vec<_> = dirty.into_iter().collect();
@@ -584,8 +602,9 @@ impl State {
 			}
 			let previous =
 				self.snapshots.insert(path.clone(), children.clone());
-			if previous.as_ref() != Some(&children) || self.resend || recovered
-			{
+			let changed = previous.as_ref() != Some(&children);
+			update.catalog_changed.extend(changed.then(|| path.clone()));
+			if changed || self.resend || recovered {
 				update.directories.push((path.clone(), children.clone()));
 			}
 			self.stamps.insert(path.clone(), stamp(&path));
@@ -598,6 +617,7 @@ impl State {
 				}
 			}
 			for path in self.prune(previous, &children) {
+				update.catalog_changed.insert(path.clone());
 				update.directories.push((path, Vec::new()));
 			}
 		}

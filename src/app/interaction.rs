@@ -404,6 +404,9 @@ impl<P: super::SendEvent> App<P> {
 	/// search, and marking parsing incomplete keeps reopening Find from using
 	/// the stale document in the meantime.
 	fn invalidate_parse_for_dialect_change(&mut self) {
+		self.folder
+			.backlinks
+			.set_dialect(self.preferences.values.effective_dialect());
 		self.readers.session.content_version += 1;
 		self.invalidate_search_for_new_parse();
 	}

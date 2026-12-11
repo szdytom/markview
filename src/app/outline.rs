@@ -31,6 +31,8 @@ use std::time::Instant;
 pub(crate) struct Model {
 	open: bool,
 	scroll: ScrollSurface,
+	pub(super) backlink_scroll: ScrollSurface,
+	backlinks: bool,
 	selection: Option<usize>,
 	animation: Option<DrawerAnimation>,
 	rows: RowSlide,
@@ -83,8 +85,20 @@ impl Model {
 		self.selection
 	}
 
+	pub(crate) fn backlinks(&self) -> bool {
+		self.backlinks
+	}
+
+	pub(super) fn set_backlinks(&mut self, open: bool) {
+		self.backlinks = open;
+	}
+
 	pub(crate) fn scroll_offset(&self) -> f32 {
-		self.scroll.offset()
+		if self.backlinks {
+			self.backlink_scroll.offset()
+		} else {
+			self.scroll.offset()
+		}
 	}
 
 	#[cfg(test)]
@@ -178,6 +192,7 @@ impl Model {
 
 	pub(crate) fn cancel_scroll(&mut self) {
 		self.scroll.cancel();
+		self.backlink_scroll.cancel();
 	}
 
 	/// The drawer's slide reveal at `now`.
@@ -347,6 +362,12 @@ impl<P: super::SendEvent> App<P> {
 	/// drawer's scroll and selection inside it. While the drawer is closed
 	/// this is one branch and no document walk.
 	pub(super) fn ensure_outline(&mut self) {
+		if self.interaction.overlays.outline.backlinks() {
+			self.ensure_backlinks();
+			if self.interaction.overlays.outline.backlinks() {
+				return;
+			}
+		}
 		let content = self.readers.session.accepted_content_id;
 		if !self.interaction.overlays.outline.open() {
 			self.interaction.overlays.outline.settle_content(content);
@@ -368,8 +389,16 @@ impl<P: super::SendEvent> App<P> {
 		if self.folder_inset() == 0. {
 			self.set_folder_open(false);
 		}
-		if self.interaction.overlays.outline.open() {
-			self.interaction.close_outline();
+		let open = self.interaction.overlays.outline.open();
+		let backlinks = self.interaction.overlays.outline.backlinks();
+		self.interaction.overlays.outline.set_backlinks(false);
+		if open {
+			if backlinks {
+				self.interaction.widgets.focus = None;
+				self.ensure_outline();
+			} else {
+				self.interaction.close_outline();
+			}
 			self.redraw();
 			return;
 		}
@@ -400,6 +429,14 @@ impl<P: super::SendEvent> App<P> {
 
 	/// Pans the drawer's own list by a touch or touchpad stream.
 	pub(super) fn scroll_outline(&mut self, delta: f32) {
+		if self.interaction.overlays.outline.backlinks() {
+			let max = self.backlinks_max_scroll();
+			let scroll = &mut self.interaction.overlays.outline.backlink_scroll;
+			scroll.set_max(max);
+			scroll.pan_by(delta);
+			self.redraw();
+			return;
+		}
 		self.readers.session.ensure_outline();
 		let entries = self.outline_rows().len();
 		let max =
@@ -413,6 +450,14 @@ impl<P: super::SendEvent> App<P> {
 		&mut self,
 		request: markview_interaction::ScrollRequest,
 	) {
+		if self.interaction.overlays.outline.backlinks() {
+			let max = self.backlinks_max_scroll();
+			let scroll = &mut self.interaction.overlays.outline.backlink_scroll;
+			scroll.set_max(max);
+			scroll.apply(request);
+			self.redraw();
+			return;
+		}
 		self.readers.session.ensure_outline();
 		let entries = self.outline_rows().len();
 		let max =
@@ -423,6 +468,10 @@ impl<P: super::SendEvent> App<P> {
 
 	/// Moves the drawer's keyboard selection and keeps it in view.
 	pub(super) fn move_outline(&mut self, delta: isize) {
+		if self.interaction.overlays.outline.backlinks() {
+			self.move_backlinks(delta);
+			return;
+		}
 		self.readers.session.ensure_outline();
 		let rows = self.outline_rows();
 		if !self.interaction.move_outline(delta, &rows) {

@@ -52,7 +52,12 @@ impl<P: super::SendEvent> App<P> {
 				self.readers.session.image_loading.all = true;
 				self.request(false);
 			}
-			DocumentCommand::Outline => self.toggle_outline(),
+			DocumentCommand::Outline | DocumentCommand::OutlineTab => {
+				self.toggle_outline()
+			}
+			DocumentCommand::Backlinks
+			| DocumentCommand::BacklinksTab
+			| DocumentCommand::Backlink(..) => self.backlink_command(command),
 			DocumentCommand::OutlineGoto(index) => self.goto_outline(index),
 			DocumentCommand::OutlineToggle(index) => {
 				self.toggle_outline_entry(index)

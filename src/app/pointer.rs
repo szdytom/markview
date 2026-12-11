@@ -500,8 +500,12 @@ impl<P: super::SendEvent> App<P> {
 	fn press_drawer(&mut self) -> bool {
 		let (x, y) = self.interaction.pointer.cursor();
 		let on_outline_toggle = self.buttons().into_iter().any(|button| {
-			button.action == Command::Document(DocumentCommand::Outline)
-				&& button.rect.contains(x, y)
+			matches!(
+				button.action,
+				Command::Document(
+					DocumentCommand::Outline | DocumentCommand::Backlinks
+				)
+			) && button.rect.contains(x, y)
 		});
 		if self.interaction.close_outline_if_outside(
 			self.pointer_in_outline(),

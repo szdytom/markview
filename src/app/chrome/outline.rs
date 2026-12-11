@@ -30,6 +30,26 @@ const DISCLOSURE: f32 = 18.0;
 const HEADER_BUTTON: f32 = 28.0;
 const HEADER_GAP: f32 = 4.0;
 
+pub(super) fn backlinks_button(drawer: Rect, lang: Lang) -> Option<Button> {
+	let right = INSET + 2.0 * (HEADER_BUTTON + HEADER_GAP);
+	let width = 90.0;
+	if drawer.w < right + width + 74.0 {
+		return None;
+	}
+	let mut button = components::button(
+		lang.backlinks_title(),
+		Command::Document(DocumentCommand::BacklinksTab),
+		Rect {
+			x: drawer.x + drawer.w - right - width,
+			y: drawer.y + (HEADER - HEADER_BUTTON) / 2.0,
+			w: width,
+			h: HEADER_BUTTON,
+		},
+	);
+	button.kind = components::ButtonKind::Quiet;
+	Some(button)
+}
+
 pub(super) fn header_buttons(drawer: Rect, lang: Lang) -> [Button; 2] {
 	[
 		(

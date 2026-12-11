@@ -1105,6 +1105,9 @@ impl<P: super::SendEvent> App<P> {
 			{
 				self.reveal_outline(index);
 			}
+			if let Command::Document(DocumentCommand::Backlink(..)) = action {
+				self.reveal_backlink(action);
+			}
 			if let Command::Chrome(ChromeCommand::FolderEntry(index)) = action {
 				self.reveal_folder(index);
 			}

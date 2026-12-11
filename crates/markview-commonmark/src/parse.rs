@@ -11,7 +11,7 @@ use comrak::{
 	Arena, Options,
 	nodes::{
 		AstNode, CalloutFold, GridTableSection, ListType, NodeCallout,
-		NodeGridTable, NodeValue, NodeWikiLink, TableAlignment,
+		NodeGridTable, NodeValue, NodeWikiLink, Sourcepos, TableAlignment,
 	},
 	parse_document,
 };
@@ -259,30 +259,7 @@ impl Reader<'_> {
 	}
 
 	fn range(&self, node: &AstNode<'_>) -> Range<usize> {
-		let data = node.data.borrow();
-		let p = data.sourcepos;
-		let line_start = self
-			.lines
-			.get(p.start.line.saturating_sub(1))
-			.copied()
-			.unwrap_or(0);
-		let start = line_start + p.start.column.saturating_sub(1);
-		let end = self
-			.lines
-			.get(p.end.line.saturating_sub(1))
-			.copied()
-			.unwrap_or(0)
-			+ p.end.column;
-		// Comrak columns are byte offsets unless sourcepos_chars is enabled.
-		let mut start = start.min(self.source.len());
-		let mut end = end.min(self.source.len()).max(start);
-		while !self.source.is_char_boundary(start) {
-			start -= 1;
-		}
-		while !self.source.is_char_boundary(end) {
-			end += 1;
-		}
-		start..end
+		node_range(self.source, &self.lines, node.data.borrow().sourcepos)
 	}
 
 	fn inlines<'a>(
@@ -1899,6 +1876,75 @@ fn note_key(name: &str) -> String {
 		.collect::<Vec<_>>()
 		.join(" ")
 		.to_lowercase()
+}
+
+fn node_range(source: &str, lines: &[usize], p: Sourcepos) -> Range<usize> {
+	let line_start = lines
+		.get(p.start.line.saturating_sub(1))
+		.copied()
+		.unwrap_or(0);
+	let start = line_start + p.start.column.saturating_sub(1);
+	let end = lines
+		.get(p.end.line.saturating_sub(1))
+		.copied()
+		.unwrap_or(0)
+		+ p.end.column;
+	// Comrak columns are byte offsets unless sourcepos_chars is enabled.
+	let mut start = start.min(source.len());
+	let mut end = end.min(source.len()).max(start);
+	while !source.is_char_boundary(start) {
+		start -= 1;
+	}
+	while !source.is_char_boundary(end) {
+		end += 1;
+	}
+	start..end
+}
+
+/// One explicit Markdown or wiki link, with its reader URL and source span.
+#[doc(hidden)]
+pub struct SourceLink {
+	pub url: String,
+	pub range: Range<usize>,
+}
+
+/// Reads links from the same Markdown AST as the reader without constructing a
+/// semantic document or composing its note embeds.
+#[doc(hidden)]
+pub fn source_links(source: &str, dialect: Dialect) -> Vec<SourceLink> {
+	if !source.as_bytes().contains(&b'[') {
+		return Vec::new();
+	}
+	let arena = Arena::new();
+	let root = parse_document(&arena, source, &markdown_options(dialect));
+	let lines = line_starts(source);
+	root.descendants()
+		.filter_map(|node| {
+			let data = node.data.borrow();
+			let url = match &data.value {
+				NodeValue::Link(link) => link.url.clone(),
+				NodeValue::WikiLink(link)
+					if !(dialect.ofm && link.embed && wikilink_image(link)) =>
+				{
+					wikilink_url(link)
+				}
+				_ => return None,
+			};
+			if node.ancestors().any(|ancestor| {
+				match &ancestor.data.borrow().value {
+					NodeValue::Image(_) => true,
+					NodeValue::FootnoteDefinition(note) => {
+						note.total_references == 0
+					}
+					_ => false,
+				}
+			}) {
+				return None;
+			}
+			let range = node_range(source, &lines, data.sourcepos);
+			Some(SourceLink { url, range })
+		})
+		.collect()
 }
 
 /// The document `source` describes in the default dialect, reading single

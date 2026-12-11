@@ -136,6 +136,11 @@ empty_unreadable_detail = "ファイルのパスとアクセス権を確認し�
 empty_unreadable_title = "文書を読み込めません"
 
 # The status bar.
+backlinks_title = "バックリンク"
+backlinks_count = "バックリンク {count} 件"
+backlinks_indexing = "バックリンクを索引化中…"
+backlinks_empty = "バックリンクはありません"
+backlinks_incomplete = "一部のノートを索引化できませんでした"
 footer_counts = "{chars} 文字 · {words} 語"
 footer_loading = "読み込み中…"
 footer_selected = "    ·    選択中 {chars} 文字 · {words} 語"

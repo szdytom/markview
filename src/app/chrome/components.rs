@@ -300,6 +300,24 @@ pub(in crate::app) fn draw_button(
 	draw_button_edges(ui, interaction, b, panel, [true, true], 20.0)
 }
 
+pub(super) fn draw_list_button(
+	ui: &mut TextShaper,
+	interaction: &crate::app::widgets::Drawn<'_>,
+	button: &Button,
+	indent: f32,
+	color: C,
+) -> Vec<Draw> {
+	let visual = ButtonVisual::new(interaction, button, true);
+	let mut out = visual.background(ui, [true, true]);
+	let rect = Rect {
+		x: visual.rect.x + indent,
+		w: (visual.rect.w - indent - 10.0).max(0.0),
+		..visual.rect
+	};
+	out.extend(label(ui, &button.label, 13.0, rect, color));
+	out
+}
+
 /// Draws an option of an open list: its fill and focus ring sit 2 points
 /// inside the hit pitch, so adjacent options read apart while their hit
 /// areas meet edge to edge.

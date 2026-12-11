@@ -64,17 +64,21 @@ pub(crate) fn workspace_candidates<'a>(
 		})
 }
 
-pub(crate) fn unique_workspace_match<'a>(
-	name: &Path,
-	paths: impl Iterator<Item = &'a Path>,
-) -> Option<&'a Path> {
-	let name = if is_markdown(name) {
+pub(crate) fn workspace_suffix(name: &Path) -> PathBuf {
+	if is_markdown(name) {
 		name.to_owned()
 	} else {
 		let mut suffixed = name.as_os_str().to_owned();
 		suffixed.push(".md");
 		PathBuf::from(suffixed)
-	};
+	}
+}
+
+pub(crate) fn unique_workspace_match<'a>(
+	name: &Path,
+	paths: impl Iterator<Item = &'a Path>,
+) -> Option<&'a Path> {
+	let name = workspace_suffix(name);
 	let mut matches = paths.filter(|path| path.ends_with(&name));
 	let first = matches.next()?;
 	matches.next().is_none().then_some(first)

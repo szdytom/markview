@@ -22,7 +22,7 @@ use markview_document::{
 	RichText, Table, TableCell, TableColumn, TableGroup, TableGroupKind,
 	TableRow, plain_text, visit_fields,
 };
-pub use parse::{Dialect, parse, parse_with};
+pub use parse::{Dialect, SourceLink, parse, parse_with, source_links};
 
 /// A parsed Markdown input: the semantic document plus its original text.
 ///

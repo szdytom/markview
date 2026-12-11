@@ -2,6 +2,7 @@ mod anchor;
 pub(crate) mod android;
 mod animation;
 mod background;
+mod backlinks;
 mod chrome;
 mod dm;
 mod document;
@@ -147,6 +148,10 @@ enum Event {
 	FolderUpdated {
 		generation: u64,
 		update: folder::observe::Update,
+	},
+	BacklinksUpdated {
+		generation: u64,
+		update: backlinks::Update,
 	},
 	FolderLoaded {
 		generation: u64,

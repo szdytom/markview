@@ -136,6 +136,11 @@ empty_unreadable_detail = "請檢查檔案路徑與存取權限。"
 empty_unreadable_title = "無法載入文件"
 
 # The status bar.
+backlinks_title = "反向連結"
+backlinks_count = "{count} 條反向連結"
+backlinks_indexing = "正在建立反向連結索引…"
+backlinks_empty = "沒有反向連結"
+backlinks_incomplete = "部分筆記無法建立索引"
 footer_counts = "{chars} 字元 · {words} 詞"
 footer_loading = "載入中…"
 footer_selected = "    ·    已選 {chars} 字元 · {words} 詞"

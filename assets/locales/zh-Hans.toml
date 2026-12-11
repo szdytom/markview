@@ -136,6 +136,11 @@ empty_unreadable_detail = "请检查文件路径与访问权限。"
 empty_unreadable_title = "无法加载文档"
 
 # The status bar.
+backlinks_title = "反向链接"
+backlinks_count = "{count} 条反向链接"
+backlinks_indexing = "正在索引反向链接…"
+backlinks_empty = "没有反向链接"
+backlinks_incomplete = "部分笔记无法建立索引"
 footer_counts = "{chars} 字符 · {words} 词"
 footer_loading = "加载中…"
 footer_selected = "    ·    已选 {chars} 字符 · {words} 词"

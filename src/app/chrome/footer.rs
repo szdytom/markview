@@ -43,6 +43,83 @@ pub(super) fn counts_label(
 	measure(shaper, &text, width - 32.0)
 }
 
+type TextCounts = markview_layout::text::TextCounts;
+
+#[derive(Clone, Copy)]
+pub(super) struct Counts<'a> {
+	pub document: Option<TextCounts>,
+	pub selected: Option<TextCounts>,
+	pub backlinks: Option<&'a str>,
+}
+
+pub(super) struct Leading {
+	counts: String,
+	pub(super) backlinks: Option<(String, Rect)>,
+	selected: Option<(String, f32)>,
+	pub(super) used: f32,
+}
+
+pub(super) fn leading(
+	shaper: &mut TextShaper,
+	counts: Counts<'_>,
+	size: (f32, f32),
+	inset: f32,
+	lang: Lang,
+) -> Leading {
+	let (width, height) = size;
+	let budget = (width - inset - 32.0).max(0.0);
+	let Some(link) = counts.backlinks else {
+		let (counts, used) = counts_label(
+			shaper,
+			counts.document,
+			counts.selected,
+			width - inset,
+			lang,
+		);
+		return Leading {
+			counts,
+			backlinks: None,
+			selected: None,
+			used: used + inset,
+		};
+	};
+	let (link, link_width) = measure(shaper, link, (budget - 64.0).max(0.0));
+	let (text, stats_width) = counts_label(
+		shaper,
+		counts.document,
+		None,
+		width - inset - link_width,
+		lang,
+	);
+	let left = 16.0 + inset + stats_width;
+	let selected = counts.selected.map(|selected| {
+		let (text, width) = measure(
+			shaper,
+			&lang.footer_selected(selected.chars, selected.words),
+			(budget - stats_width - link_width).max(0.0),
+		);
+		(text, width)
+	});
+	let used = inset
+		+ stats_width
+		+ link_width
+		+ selected.as_ref().map_or(0.0, |(_, width)| *width);
+	Leading {
+		counts: text,
+		backlinks: (link_width > 0.0).then_some((
+			link,
+			Rect {
+				x: left,
+				y: height - BOTTOM,
+				w: link_width,
+				h: BOTTOM,
+			},
+		)),
+		selected: selected.map(|(text, _)| (text, left + link_width)),
+		used,
+	}
+}
+
 /// The label that trails the counts, trimmed to the width left beside them,
 /// with the rectangle it occupies — or `None` when the bar has no room for it.
 ///
@@ -73,10 +150,7 @@ pub(super) fn trailing(
 
 pub(super) fn draw_footer(
 	shaper: &mut TextShaper,
-	counts: (
-		Option<markview_layout::text::TextCounts>,
-		Option<markview_layout::text::TextCounts>,
-	),
+	counts: Counts<'_>,
 	warning: Option<&str>,
 	secondary: &str,
 	size: (f32, f32),
@@ -105,17 +179,34 @@ pub(super) fn draw_footer(
 			Paint::Styled(Condition::Statusbar, C::BorderColor),
 		),
 	];
-	let (text, used) =
-		counts_label(shaper, counts.0, counts.1, width - leading, lang);
+	let labels = self::leading(shaper, counts, size, leading, lang);
 	out.extend(shaper.label(
-		&text,
+		&labels.counts,
 		11.0,
 		16.0 + leading,
 		height - 9.0,
 		Paint::Styled(Condition::Statusbar, C::Muted),
 	));
+	if let Some((text, rect)) = labels.backlinks {
+		out.extend(shaper.label(
+			&text,
+			11.0,
+			rect.x,
+			height - 9.0,
+			Paint::Styled(Condition::Statusbar, C::Accent),
+		));
+	}
+	if let Some((text, x)) = labels.selected {
+		out.extend(shaper.label(
+			&text,
+			11.0,
+			x,
+			height - 9.0,
+			Paint::Styled(Condition::Statusbar, C::Muted),
+		));
+	}
 	if let Some((secondary, rect)) =
-		trailing(shaper, secondary, used + leading, size)
+		trailing(shaper, secondary, labels.used, size)
 	{
 		out.extend(shaper.label(
 			&secondary,

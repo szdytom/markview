@@ -583,7 +583,7 @@ impl InteractionState {
 		{
 			return Some(action);
 		}
-		self.outline_owns_input()
+		(self.outline_owns_input() && !self.overlays.outline.backlinks())
 			.then_some(self.overlays.outline.selection())
 			.flatten()
 			.map(|row| Command::Document(DocumentCommand::OutlineGoto(row)))

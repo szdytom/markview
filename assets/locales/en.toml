@@ -135,6 +135,11 @@ empty_unreadable_detail = "Check the file path and access permissions."
 empty_unreadable_title = "Unable to load document"
 
 # The status bar.
+backlinks_title = "Backlinks"
+backlinks_count = "{count} backlinks"
+backlinks_indexing = "Indexing backlinks…"
+backlinks_empty = "No backlinks"
+backlinks_incomplete = "Some notes could not be indexed"
 footer_counts = "{chars} chars · {words} words"
 footer_loading = "Loading…"
 footer_selected = "    ·    Selected {chars} chars · {words} words"

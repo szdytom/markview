@@ -75,7 +75,11 @@ fn ui_styles_match_rendering_baselines() -> Result<()> {
 			);
 			draws.extend(draw_footer(
 				&mut ui,
-				(None, None),
+				footer::Counts {
+					document: None,
+					selected: None,
+					backlinks: None,
+				},
 				None,
 				"reading.md",
 				(800., 1000.),

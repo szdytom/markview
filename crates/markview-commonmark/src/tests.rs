@@ -3957,3 +3957,28 @@ fn entities_and_escapes_map_to_their_own_source_range() {
 		"{text:?}"
 	);
 }
+
+#[test]
+fn backlinks_links_preserve_occurrences_without_indexing_literal_examples() {
+	let source = "---\nexample: '[[Metadata]]'\n---\r\n\r\n中文 [[笔记|短名]] [[笔记#章节]] [label][id]\r\n\r\n![[Note#^example]]\r\n\r\n`[[Inline code]]` %%[[Hidden]]%%\r\n\r\n```md\r\n[[Code block]]\r\n```\r\n\r\n[id]: ./Target.md\r\n";
+	let links = crate::source_links(
+		source,
+		crate::Dialect {
+			ofm: true,
+			..Default::default()
+		},
+	);
+	let links: Vec<_> = links
+		.iter()
+		.map(|link| (link.url.as_str(), &source[link.range.clone()]))
+		.collect();
+	assert_eq!(
+		links,
+		[
+			("笔记", "[[笔记|短名]]"),
+			("笔记#章节", "[[笔记#章节]]"),
+			("./Target.md", "[label][id]"),
+			("Note#^example", "![[Note#^example]]"),
+		]
+	);
+}

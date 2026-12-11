@@ -3134,6 +3134,9 @@ fn folder_refresh_replays_tab_reveal_and_rejects_stale_deltas() {
 				revision,
 				view_revision,
 				directories: vec![(root.clone(), Vec::new())],
+				catalog_changed: Default::default(),
+				files: Default::default(),
+				audit_files: false,
 				error: None,
 			},
 		);
@@ -3479,5 +3482,116 @@ fn check_embed_find_after_workspace_switch(release: bool) {
 	assert!(
 		harness.app.readers.session.search.matches.is_empty(),
 		"the new workspace still has the old search result"
+	);
+}
+
+#[test]
+fn backlinks_footer_opens_drawer_and_live_saves_update_the_active_note() {
+	use crate::app::backlinks::Count;
+	use crate::state::Command;
+	let mut h = Harness::new();
+	let folder = h.dir.path().join("backlinks");
+	fs::create_dir(&folder).unwrap();
+	let target = folder.join("README.md");
+	let source = folder.join("Source.md");
+	fs::write(&target, "# Target\n").unwrap();
+	let body = format!(
+		"{}\n\nContext [[README]] and [again](README.md#target).",
+		"\n\nA long reading paragraph.".repeat(80)
+	);
+	fs::write(&source, &body).unwrap();
+	fs::write(folder.join(".ignored.md"), "[[README]]").unwrap();
+
+	h.app.open(folder.clone());
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while !h.app.folder.backlinks.complete()
+		|| h.app.readers.session.layout_pending
+	{
+		let event = h
+			.events
+			.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+			.unwrap();
+		h.app.handle_user_event(&StubLoop, event);
+	}
+	assert_eq!(
+		h.app.folder.backlinks.count(&h.app.readers.session),
+		Some(Count::Known(2))
+	);
+	let footer = h
+		.app
+		.buttons()
+		.into_iter()
+		.find(|button| {
+			button.action == Command::Document(DocumentCommand::Backlinks)
+		})
+		.expect("the footer count has a hit target");
+	assert_eq!(footer.label, "2 backlinks");
+	assert_eq!(footer.rect.y, h.app.dimensions().1 - crate::app::BOTTOM);
+	h.app.interaction.pointer.move_to((
+		footer.rect.x + footer.rect.w / 2.0,
+		footer.rect.y + footer.rect.h / 2.0,
+	));
+	h.app.pointer_pressed();
+	h.app.pointer_released();
+	h.app
+		.interaction
+		.overlays
+		.outline
+		.advance_animation(Instant::now() + Duration::from_secs(1));
+	assert!(h.app.interaction.overlays.outline.backlinks());
+	h.app.action(Command::Document(DocumentCommand::OutlineTab));
+	let tab = h
+		.app
+		.buttons()
+		.into_iter()
+		.find(|button| {
+			button.action == Command::Document(DocumentCommand::BacklinksTab)
+		})
+		.expect("the outline offers a backlinks tab");
+	h.app.action(tab.action);
+	assert_eq!(h.app.folder.backlinks.view.len(), 1);
+	let group = h.app.folder.backlinks.view.row(0).unwrap().command();
+	h.app.action(group);
+	assert_eq!(h.app.folder.backlinks.view.len(), 3);
+	let reference = h.app.folder.backlinks.view.row(1).unwrap().command();
+	h.app.action(reference);
+	while h.app.readers.session.layout_pending {
+		let event = h
+			.events
+			.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+			.unwrap();
+		h.app.handle_user_event(&StubLoop, event);
+	}
+	assert_eq!(
+		h.app.readers.session.path.as_ref(),
+		Some(&source.canonicalize().unwrap())
+	);
+	assert!(
+		h.app
+			.readers
+			.session
+			.scrolling
+			.target
+			.is_some_and(|target| target > 0.0)
+			|| h.app.readers.session.scrolling.offset > 0.0
+	);
+
+	h.app.open(target);
+	fs::write(source, "No more references.").unwrap();
+	while h.app.folder.backlinks.count(&h.app.readers.session)
+		!= Some(Count::Known(0))
+	{
+		let event = h
+			.events
+			.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+			.unwrap();
+		h.app.handle_user_event(&StubLoop, event);
+	}
+	assert!(
+		h.app
+			.buttons()
+			.iter()
+			.any(|button| button.action == footer.action
+				&& button.label == "0 backlinks")
 	);
 }
