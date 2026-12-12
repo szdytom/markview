@@ -2449,7 +2449,7 @@ dependencies = [
 
 [[package]]
 name = "markview"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2510,7 +2510,7 @@ dependencies = [
 
 [[package]]
 name = "markview-commonmark"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "comrak",
  "html-escape",
@@ -2521,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "markview-document"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "percent-encoding",
  "proptest",
@@ -2530,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "markview-font-archive"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -2544,14 +2544,14 @@ dependencies = [
 
 [[package]]
 name = "markview-geometry"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "markview-i18n"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "proc-macro2",
  "proptest",
@@ -2562,7 +2562,7 @@ dependencies = [
 
 [[package]]
 name = "markview-icon"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "proptest",
  "quote",
@@ -2572,7 +2572,7 @@ dependencies = [
 
 [[package]]
 name = "markview-image"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "image",
@@ -2583,7 +2583,7 @@ dependencies = [
 
 [[package]]
 name = "markview-interaction"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "markview-layout",
  "proptest",
@@ -2592,7 +2592,7 @@ dependencies = [
 
 [[package]]
 name = "markview-layout"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "codex",
@@ -2628,7 +2628,7 @@ dependencies = [
 
 [[package]]
 name = "markview-pdf"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "krilla",
@@ -2654,7 +2654,7 @@ dependencies = [
 
 [[package]]
 name = "markview-platform"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -2690,7 +2690,7 @@ dependencies = [
 
 [[package]]
 name = "markview-render"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -2717,14 +2717,14 @@ dependencies = [
 
 [[package]]
 name = "markview-test-support"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "markview-ui-core"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "markview-geometry",
  "proptest",
@@ -2732,7 +2732,7 @@ dependencies = [
 
 [[package]]
 name = "markview-web"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -2758,7 +2758,7 @@ dependencies = [
 
 [[package]]
 name = "markview-webpage"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "dom_smoothie",
  "markview-document",
@@ -6556,7 +6556,7 @@ checksum = "9440ea3e5aeabb0ac63af70daf835274065238cdd0cec83418f417eae38bacee"
 
 [[package]]
 name = "xtask"
-version = "0.6.3"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "ico",

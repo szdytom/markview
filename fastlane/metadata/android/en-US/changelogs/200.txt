@@ -1,0 +1,1 @@
+Mermaid flowcharts now respect left-to-right layouts within top-to-bottom diagrams. Diagram labels can include math. You can also layer styles such as underlined links or italic emphasis over your theme. Custom themes now require MVSS 4.

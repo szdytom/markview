@@ -21,6 +21,10 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-12
+
+This release updates Mermaid rendering, fixing the layout of left-to-right subgraphs inside top-to-bottom flowcharts and adding math support to diagram labels, with formulas that stay sharp in PDF exports. Thanks to @nexmoe for developing [pele-rs](https://github.com/nexmoe/pele-rs), Markview’s new Mermaid renderer. It also adds note backlinks, stackable utility styles, and pinch-to-zoom on Windows. [Custom themes now require MVSS 4](https://github.com/szdytom/markview/blob/v0.7.0/docs/users/mvss-v4-upgrade.md).
+
 ### Added
 
 - Render `$$…$$` math in Mermaid diagram labels with Ratex, preserving vector formulas in PDF exports.
