@@ -1,4 +1,5 @@
-//! Native touchpad viewport; application code owns gesture interpretation.
+//! Native touchpad viewport. Application code owns gesture interpretation.
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
 	Building,
@@ -7,16 +8,37 @@ pub enum Status {
 	Ready,
 	Disabled,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+	Pan,
+	Zoom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transform {
+	pub translation: (f32, f32),
+	/// Absolute content magnification, independent of display scale.
+	pub zoom: f32,
+}
+
+impl Transform {
+	pub const IDENTITY: Self = Self {
+		translation: (0., 0.),
+		zoom: 1.,
+	};
+}
+
 #[derive(Default)]
 pub struct Batch {
 	pub statuses: Vec<Status>,
-	pub transform: Option<(f32, f32)>,
+	pub transform: Option<Transform>,
 	pub scale: f32,
 }
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod win {
-	use super::{Batch, Status};
+	use super::{Batch, Mode, Status, Transform};
 	use std::cell::{Cell, RefCell};
 	use std::rc::Rc;
 	use std::time::{Duration, Instant};
@@ -28,6 +50,7 @@ mod win {
 	use windows::Win32::Graphics::DirectManipulation::{
 		DIRECTMANIPULATION_BUILDING,
 		DIRECTMANIPULATION_CONFIGURATION_INTERACTION,
+		DIRECTMANIPULATION_CONFIGURATION_SCALING,
 		DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_INERTIA,
 		DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_X,
 		DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_Y,
@@ -37,8 +60,9 @@ mod win {
 		DIRECTMANIPULATION_VIEWPORT_OPTIONS_DISABLEPIXELSNAPPING,
 		DIRECTMANIPULATION_VIEWPORT_OPTIONS_MANUALUPDATE,
 		IDirectManipulationContent, IDirectManipulationFrameInfoProvider,
-		IDirectManipulationManager, IDirectManipulationUpdateManager,
-		IDirectManipulationViewport, IDirectManipulationViewportEventHandler,
+		IDirectManipulationManager, IDirectManipulationPrimaryContent,
+		IDirectManipulationUpdateManager, IDirectManipulationViewport,
+		IDirectManipulationViewportEventHandler,
 		IDirectManipulationViewportEventHandler_Impl,
 	};
 	use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
@@ -109,16 +133,11 @@ mod win {
 	/// What the viewport callbacks recorded during one `Update`.
 	struct Inbox {
 		statuses: RefCell<Vec<Status>>,
-		transform: Cell<Option<(f32, f32)>>,
-		/// Where the content last rested, kept across pumps: the pump
-		/// drains `transform` before the release's batch, so the
-		/// ready-reset reads this to learn whether it must park.
-		content: Cell<(f32, f32)>,
+		transform: Cell<Option<Transform>>,
 		/// Display scale, physical transform to logical pixels.
 		scale: Cell<f32>,
-		/// True while the ready-reset's own updates arrive: the viewport
-		/// repositioning itself, not the hand.
-		resetting: Cell<bool>,
+		/// Ignore programmatic transforms until this status arrives.
+		reset_until: Cell<Option<DIRECTMANIPULATION_STATUS>>,
 	}
 
 	#[implement(IDirectManipulationViewportEventHandler)]
@@ -133,59 +152,32 @@ mod win {
 			current: DIRECTMANIPULATION_STATUS,
 			_previous: DIRECTMANIPULATION_STATUS,
 		) -> windows::core::Result<()> {
-			// The ready-reset's own cycle — its `Running` and its closing
-			// `Ready` — is the viewport moving itself, not the hand, so
-			// nothing it says is recorded; otherwise its content jump back
-			// to the origin would fold as the gesture's last motion and
-			// throw the page back by everything the hand had travelled. A
-			// fresh gesture's `Building` closes the cycle too, so a hand
-			// faster than the reset is never swallowed.
-			if self.inbox.resetting.get() {
-				log::debug!(
-					"the reset moves the viewport ({:?}, unrecorded)",
-					status(current)
-				);
-				if matches!(
-					current,
-					DIRECTMANIPULATION_READY | DIRECTMANIPULATION_BUILDING
-				) {
-					self.inbox.resetting.set(false);
-					// The reset parks the content at the origin the next
-					// gesture reads its travel from.
-					self.inbox.content.set((0.0, 0.0));
+			if let Some(end) = self.inbox.reset_until.get() {
+				if current == end || current == DIRECTMANIPULATION_BUILDING {
+					self.inbox.reset_until.set(None);
 				}
-				return Ok(());
+				if current != DIRECTMANIPULATION_BUILDING {
+					return Ok(());
+				}
 			}
 			log::debug!("viewport status {:?}", status(current));
 			self.inbox.statuses.borrow_mut().push(status(current));
 			if current != DIRECTMANIPULATION_READY {
 				return Ok(());
 			}
-			// Park the content back at its origin so the next gesture reads
-			// its travel from there. The decision reads the content's own
-			// record, which no pump drains, and the pending transform is
-			// left alone: the last motion of the gesture reaches the seam
-			// even when it shares this release's batch. The updates the
-			// reset synthesizes are the viewport moving itself, so they are
-			// marked and dropped until the cycle closes.
-			if self.inbox.content.get() == (0.0, 0.0) {
+			let Some(viewport) = viewport.as_ref() else {
 				return Ok(());
-			}
-			self.inbox.resetting.set(true);
-			if let Some(viewport) = viewport.as_ref() {
-				// SAFETY: `GetViewportRect` reads the viewport's own rect and
-				// `ZoomToRect` moves only that viewport; zooming it onto its
-				// own rect is the identity it resets to.
-				unsafe {
-					if let Ok(rect) = viewport.GetViewportRect() {
-						let _ = viewport.ZoomToRect(
-							rect.left as f32,
-							rect.top as f32,
-							rect.right as f32,
-							rect.bottom as f32,
-							false,
-						);
-					}
+			};
+			// Windows can coalesce content updates across a mode switch.
+			// Capture the final transform before restoring the viewport.
+			// SAFETY: The callback borrows a live viewport on its window thread.
+			let content = unsafe { viewport.GetPrimaryContent()? };
+			let transform = content_transform(&content)?;
+			self.inbox.transform.set(Some(transform));
+			if transform != Transform::IDENTITY {
+				self.inbox.reset_until.set(Some(DIRECTMANIPULATION_READY));
+				if reset(viewport).is_err() {
+					self.inbox.reset_until.set(None);
 				}
 			}
 			Ok(())
@@ -203,22 +195,27 @@ mod win {
 			_viewport: Ref<'_, IDirectManipulationViewport>,
 			content: Ref<'_, IDirectManipulationContent>,
 		) -> windows::core::Result<()> {
-			if self.inbox.resetting.get() {
+			if self.inbox.reset_until.get().is_some() {
 				return Ok(());
 			}
 			let Some(content) = content.as_ref() else {
 				return Ok(());
 			};
-			let mut matrix = [0.0f32; 6];
-			// SAFETY: `GetContentTransform` writes six floats into `matrix`.
-			unsafe {
-				content.GetContentTransform(&mut matrix)?;
-			};
-			let position = (matrix[4], matrix[5]);
-			self.inbox.transform.set(Some(position));
-			self.inbox.content.set(position);
+			self.inbox.transform.set(Some(content_transform(content)?));
 			Ok(())
 		}
+	}
+
+	fn content_transform(
+		content: &IDirectManipulationContent,
+	) -> windows::core::Result<Transform> {
+		let mut matrix = [0.0f32; 6];
+		// SAFETY: `GetContentTransform` writes six floats into `matrix`.
+		unsafe { content.GetContentTransform(&mut matrix)? };
+		Ok(Transform {
+			translation: (matrix[4], matrix[5]),
+			zoom: matrix[0],
+		})
 	}
 
 	/// Maps a viewport status; `ENABLED` and `READY` are both idle.
@@ -236,8 +233,50 @@ mod win {
 		}
 	}
 
-	/// One window's Direct Manipulation viewport: a precision touchpad pans
-	/// with the OS's own inertia, folded at the pixel-pan seam.
+	fn reset(
+		viewport: &IDirectManipulationViewport,
+	) -> windows::core::Result<()> {
+		// SAFETY: The window thread restores its viewport to its own rectangle.
+		unsafe {
+			let rect = viewport.GetViewportRect()?;
+			viewport.ZoomToRect(
+				rect.left as f32,
+				rect.top as f32,
+				rect.right as f32,
+				rect.bottom as f32,
+				false,
+			)
+		}
+	}
+
+	fn configure(
+		viewport: &IDirectManipulationViewport,
+		mode: Mode,
+	) -> windows::core::Result<()> {
+		let motion = match mode {
+			Mode::Pan => {
+				DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_X
+					| DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_Y
+					| DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_INERTIA
+			}
+			Mode::Zoom => DIRECTMANIPULATION_CONFIGURATION_SCALING,
+		};
+		// SAFETY: The window thread configures its viewport before offering contacts.
+		unsafe {
+			if mode == Mode::Zoom {
+				// Each pinch starts at identity and can traverse the viewer's full range.
+				viewport
+					.GetPrimaryContent::<IDirectManipulationPrimaryContent>()?
+					.SetZoomBoundaries(0.125, 8.)?;
+			}
+			viewport.ActivateConfiguration(
+				DIRECTMANIPULATION_CONFIGURATION_INTERACTION | motion,
+			)?;
+		}
+		Ok(())
+	}
+
+	/// One window's precision touchpad viewport.
 	pub struct DirectManipulation {
 		manager: IDirectManipulationManager,
 		updates: IDirectManipulationUpdateManager,
@@ -253,12 +292,12 @@ mod win {
 	}
 
 	impl DirectManipulation {
-		/// Opts `window` into precision-touchpad panning, or returns `None`
+		/// Opts `window` into precision touchpad gestures, or returns `None`
 		/// to keep today's wheel handling; every failure is silent.
 		pub fn new(window: &dyn winit::window::Window) -> Option<Self> {
 			if std::env::var_os("MARKVIEW_NO_DM").is_some() {
 				log::debug!(
-					"touchpad panning stays on the wheel paths: \
+					"touchpad gestures stay on the wheel paths: \
 						`MARKVIEW_NO_DM` is set"
 				);
 				return None;
@@ -280,9 +319,8 @@ mod win {
 			let inbox = Rc::new(Inbox {
 				statuses: RefCell::new(Vec::new()),
 				transform: Cell::new(None),
-				content: Cell::new((0.0, 0.0)),
 				scale: Cell::new(window.scale_factor() as f32),
-				resetting: Cell::new(false),
+				reset_until: Cell::new(None),
 			});
 			// SAFETY: the calls below assemble the viewport on this thread,
 			// which winit has already initialized as a COM apartment, and
@@ -302,15 +340,7 @@ mod win {
 							None::<&IDirectManipulationFrameInfoProvider>,
 							hwnd,
 						)?;
-					// Pan, and only pan: translation on both axes with the
-					// OS inertia engine, so more interactions can join later
-					// without the seam learning a new shape.
-					viewport.ActivateConfiguration(
-						DIRECTMANIPULATION_CONFIGURATION_INTERACTION
-							| DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_X
-							| DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_Y
-							| DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_INERTIA,
-					)?;
+					configure(&viewport, Mode::Pan)?;
 					viewport.SetViewportOptions(
 						DIRECTMANIPULATION_VIEWPORT_OPTIONS_MANUALUPDATE
 							| DIRECTMANIPULATION_VIEWPORT_OPTIONS_DISABLEPIXELSNAPPING,
@@ -350,7 +380,7 @@ mod win {
 			};
 			match assembly() {
 				Ok(owner) => {
-					log::debug!("the viewport owns touchpad panning");
+					log::debug!("the viewport owns touchpad gestures");
 					Some(owner)
 				}
 				Err(error) => {
@@ -360,8 +390,11 @@ mod win {
 			}
 		}
 
-		/// Offers a touchpad pointer to the viewport: from here the OS's own
-		/// gesture recognition and inertia engine own the pan.
+		pub fn set_mode(&self, mode: Mode) -> bool {
+			configure(&self.viewport, mode).is_ok()
+		}
+
+		/// Offers a touchpad pointer to the OS gesture recognizer.
 		pub fn contact(&mut self, pointer: u32) {
 			let mut kind = POINTER_INPUT_TYPE::default();
 			// SAFETY: `GetPointerType` writes one `POINTER_INPUT_TYPE` for a
@@ -397,17 +430,26 @@ mod win {
 		/// speaks for a view that focus loss, a resize, a reload or a tab
 		/// switch replaced. The next contact re-enables the viewport.
 		pub fn abandon(&mut self) {
+			if self.live || self.contact_at.is_some() {
+				// `Disable` retains the transform across configurations.
+				self.inbox
+					.reset_until
+					.set(Some(DIRECTMANIPULATION_DISABLED));
+				// SAFETY: The viewport belongs to this window thread.
+				let _ = unsafe { self.viewport.Stop() };
+				let _ = reset(&self.viewport);
+			}
 			self.live = false;
 			self.contact_at = None;
 			// What the callbacks recorded for the dead gesture must not
 			// survive it: a later pump would fold it onto a fresh one.
 			self.inbox.statuses.borrow_mut().clear();
 			self.inbox.transform.set(None);
-			self.inbox.content.set((0.0, 0.0));
-			self.inbox.resetting.set(false);
 			// SAFETY: `Disable` stops the window's own viewport on this
 			// thread; `Enable` from the next contact resumes it.
-			let _ = unsafe { self.viewport.Disable() };
+			if unsafe { self.viewport.Disable() }.is_err() {
+				self.inbox.reset_until.set(None);
+			}
 		}
 
 		/// Follows the window: the viewport rect is the client area, and the
@@ -494,6 +536,9 @@ pub struct DirectManipulation;
 impl DirectManipulation {
 	pub fn new(_: &dyn winit::window::Window) -> Option<Self> {
 		None
+	}
+	pub fn set_mode(&self, _: Mode) -> bool {
+		false
 	}
 	pub fn contact(&mut self, _: u32) {}
 	pub fn take_offered_pointers() -> Vec<u32> {

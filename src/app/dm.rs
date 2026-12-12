@@ -1,10 +1,10 @@
-//! Windows Direct Manipulation panning.
+//! Windows Direct Manipulation panning and pinch zoom.
 //!
-//! The pump policy — folding viewport statuses and content transforms into
-//! pixel-pan phases and deltas — is platform-neutral so it tests everywhere;
-//! the COM assembly supplies batches from `markview-platform`.
+//! The platform supplies batches of viewport statuses and content transforms.
+//! Gesture interpretation stays platform-neutral so it tests everywhere.
 
-use markview_platform::event::TouchPhase;
+use markview_platform::dm::{Batch, Mode, Status};
+use markview_platform::event::{TouchPhase, WindowEvent};
 
 use markview_interaction::{PanFeed, PanPhase, PanStatus};
 
@@ -90,8 +90,61 @@ fn touch(phase: PanPhase) -> TouchPhase {
 	}
 }
 
+/// The viewport reports absolute magnification. The viewer consumes ratios.
+#[derive(Default)]
+pub(super) struct Pinch {
+	previous: Option<f32>,
+}
+
+impl Pinch {
+	pub(super) fn update(
+		&mut self,
+		batch: Batch,
+		held: bool,
+	) -> Option<WindowEvent> {
+		if held {
+			self.previous = None;
+			return None;
+		}
+		// Only the last content transform survives a pump. Keep its
+		// baseline through a release, but discard it on cancellation.
+		let mut baseline = self.previous;
+		for status in batch.statuses {
+			match status {
+				Status::Building | Status::Running => {
+					baseline = Some(*self.previous.get_or_insert(1.));
+				}
+				Status::Ready => self.previous = None,
+				Status::Disabled => {
+					self.previous = None;
+					baseline = None;
+				}
+				Status::Inertia => {}
+			}
+		}
+		let previous = baseline?;
+		let zoom = batch.transform?.zoom;
+		if !zoom.is_finite() || zoom <= 0. || zoom == previous {
+			return None;
+		}
+		let phase = if self.previous.is_some() {
+			self.previous = Some(zoom);
+			TouchPhase::Moved
+		} else {
+			TouchPhase::Ended
+		};
+		Some(WindowEvent::PinchGesture {
+			device_id: Default::default(),
+			delta: f64::from(zoom) / f64::from(previous) - 1.,
+			phase,
+		})
+	}
+}
+
 pub(super) struct DirectManipulation {
 	native: markview_platform::dm::DirectManipulation,
+	mode: Mode,
+	pinch: Pinch,
 	feed: PanFeed,
 	carry: (f32, f32),
 }
@@ -99,6 +152,8 @@ impl DirectManipulation {
 	pub fn new(window: &dyn winit::window::Window) -> Option<Self> {
 		Some(Self {
 			native: markview_platform::dm::DirectManipulation::new(window)?,
+			mode: Mode::Pan,
+			pinch: Pinch::default(),
 			feed: PanFeed::default(),
 			carry: (0.0, 0.0),
 		})
@@ -106,15 +161,31 @@ impl DirectManipulation {
 	pub fn take_offered_pointers() -> Vec<u32> {
 		markview_platform::dm::DirectManipulation::take_offered_pointers()
 	}
-	pub fn contact(&mut self, pointer: u32) {
-		self.native.contact(pointer);
+	pub fn prepare(&mut self, mode: Mode, pointers: Vec<u32>) -> bool {
+		if self.mode != mode {
+			self.abandon();
+			if !self.native.set_mode(mode) {
+				return false;
+			}
+			self.mode = mode;
+		}
+		for pointer in pointers {
+			self.native.contact(pointer);
+		}
+		true
 	}
+
+	pub fn pump_zoom(&mut self, held: bool) -> Option<WindowEvent> {
+		self.pinch.update(self.native.pump(), held)
+	}
+
 	pub fn resize(&mut self, width: u32, height: u32, scale: f32) {
 		self.native.resize(width, height, scale);
 	}
 	pub fn abandon(&mut self) {
 		let _ = self.feed.abandon();
 		self.carry = (0.0, 0.0);
+		self.pinch = Pinch::default();
 		self.native.abandon();
 	}
 	pub fn deadline(
@@ -123,7 +194,7 @@ impl DirectManipulation {
 	) -> Option<std::time::Instant> {
 		self.native.deadline(now)
 	}
-	pub fn pump(&mut self, held: bool) -> Vec<(TouchPhase, f32, f32)> {
+	pub fn pump_pan(&mut self, held: bool) -> Vec<(TouchPhase, f32, f32)> {
 		let batch = self.native.pump();
 		if held {
 			self.carry = (0.0, 0.0);
@@ -133,11 +204,11 @@ impl DirectManipulation {
 			.statuses
 			.into_iter()
 			.map(|s| match s {
-				markview_platform::dm::Status::Building => PanStatus::Building,
-				markview_platform::dm::Status::Running => PanStatus::Running,
-				markview_platform::dm::Status::Inertia => PanStatus::Inertia,
-				markview_platform::dm::Status::Ready => PanStatus::Ready,
-				markview_platform::dm::Status::Disabled => PanStatus::Disabled,
+				Status::Building => PanStatus::Building,
+				Status::Running => PanStatus::Running,
+				Status::Inertia => PanStatus::Inertia,
+				Status::Ready => PanStatus::Ready,
+				Status::Disabled => PanStatus::Disabled,
 			})
 			.collect();
 		if statuses.is_empty() && batch.transform.is_none() {
@@ -146,7 +217,7 @@ impl DirectManipulation {
 		fold(
 			&mut self.feed,
 			statuses,
-			batch.transform,
+			batch.transform.map(|t| t.translation),
 			batch.scale,
 			&mut self.carry,
 		)
@@ -156,6 +227,64 @@ impl DirectManipulation {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	fn zoom_batch(statuses: &[Status], zoom: f32) -> Batch {
+		Batch {
+			statuses: statuses.to_vec(),
+			transform: Some(markview_platform::dm::Transform {
+				zoom,
+				translation: (120., -40.),
+			}),
+			scale: 2.,
+		}
+	}
+
+	#[test]
+	fn pinch_ignores_invalid_samples_and_stale_transforms() {
+		use Status::*;
+		let mut pinch = Pinch::default();
+		for (end, held) in [
+			(vec![Ready], false),
+			(vec![Disabled], false),
+			(vec![], true),
+		] {
+			assert!(
+				pinch
+					.update(zoom_batch(&[Building, Running], 2.), false)
+					.is_some()
+			);
+			for zoom in [0., -1., f32::NAN, f32::INFINITY, 2.] {
+				assert!(pinch.update(zoom_batch(&[], zoom), false).is_none());
+			}
+			let zoom = if end == [Ready] { 2. } else { 3. };
+			assert!(pinch.update(zoom_batch(&end, zoom), held).is_none());
+			assert!(pinch.update(zoom_batch(&[], 1.), false).is_none());
+		}
+	}
+
+	proptest::proptest! {
+		#[test]
+		fn pinch_deltas_compose_to_absolute_zoom(
+			scales in proptest::collection::vec(0.125f32..=8., 1..32),
+		) {
+			let mut pinch = Pinch::default();
+			let mut product = 1.;
+			let mut statuses = vec![Status::Ready, Status::Running];
+			for (i, &zoom) in scales.iter().enumerate() {
+				if i + 1 == scales.len() {
+					statuses.push(Status::Ready);
+				}
+				if let Some(WindowEvent::PinchGesture { delta, .. }) =
+					pinch.update(zoom_batch(&statuses, zoom), false)
+				{
+					product *= 1. + delta;
+				}
+				proptest::prop_assert!((product - f64::from(zoom)).abs() < 1e-10);
+				statuses.clear();
+			}
+			proptest::prop_assert!(pinch.previous.is_none());
+		}
+	}
 
 	fn moved(events: &[(TouchPhase, f32, f32)]) -> Vec<(f32, f32)> {
 		events

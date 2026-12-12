@@ -867,7 +867,7 @@ impl<P: super::SendEvent> App<P> {
 		}
 	}
 	/// The viewer captures input after window controls.
-	fn viewer_event(&mut self, event: &WindowEvent) -> bool {
+	pub(super) fn viewer_event(&mut self, event: &WindowEvent) -> bool {
 		if !self.interaction.overlays.viewer_open() {
 			return false;
 		}

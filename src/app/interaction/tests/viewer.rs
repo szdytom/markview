@@ -538,6 +538,47 @@ fn trackpad_pinch_zooms_images_and_mermaid_about_the_pointer() {
 }
 
 #[test]
+fn windows_pinch_zooms_the_viewer_without_scrolling_the_document() {
+	use crate::app::dm::Pinch;
+	use markview_platform::dm::{Batch, Status::*, Transform};
+
+	let source = format!("![](a.png)\n\n{}", "Filler.\n\n".repeat(80));
+	let mut app = image_reader_like(
+		&source,
+		"a.png",
+		true,
+		false,
+		(1024, 512),
+		(256, 128),
+	);
+	open(&mut app);
+	let before = viewer_image(&mut app).0;
+	move_to(&mut app, (650., 430.));
+	let mut pinch = Pinch::default();
+	for (statuses, zoom, ratio) in [
+		(vec![Ready, Disabled, Ready, Running], 2., 2.),
+		(vec![Ready], 4., 4.),
+		(vec![Running, Ready], 0.25, 1.),
+	] {
+		let batch = Batch {
+			statuses,
+			transform: Some(Transform {
+				translation: (0., -80.),
+				zoom,
+			}),
+			scale: 2.,
+		};
+		let event = pinch.update(batch, app.pointer_owns_input()).unwrap();
+		assert!(app.viewer_event(&event));
+		let rect = viewer_image(&mut app).0;
+		assert_eq!(rect.w, before.w * ratio);
+		assert_eq!(650. - rect.x, (650. - before.x) * ratio);
+		assert_eq!(430. - rect.y, (430. - before.y) * ratio);
+		assert_eq!(app.readers.session.scrolling.offset, 0.);
+	}
+}
+
+#[test]
 fn trackpad_pinch_only_zooms_an_open_viewer() {
 	let source = format!("![](a.png)\n\n{}", "Filler.\n\n".repeat(80));
 	let mut app = image_reader(&source, "a.png", true);

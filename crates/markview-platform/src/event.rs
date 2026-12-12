@@ -9,7 +9,7 @@ pub use winit::event::{
 use winit::window::Theme;
 #[cfg(any(target_os = "android", test))]
 mod android_keyboard;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct DeviceId(Option<winit::event::DeviceId>);
 impl DeviceId {
 	pub const fn from_raw(id: i64) -> Self {
