@@ -23,6 +23,7 @@ fn current(entries: &HashMap<String, ImageInfo>, key: &ImageKey) -> bool {
 }
 pub(super) struct ImageTextures {
 	pub(super) pipeline: wgpu::RenderPipeline,
+	budget: u64,
 	cache: HashMap<ImageKey, (wgpu::BindGroup, u64)>,
 	// None selects the shared color glyph atlas, in document paint order.
 	runs: Vec<(Range<u32>, Option<ImageKey>)>,
@@ -42,6 +43,7 @@ impl ImageTextures {
 	pub(super) fn new(pipeline: wgpu::RenderPipeline) -> Self {
 		Self {
 			pipeline,
+			budget: IMAGE_BUDGET,
 			cache: HashMap::new(),
 			runs: Vec::new(),
 			demand: HashMap::new(),
@@ -149,7 +151,7 @@ impl ImageTextures {
 			return None;
 		}
 		let bytes = pixels.rgba.len() as u64;
-		if self.bytes() + bytes > IMAGE_BUDGET {
+		if self.bytes() + bytes > self.budget {
 			if !allow_evict {
 				return None;
 			}
@@ -160,7 +162,7 @@ impl ImageTextures {
 				.extend(self.runs.iter().filter_map(|(_, used)| used.clone()));
 			self.cache.retain(|key, _| pinned.contains(key));
 		}
-		if self.bytes() + bytes > IMAGE_BUDGET {
+		if self.bytes() + bytes > self.budget {
 			return None;
 		}
 		let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -288,6 +290,9 @@ impl ImageTextures {
 		false
 	}
 }
+
+#[cfg(test)]
+mod budget_tests;
 
 #[cfg(test)]
 mod tests {

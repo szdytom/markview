@@ -4,23 +4,28 @@
 //! preview must not evict the textures the main frame published as current,
 //! and a preview of the active tab (same document generation) must validate
 //! texture versions exactly like the main frame does.
+//!
+//! Cache updates and demand publication are synchronous. Neither requires
+//! waiting for the GPU to finish drawing the submitted frames.
 
+use crate::{Preview, Renderer, Theme, View};
 use markview_layout::{
 	image::{ImageInfo, ImagePixels, ImageSnapshot, Pixels},
 	scene::{BlockLayout, Draw, LayoutSnapshot, PlacedBlock, Rect},
 	style::Stylesheet,
 };
-use markview_render::{Preview, Renderer, Theme, View};
 use std::{collections::HashMap, sync::Arc};
+
+const SIDE: u32 = 64;
+const IMAGE_BYTES: u64 = SIDE as u64 * SIDE as u64 * 4;
 
 /// One decoded picture. The renderer uploads the bytes it is given, so the
 /// square side is the whole texture size regardless of how it is drawn.
-fn picture(side: u32) -> Arc<Pixels> {
-	let bytes = side as usize * side as usize * 4;
+fn picture() -> Arc<Pixels> {
 	Arc::new(Pixels {
-		width: side,
-		height: side,
-		rgba: Arc::from(vec![0x40u8; bytes]),
+		width: SIDE,
+		height: SIDE,
+		rgba: Arc::from(vec![0x40u8; IMAGE_BYTES as usize]),
 	})
 }
 
@@ -110,10 +115,10 @@ fn view<'a>(
 #[test]
 fn preview_budget_eviction_keeps_the_main_frame_textures() -> anyhow::Result<()>
 {
-	const SIDE: u32 = 4096;
-	const IMAGE: u64 = SIDE as u64 * SIDE as u64 * 4;
 	let stylesheet = Stylesheet::bundled(false);
 	let mut renderer = pollster::block_on(Renderer::new(None))?;
+	// Leave room for exactly one preview texture alongside the three main ones.
+	renderer.images.budget = 4 * IMAGE_BYTES;
 	renderer.set_stylesheet(stylesheet);
 
 	let horizontal = HashMap::new();
@@ -123,7 +128,7 @@ fn preview_budget_eviction_keeps_the_main_frame_textures() -> anyhow::Result<()>
 	let mut main_entries = HashMap::new();
 	for i in 0..3u64 {
 		let alias = format!("main-{i}.png");
-		main_pixels.insert(alias.clone(), 1, picture(SIDE));
+		main_pixels.insert(alias.clone(), 1, picture());
 		main_entries.insert(
 			alias.clone(),
 			ImageInfo {
@@ -151,7 +156,7 @@ fn preview_budget_eviction_keeps_the_main_frame_textures() -> anyhow::Result<()>
 	let mut preview_entries = HashMap::new();
 	for i in 0..2u64 {
 		let alias = format!("preview-{i}.png");
-		preview_pixels.insert(alias.clone(), 1, picture(SIDE));
+		preview_pixels.insert(alias.clone(), 1, picture());
 		preview_entries.insert(
 			alias.clone(),
 			ImageInfo {
@@ -183,14 +188,8 @@ fn preview_budget_eviction_keeps_the_main_frame_textures() -> anyhow::Result<()>
 	let target = renderer.offscreen(frame.width, frame.height);
 	let target = target.create_view(&Default::default());
 
-	let submission = renderer.render(&main, &frame, &[], &target)?;
-	renderer.wait(Some(submission))?;
-	let main_bytes = 3 * IMAGE;
-	assert!(
-		renderer.gpu_bytes() >= main_bytes,
-		"the main frame did not upload its three pictures: {} < {main_bytes}",
-		renderer.gpu_bytes()
-	);
+	renderer.render(&main, &frame, &[], &target)?;
+	assert_eq!(renderer.images.bytes(), 3 * IMAGE_BYTES);
 
 	let preview = Preview {
 		interaction: None,
@@ -212,21 +211,15 @@ fn preview_budget_eviction_keeps_the_main_frame_textures() -> anyhow::Result<()>
 		Some(&preview),
 		&target,
 	)?;
-	renderer.wait(None)?;
-	// The preview is over budget; it may decline its second picture, but it
-	// must not free the main frame's textures to make room.
-	let composed = renderer.gpu_bytes();
-	assert!(
-		composed >= main_bytes,
-		"the preview evicted the main frame's textures: {composed} < {main_bytes}"
-	);
+	assert_eq!(renderer.images.bytes(), 4 * IMAGE_BYTES);
+	assert!(renderer.images.contains(&(2, "preview-0.png".into(), 1)));
+	assert!(renderer.images.demand["preview-1.png"].needs_pixels);
 
 	// The composed frame published `needs_pixels: false` for the main
 	// pictures, so the loader may drop their decoded CPU pixels. Without the
 	// GPU textures the next frame would have to ask for them again.
 	main_pixels.replace(HashMap::new());
 	renderer.render(&main, &frame, &[], &target)?;
-	renderer.wait(None)?;
 	let demand = main_pixels.demand(main.images.generation);
 	for i in 0..3 {
 		let alias = format!("main-{i}.png");
@@ -257,9 +250,8 @@ fn preview_reloads_of_the_active_tab_do_not_accumulate_textures()
 	let alias = "active.png";
 	let target = renderer.offscreen(frame.width, frame.height);
 	let target = target.create_view(&Default::default());
-	let mut stable = None;
 	for version in 1..=4u64 {
-		pixels.insert(alias.to_owned(), version, picture(512));
+		pixels.insert(alias.to_owned(), version, picture());
 		let snapshot = snapshot(
 			1,
 			vec![image_block(0, alias, version, 0.0, 100.0, 100.0)],
@@ -269,7 +261,7 @@ fn preview_reloads_of_the_active_tab_do_not_accumulate_textures()
 				ImageInfo {
 					loading: false,
 					version,
-					size: Some((512, 512)),
+					size: Some((SIDE, SIDE)),
 					error: None,
 					svg: false,
 				},
@@ -299,20 +291,8 @@ fn preview_reloads_of_the_active_tab_do_not_accumulate_textures()
 			Some(&preview),
 			&target,
 		)?;
-		renderer.wait(None)?;
-		let bytes = renderer.gpu_bytes();
-		if let Some(stable) = stable {
-			assert_eq!(
-				bytes, stable,
-				"textures grew after reloading {alias} at version {version}: the obsolete version was kept"
-			);
-		} else {
-			assert!(
-				bytes >= 512 * 512 * 4,
-				"the picture was not uploaded: {bytes}"
-			);
-			stable = Some(bytes);
-		}
+		assert_eq!(renderer.images.bytes(), IMAGE_BYTES);
+		assert!(renderer.images.contains(&(1, alias.into(), version)));
 	}
 	Ok(())
 }
