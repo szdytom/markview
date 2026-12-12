@@ -97,7 +97,7 @@ mod forwarding_tests {
 		};
 		let (tx, rx) = mpsc::channel();
 		let listener = primary.listen(move |event| {
-			let Event::Activate(path) = event else {
+			let Event::Activate(path, _) = event else {
 				panic!()
 			};
 			tx.send(path).is_ok()

@@ -51,7 +51,7 @@ fn enabling_a_surviving_independent_window_registers_it_for_later_launches() {
 	struct Proxy(mpsc::Sender<Option<PathBuf>>);
 	impl SendEvent for Proxy {
 		fn try_send(&self, event: Event) -> bool {
-			if let Event::Activate(path) = event {
+			if let Event::Activate(path, _) = event {
 				self.0.send(path).is_ok()
 			} else {
 				true
@@ -66,7 +66,7 @@ fn enabling_a_surviving_independent_window_registers_it_for_later_launches() {
 	};
 	let (original_tx, original_rx) = mpsc::channel();
 	let listener = primary.listen(move |event| {
-		let Event::Activate(path) = event else {
+		let Event::Activate(path, _) = event else {
 			panic!()
 		};
 		original_tx.send(path).is_ok()
@@ -2954,14 +2954,23 @@ fn forwarded_files_open_tabs_and_reuse_existing_tabs() {
 		.join("tests/fixtures/../fixtures/ordinary-10k.md");
 	let second = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 		.join("tests/fixtures/code-10k.md");
-	app.handle_user_event(&StubLoop, Event::Activate(Some(first.clone())));
-	app.handle_user_event(&StubLoop, Event::Activate(Some(second.clone())));
+	app.handle_user_event(
+		&StubLoop,
+		Event::Activate(Some(first.clone()), None),
+	);
+	app.handle_user_event(
+		&StubLoop,
+		Event::Activate(Some(second.clone()), None),
+	);
 	let first = first.canonicalize().unwrap();
 	let second = second.canonicalize().unwrap();
 	assert_eq!(app.readers.session.path.as_ref(), Some(&second));
 	let count = app.readers.entries().len();
 	assert_eq!(count, 2);
-	app.handle_user_event(&StubLoop, Event::Activate(Some(first.clone())));
+	app.handle_user_event(
+		&StubLoop,
+		Event::Activate(Some(first.clone()), None),
+	);
 	assert_eq!(app.readers.entries().len(), count);
 	assert_eq!(app.readers.session.path.as_ref(), Some(&first));
 }
@@ -2984,7 +2993,7 @@ fn picked_and_dropped_files_stay_here_while_desktop_requests_follow_folder_windo
 	};
 	let (tx, rx) = mpsc::channel();
 	let _listener = primary.listen(move |event| {
-		let Event::Activate(path) = event else {
+		let Event::Activate(path, _) = event else {
 			panic!()
 		};
 		tx.send(path).is_ok()

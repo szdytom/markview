@@ -36,6 +36,7 @@ at the same level, without `[brackets]`.
 
 ### Fixed
 
+- Request activation of the existing Wayland window when opening a file in single-instance mode, following the desktop’s focus policy.
 - Apply Windows wheel speed settings only once and stop high-resolution wheel scrolling at the requested distance without extra drift.
 
 ## 0.6.3 - 2026-12-11

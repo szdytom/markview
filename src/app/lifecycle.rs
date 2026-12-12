@@ -290,13 +290,12 @@ impl<P: super::SendEvent> App<P> {
 				}
 				self.redraw();
 			}
-			Event::Activate(path) => {
+			Event::Activate(path, token) => {
 				if let Some(path) = path {
 					self.open(path);
 				}
 				if let Some(window) = &self.window {
-					window.set_minimized(false);
-					window.focus_window();
+					event_loop.activate(window.as_ref(), token);
 				}
 			}
 			Event::FolderUpdated { generation, update } => {

@@ -86,6 +86,52 @@ pub fn window_attributes(
 	crate::icon::with_icon(attributes)
 }
 
+/// Only the launch being forwarded may use this token.
+pub fn launch_token() -> Option<String> {
+	#[cfg(target_os = "linux")]
+	return std::env::var("XDG_ACTIVATION_TOKEN").ok();
+	#[cfg(not(target_os = "linux"))]
+	None
+}
+
+#[cfg(target_os = "linux")]
+fn valid_activation_token(token: &str) -> bool {
+	// The 4096-byte Wayland message includes an 8-byte header, two
+	// 4-byte fields (string length and surface ID) and a trailing NUL.
+	!token.is_empty() && token.len() < 4096 - 16 && !token.contains('\0')
+}
+
+pub fn activate_window(
+	event_loop: &dyn winit::event_loop::ActiveEventLoop,
+	window: &dyn Window,
+	token: Option<String>,
+) {
+	#[cfg(target_os = "linux")]
+	use winit::platform::wayland;
+
+	// On Wayland only the compositor can raise an existing window.
+	#[cfg(target_os = "linux")]
+	if let Some(wl_window) = window.cast_ref::<wayland::Window>()
+		&& let Some(wl_loop) = event_loop.cast_ref::<wayland::ActiveEventLoop>()
+	{
+		if let Some(token) = token
+			&& valid_activation_token(&token)
+			&& let Some(activation) = &wl_loop.state.borrow().xdg_activation
+		{
+			activation.global().activate(token, wl_window.surface());
+		} else {
+			window.request_user_attention(Some(
+				winit::window::UserAttentionType::Informational,
+			));
+		}
+		return;
+	}
+	#[cfg(not(target_os = "linux"))]
+	let _ = (event_loop, token);
+	window.set_minimized(false);
+	window.focus_window();
+}
+
 /// Whether a new window stays hidden until the reader has a frame for it.
 pub fn starts_hidden() -> bool {
 	cfg!(windows)
@@ -122,6 +168,18 @@ pub fn pending_documents_loop(
 #[cfg(all(test, not(windows)))]
 mod tests {
 	use super::*;
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn activation_token_must_fit_one_wayland_request() {
+		assert!(valid_activation_token(&"a".repeat(4079)));
+		assert!(!valid_activation_token(&"a".repeat(4080)));
+		assert!(!valid_activation_token(&"é".repeat(2040)));
+		assert!(!valid_activation_token(&"a".repeat(70_000)));
+		assert!(!valid_activation_token("a\0b"));
+		assert!(!valid_activation_token(""));
+	}
+
 	#[test]
 	fn inactive_frame_and_touchpad_adapters_have_no_feedback_or_work() {
 		let frame = NativeFrame;

@@ -30,6 +30,7 @@ mod tests;
 /// handlers below name this rather than the concrete type.
 pub(super) trait Loop {
 	fn exit(&self);
+	fn activate(&self, _: &dyn Window, _: Option<String>) {}
 	fn new_window(&self) -> anyhow::Result<()> {
 		super::single_instance::spawn(None, true)
 	}
@@ -69,6 +70,9 @@ pub(super) trait Loop {
 	}
 }
 impl Loop for &dyn ActiveEventLoop {
+	fn activate(&self, window: &dyn Window, token: Option<String>) {
+		markview_platform::activate_window(*self, window, token);
+	}
 	fn exit(&self) {
 		ActiveEventLoop::exit(*self);
 	}

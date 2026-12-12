@@ -158,7 +158,7 @@ enum Event {
 		select: bool,
 		result: anyhow::Result<folder::Tree>,
 	},
-	Activate(Option<PathBuf>),
+	Activate(Option<PathBuf>, Option<String>),
 	DeviceLost,
 	AndroidBack,
 	AndroidConfiguration,

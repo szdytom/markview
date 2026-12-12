@@ -31,6 +31,7 @@ struct Endpoint {
 struct Request {
 	token: String,
 	path: Option<std::ffi::OsString>,
+	activation_token: Option<String>,
 }
 
 pub(super) enum Start {
@@ -45,7 +46,7 @@ pub(super) struct Remote {
 impl Remote {
 	pub(super) fn forward(&self, path: Option<&Path>) -> Result<()> {
 		if let Some(endpoint) = find(&self.lock_path, path)? {
-			forward(&endpoint, path)
+			forward(&endpoint, path, None)
 		} else {
 			spawn(path, false)
 		}
@@ -190,7 +191,8 @@ pub(super) fn start(
 			&& !new_window
 			&& let Some(endpoint) = select(&windows.endpoints, path.as_deref())
 		{
-			if forward(&endpoint, path.as_deref()).is_ok() {
+			let token = markview_platform::launch_token();
+			if forward(&endpoint, path.as_deref(), token).is_ok() {
 				return Ok(Start::Forwarded(Remote {
 					lock_path: lock_path.to_owned(),
 				}));
@@ -248,7 +250,9 @@ fn create_primary(
 
 pub(super) fn spawn(path: Option<&Path>, new_window: bool) -> Result<()> {
 	let mut child = std::process::Command::new(std::env::current_exe()?);
-	child.arg("--background-child");
+	child
+		.arg("--background-child")
+		.env_remove("XDG_ACTIVATION_TOKEN");
 	if new_window {
 		child.arg("--new-window");
 	}
@@ -308,7 +312,7 @@ impl<P: super::SendEvent> super::App<P> {
 				}) {
 					return Ok(false);
 				}
-				forward(&endpoint, Some(&path))?;
+				forward(&endpoint, Some(&path), None)?;
 			} else {
 				spawn(Some(&path), false)?;
 			}
@@ -334,7 +338,11 @@ impl<P: super::SendEvent> super::App<P> {
 	}
 }
 
-fn forward(endpoint: &Endpoint, path: Option<&Path>) -> Result<()> {
+fn forward(
+	endpoint: &Endpoint,
+	path: Option<&Path>,
+	activation_token: Option<String>,
+) -> Result<()> {
 	// Only loopback addresses from the discovery file are usable.
 	if !endpoint.address.ip().is_loopback() {
 		bail!("Invalid instance address");
@@ -351,6 +359,7 @@ fn forward(endpoint: &Endpoint, path: Option<&Path>) -> Result<()> {
 		&Request {
 			token: endpoint.token.clone(),
 			path,
+			activation_token,
 		},
 	)?;
 	stream.shutdown(Shutdown::Write)?;
@@ -430,6 +439,7 @@ impl Primary {
 				{
 					let accepted = deliver(Event::Activate(
 						request.path.map(PathBuf::from),
+						request.activation_token,
 					));
 					let remaining =
 						deadline.saturating_duration_since(Instant::now());
@@ -484,7 +494,7 @@ mod tests {
 		tx: mpsc::Sender<Option<PathBuf>>,
 	) -> impl Fn(Event) -> bool + Send + 'static {
 		move |event| {
-			let Event::Activate(path) = event else {
+			let Event::Activate(path, _) = event else {
 				panic!()
 			};
 			tx.send(path).is_ok()
@@ -654,6 +664,30 @@ mod tests {
 	}
 
 	#[test]
+	fn activation_token_only_applies_to_its_forwarded_request() {
+		let dir = crate::test_support::TestDir::new();
+		let lock = dir.path().join("instance.lock");
+		let Start::Primary(primary) = start(&lock, true, None, false).unwrap()
+		else {
+			panic!()
+		};
+		let endpoint = primary.endpoint.clone();
+		let (tx, rx) = mpsc::channel();
+		let _listener = primary.listen(move |event| tx.send(event).is_ok());
+		let path = dir.path().join("file.md");
+		for token in [Some("launch-token".to_owned()), None] {
+			forward(&endpoint, Some(&path), token.clone()).unwrap();
+			let Event::Activate(file, received) =
+				rx.recv_timeout(TIMEOUT).unwrap()
+			else {
+				panic!()
+			};
+			assert_eq!(file.as_ref(), Some(&path));
+			assert_eq!(received, token);
+		}
+	}
+
+	#[test]
 	fn invalid_token_cannot_open_a_file() {
 		let dir = crate::test_support::TestDir::new();
 		let lock = dir.path().join("instance.lock");
@@ -668,7 +702,7 @@ mod tests {
 		.unwrap();
 		let _listener = primary.listen(proxy(tx));
 		endpoint.token = "wrong".into();
-		assert!(forward(&endpoint, Some(Path::new("file.md"))).is_err());
+		assert!(forward(&endpoint, Some(Path::new("file.md")), None).is_err());
 		assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
 	}
 
@@ -796,7 +830,7 @@ mod tests {
 		let (tx, rx) = mpsc::channel();
 		let mut listener = primary.listen(proxy(tx));
 		drop(rx);
-		assert!(forward(&endpoint, Some(Path::new("file.md"))).is_err());
+		assert!(forward(&endpoint, Some(Path::new("file.md")), None).is_err());
 		listener.thread.take().unwrap().join().unwrap();
 		assert!(matches!(
 			start(&lock, true, None, false).unwrap(),
