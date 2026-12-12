@@ -814,8 +814,10 @@ fn pressing_a_popup_link_stops_motion_and_preserves_its_activation() {
 			(point.x, point.y),
 			app.animations.scrolls.wheel(delta, start, mode)
 		));
+		// Press at a comparable offset while both animations still have travel.
+		let elapsed = if mode == WheelMode::Packet { 12 } else { 40 };
 		app.advance_animations(
-			start + Duration::from_millis(40),
+			start + Duration::from_millis(elapsed),
 			Duration::ZERO,
 		);
 		let floating = app.preview.floating().unwrap();

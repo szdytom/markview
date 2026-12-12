@@ -33,6 +33,10 @@ at the same level, without `[brackets]`.
 - Require MVSS format 4, reject retired Mermaid settings and require eight entries in `pie_colors`. See the [MVSS upgrade guide](docs/users/mvss-v4-upgrade.md).
 - Use icon toggles for Match Case and Match Whole Word, making more room for the search query.
 
+### Fixed
+
+- Apply Windows wheel speed settings only once and stop high-resolution wheel scrolling at the requested distance without extra drift.
+
 ## 0.6.3 - 2026-12-11
 
 This release adds pinch-to-zoom for images and diagrams on macOS and Wayland and keeps horizontal scrollbars within reach as you read wide tables, code blocks, and formulas. It also recognizes empty YAML front matter and fixes a Markdown parsing slowdown.

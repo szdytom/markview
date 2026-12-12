@@ -2752,7 +2752,19 @@ fn dragging_a_tab_reorders_only_when_released() {
 }
 
 #[test]
-fn a_fractional_line_wheel_coasts_on_windows_and_eases_elsewhere() {
+fn focusing_the_reader_refreshes_the_system_wheel_settings() {
+	let (mut app, _) = reader(SOURCE, 760.0);
+	app.wheel_notch.vertical = markview_platform::WheelAmount::Lines(0.0);
+	app.handle_window_event(
+		&StubLoop,
+		WindowId::from_raw(0),
+		WindowEvent::Focused(true),
+	);
+	assert_eq!(app.wheel_notch, markview_platform::wheel_notch());
+}
+
+#[test]
+fn a_fractional_line_wheel_uses_short_packet_easing_only_on_windows() {
 	let (mut app, _) = reader(&"A scrolling paragraph.\n\n".repeat(100), 760.0);
 	app.interaction.pointer.move_to(point_over(&app, 0));
 	let feed = |app: &mut App<StubProxy>, lines| {
@@ -2768,6 +2780,10 @@ fn a_fractional_line_wheel_coasts_on_windows_and_eases_elsewhere() {
 			},
 		);
 	};
+	app.wheel_notch.vertical = markview_platform::WheelAmount::Lines(0.0);
+	feed(&mut app, -1.0);
+	assert!(!app.readers.session.scroll_animating());
+	app.wheel_notch.vertical = markview_platform::WheelAmount::Lines(3.0);
 	feed(&mut app, -1.0);
 	let whole = app.readers.session.scrolling.target.unwrap();
 	assert!(app.readers.session.scrolling.animation.is_some());
@@ -2775,14 +2791,12 @@ fn a_fractional_line_wheel_coasts_on_windows_and_eases_elsewhere() {
 	app.interaction.pointer.reset_wheel();
 	feed(&mut app, -0.5);
 	assert_eq!(app.readers.session.scrolling.target, Some(whole * 0.5));
-	if markview_platform::wheel_packets() {
-		// A fractional line count names a touchpad's packet stream, which
-		// owns the offset and coasts under momentum instead of an eased step.
-		assert!(app.readers.session.scrolling.animation.is_none());
-		assert!(app.readers.session.scroll_animating());
-	} else {
-		assert!(app.readers.session.scrolling.animation.is_some());
-	}
+	assert_eq!(whole, 126.0);
+	let now = Instant::now();
+	assert_eq!(
+		app.readers.session.scrolling.wheel_stream_alive(now),
+		markview_platform::wheel_packets()
+	);
 	app.readers.session.advance_scroll(
 		Instant::now() + Duration::from_secs(1),
 		app.viewport(),
@@ -2838,24 +2852,35 @@ fn a_native_pixel_stream_reverses_with_the_first_opposite_delta() {
 }
 
 #[test]
-fn a_native_stream_start_cancels_a_running_wheel_momentum() {
+fn a_native_stream_start_cancels_a_running_wheel_packet() {
 	let (mut app, _) = reader(&"A scrolling paragraph.\n\n".repeat(100), 760.0);
-	// The packet path owns the offset and coasts under momentum of its own.
-	app.scroll_wheel(30.0, markview_interaction::WheelMode::Packet);
-	app.readers.session.advance_scroll(
-		Instant::now() + Duration::from_millis(100),
+	let start = Instant::now();
+	app.readers.session.wheel(
+		30.0,
+		start,
 		app.viewport(),
+		markview_interaction::WheelMode::Packet,
 	);
+	app.readers
+		.session
+		.advance_scroll(start + Duration::from_millis(16), app.viewport());
+	let displayed = app.readers.session.scrolling.offset;
+	assert!((0.0..30.0).contains(&displayed));
 	assert!(app.readers.session.scroll_animating());
 	app.interaction.pointer.move_to(point_over(&app, 0));
 	app.trackpad_scroll(0.0, -10.0, TouchPhase::Started, Inertia::Native);
 	let resting = app.readers.session.scrolling.offset;
-	assert!(resting > 0.0, "the momentum had already moved the page");
+	assert_eq!(resting, displayed + 10.0);
 	assert!(!app.readers.session.scroll_animating());
-	app.readers.session.advance_scroll(
-		Instant::now() + Duration::from_secs(1),
-		app.viewport(),
+	assert!(
+		!app.readers
+			.session
+			.scrolling
+			.wheel_stream_alive(start + Duration::from_millis(32))
 	);
+	app.readers
+		.session
+		.advance_scroll(start + Duration::from_secs(1), app.viewport());
 	assert_eq!(app.readers.session.scrolling.offset, resting);
 }
 

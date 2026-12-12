@@ -577,10 +577,6 @@ impl<P: super::SendEvent> App<P> {
 	) {
 		let now = Instant::now();
 		let shift = self.interaction.pointer.modifiers().shift_key();
-		// A whole detent inside a live stream is the OS rounding a
-		// packet, not a wheel: the scroll adopts it, or easing it
-		// would kill the momentum.
-
 		match self
 			.interaction
 			.pointer
@@ -840,6 +836,7 @@ impl<P: super::SendEvent> App<P> {
 				self.apply_saved_settings();
 			}
 			WindowEvent::Focused(true) => {
+				self.wheel_notch = markview_platform::wheel_notch();
 				self.frame.focused = true;
 				self.redraw();
 			}

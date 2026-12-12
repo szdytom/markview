@@ -116,6 +116,42 @@ proptest! {
 	}
 
 	#[test]
+	fn same_direction_packets_follow_the_same_path_at_any_refresh_rate(
+		packets in prop::collection::vec((0u16..120, 1u16..1200), 1..40),
+		reverse in any::<bool>(),
+	) {
+		let direction = if reverse { -1.0 } else { 1.0 };
+		let mut dense = ScrollPhysics::default();
+		dense.set_max(40000.0);
+		dense.set(20000.0);
+		let mut sparse = dense.clone();
+		let mut expected = dense.offset;
+		let mut at = Instant::now();
+		for (gap, units) in packets {
+			let arrival = at + Duration::from_millis(u64::from(gap));
+			for ms in (1..gap).step_by(4) {
+				let before = dense.offset;
+				dense.advance(at + Duration::from_millis(u64::from(ms)));
+				prop_assert!((dense.offset - before) * direction >= 0.0);
+				prop_assert!((expected - dense.offset) * direction >= 0.0);
+			}
+			let delta = f32::from(units) * 0.25 * direction;
+			expected += delta;
+			for scroll in [&mut dense, &mut sparse] {
+				scroll.wheel(delta, arrival, WheelMode::Packet);
+				prop_assert_eq!(scroll.target, Some(expected));
+			}
+			prop_assert_eq!(dense.offset, sparse.offset);
+			at = arrival;
+		}
+		for mut scroll in [dense, sparse] {
+			prop_assert!(!scroll.advance(at + Duration::from_secs(2)));
+			prop_assert_eq!(scroll.offset, expected);
+			prop_assert_eq!(scroll.target, None);
+		}
+	}
+
+	#[test]
 	fn wheel_event_traces_are_independent_of_frame_partition(
 		packets in prop::collection::vec((1u16..120, -200i16..200), 1..40),
 	) {

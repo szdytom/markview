@@ -33,7 +33,7 @@ fn new_surfaces_wake_and_advance_without_host_registration() {
 }
 
 #[test]
-fn high_resolution_packets_keep_their_mode_and_momentum() {
+fn high_resolution_packets_stop_at_the_requested_offset() {
 	let clock = ScrollClock::new(|| {});
 	let start = Instant::now();
 	let mut surface = surface(600.0);
@@ -46,11 +46,8 @@ fn high_resolution_packets_keep_their_mode_and_momentum() {
 	assert!(before > 0.0 && before < 120.0);
 	clock.advance(start + Duration::from_millis(80));
 	assert!(surface.offset() > before);
-	for frame in 11..1000 {
-		if !clock.advance(start + Duration::from_millis(frame * 8)) {
-			break;
-		}
-	}
+	assert!(!clock.advance(start + Duration::from_millis(112)));
+	assert_eq!(surface.offset(), 120.0);
 	assert!(!clock.animating());
 }
 

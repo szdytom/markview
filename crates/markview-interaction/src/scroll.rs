@@ -13,41 +13,13 @@ const SCROLL_FRAME: Duration = Duration::from_millis(8);
 /// See <https://searchfox.org/mozilla-central/source/layout/generic/ScrollAnimationMSDPhysics.cpp>.
 const WHEEL_FREQUENCY: f64 = 32.0;
 
-/// How long a high-resolution wheel stream's momentum takes to die away while
-/// its packets still arrive, in seconds.
-const COAST: f32 = 0.25;
-/// How fast it dies once they stop: a hand that halts on the pad stills the
-/// page within a beat, while the flush packets a lift produces, which arrive
-/// after a longer silence, still find some speed left to continue.
-const QUIET_DECAY: f32 = 0.1;
-/// Silence this long makes a stream quiet. Nothing announces that a hand has
-/// stopped or lifted, and on a batchy touchpad the gaps inside one gesture run
-/// to half a second, so this only switches the decay — it never ends the
-/// stream outright. The spacing is bimodal — packets land within tens of
-/// milliseconds, or a batch gap opens past two hundred — so this sits between
-/// the two and touches neither.
-const QUIET: f32 = 0.06;
-/// The fastest the page may chase distance the packets have named, so one
-/// large flush packet lands as a glide instead of a jump.
-const CHASE_MAX: f32 = 8000.0;
-/// The share of the recent packet spacing the lead is worth, bounded either
-/// way: a dense stream keeps the page on the packets' heels, a sparse one
-/// bridges its gaps.
-const LEAD_GAP: f32 = 1.5;
-const LEAD_MIN: f32 = 0.03;
-const LEAD_MAX: f32 = 0.25;
-/// The shortest gap a packet's own speed is read over, so a timer that never
-/// advanced cannot claim an unbounded rate.
-const PACKET_MIN: f32 = 0.008;
-/// How much of a packet's own speed one reading takes in.
-const PACKET_BLEND: f32 = 0.05;
-/// A silence this long breaks the stream: the accounting restarts from the
-/// displayed offset, the carried speed is believed no faster than the
-/// silence's own average, and no rate is read across it.
-const PACKET_GAP: f32 = 0.15;
-/// How long after its last packet a stream still adopts whole-detent events,
-/// which the OS rounds out of a fractional stream mid-gesture.
-const STREAM_WINDOW: f32 = 0.5;
+/// Windows can batch fractional wheel input. Smooth nearby updates over about four
+/// 60 Hz frames, without predicting travel beyond the reported distance.
+const PACKET_TIME: f64 = 0.064;
+/// Maximum logical pixels per second for a large batch.
+const PACKET_SPEED: f64 = 8000.0;
+/// Whole notches can be rounded packets even after the page has settled.
+const STREAM_WINDOW: Duration = Duration::from_millis(500);
 
 /// Ease-out cubic: fast away from the start and settling into the target.
 /// Both ends are exact and the curve is strictly increasing between them.
@@ -62,25 +34,31 @@ pub enum WheelMode {
 	/// A whole-detent step, eased to its destination.
 	#[default]
 	Detent,
-	/// A packet from a high-resolution stream, which carries its own momentum.
+	/// A high-resolution wheel update, possibly batched by the OS.
 	Packet,
 	/// Input that already carries the whole motion, such as a native stream or
 	/// a pointer pan. It is applied without easing or a coast.
 	Direct,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Curve {
+	Navigation,
+	Detent { velocity: f64 },
+	Packet,
+}
+
 /// A time-driven scroll from one offset to another.
 ///
-/// The offset depends only on elapsed time. Navigation uses a distance-scaled
-/// cubic; wheel steps use a critically damped spring with carried velocity.
+/// Navigation uses a distance-scaled cubic, detents use a critically damped
+/// spring and high-resolution packets use a short, speed-limited ease-out.
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollAnimation {
 	from: f32,
 	to: f32,
 	started: Instant,
 	pub duration: Duration,
-	/// Initial velocity for a wheel spring; absolute navigation uses the cubic.
-	wheel_velocity: Option<f64>,
+	curve: Curve,
 }
 
 impl ScrollAnimation {
@@ -95,7 +73,7 @@ impl ScrollAnimation {
 			to,
 			started: now,
 			duration: Duration::from_nanos(nanos as u64),
-			wheel_velocity: None,
+			curve: Curve::Navigation,
 		}
 	}
 	fn wheel(from: f32, to: f32, velocity: f64, now: Instant) -> Self {
@@ -114,14 +92,40 @@ impl ScrollAnimation {
 			to,
 			started: now,
 			duration: Duration::from_secs_f64(duration),
-			wheel_velocity: Some(velocity),
+			curve: Curve::Detent { velocity },
 		}
 	}
+	/// Large batches run at the speed limit before easing to a stop. A
+	/// quadratic ease-out starts at twice its average speed.
+	fn packet(from: f32, to: f32, now: Instant) -> Self {
+		let distance = (f64::from(to) - f64::from(from)).abs();
+		let cruise = (distance / PACKET_SPEED - PACKET_TIME / 2.0).max(0.0);
+		Self {
+			from,
+			to,
+			started: now,
+			duration: Duration::from_secs_f64(cruise + PACKET_TIME),
+			curve: Curve::Packet,
+		}
+	}
+
+	fn packet_at(&self, now: Instant) -> (f64, f64) {
+		let elapsed = now.saturating_duration_since(self.started).as_secs_f64();
+		let remaining = (self.duration.as_secs_f64() - elapsed).max(0.0);
+		let distance = f64::from(self.to) - f64::from(self.from);
+		let speed =
+			(2.0 * distance / PACKET_TIME).clamp(-PACKET_SPEED, PACKET_SPEED);
+		if remaining > PACKET_TIME {
+			return (f64::from(self.from) + speed * elapsed, speed);
+		}
+		let velocity = speed * remaining / PACKET_TIME;
+		(f64::from(self.to) - velocity * remaining / 2.0, velocity)
+	}
+
 	/// Closed-form spring solution, independent of the render cadence.
-	fn spring_at(&self, now: Instant) -> (f64, f64) {
+	fn spring_at(&self, now: Instant, velocity: f64) -> (f64, f64) {
 		let elapsed = now.saturating_duration_since(self.started).as_secs_f64();
 		let displacement = f64::from(self.from) - f64::from(self.to);
-		let velocity = self.wheel_velocity.unwrap();
 		let coefficient = velocity + WHEEL_FREQUENCY * displacement;
 		let decay = (-WHEEL_FREQUENCY * elapsed).exp();
 		(
@@ -133,8 +137,12 @@ impl ScrollAnimation {
 		if self.finished(now) {
 			return 0.0;
 		}
-		if self.wheel_velocity.is_some() {
-			return self.spring_at(now).1;
+		match self.curve {
+			Curve::Packet => return self.packet_at(now).1,
+			Curve::Detent { velocity } => {
+				return self.spring_at(now, velocity).1;
+			}
+			Curve::Navigation => {}
 		}
 		let remaining = 1.0
 			- now.saturating_duration_since(self.started).as_secs_f64()
@@ -147,11 +155,14 @@ impl ScrollAnimation {
 
 	/// The eased offset at `now`, clamped to the two ends.
 	pub fn offset_at(&self, now: Instant) -> f32 {
-		if self.wheel_velocity.is_some() {
+		if let Curve::Packet = self.curve {
+			return self.packet_at(now).0 as f32;
+		}
+		if let Curve::Detent { velocity } = self.curve {
 			return if self.finished(now) {
 				self.to
 			} else {
-				(f64::from(self.to) + self.spring_at(now).0) as f32
+				(f64::from(self.to) + self.spring_at(now, velocity).0) as f32
 			};
 		}
 		let elapsed = now.saturating_duration_since(self.started).as_secs_f32();
@@ -166,8 +177,8 @@ impl ScrollAnimation {
 
 	pub fn finished(&self, now: Instant) -> bool {
 		now >= self.end()
-			|| (self.wheel_velocity.is_some() && {
-				let (distance, velocity) = self.spring_at(now);
+			|| matches!(self.curve, Curve::Detent { velocity } if {
+				let (distance, velocity) = self.spring_at(now, velocity);
 				distance.abs() <= 0.01 && velocity.abs() <= 0.1
 			})
 	}
@@ -189,27 +200,6 @@ impl Default for ScrollBounds {
 	}
 }
 
-/// The momentum of a high-resolution wheel stream, in logical pixels and
-/// seconds.
-///
-/// A touchpad on Windows hands its motion to a reader that has not opted into
-/// Direct Manipulation in batches: dense packets while the hand cruises, and
-/// after any silence a flush carrying what the OS accumulated meanwhile. The
-/// stream therefore keeps a speed of its own, read from the spacing of its
-/// packets, and the page rides it across the gaps; a packet after a silence
-/// continues the stream rather than restarting it.
-#[derive(Clone, Copy, Debug)]
-struct Momentum {
-	/// Logical pixels per second, signed like the scroll offset.
-	velocity: f32,
-	/// The frame the offset was last advanced to.
-	at: Instant,
-	/// When the last packet arrived, so a quiet stream can decay faster.
-	packet: Instant,
-	/// The recent spacing of packets, in seconds, which sizes the lead.
-	gap_ema: f32,
-}
-
 /// Low-level scroll physics: offset, extent, deferred destination and animation.
 /// Native UI controls use [`crate::ScrollSurface`] to register motion automatically.
 ///
@@ -222,7 +212,7 @@ pub struct ScrollPhysics {
 	pub target: Option<f32>,
 	pub animation: Option<ScrollAnimation>,
 	bounds: ScrollBounds,
-	momentum: Option<Momentum>,
+	last_packet: Option<Instant>,
 }
 
 impl ScrollPhysics {
@@ -249,9 +239,9 @@ impl ScrollPhysics {
 	pub fn offset(&self) -> f32 {
 		self.offset.clamp(0.0, self.bounds.max)
 	}
-	/// Whether an eased step or a stream's momentum owns the displayed offset.
+	/// Whether an animation owns the displayed offset.
 	pub fn animating(&self) -> bool {
-		self.animation.is_some() || self.momentum.is_some()
+		self.animation.is_some()
 	}
 	/// Resolves a deferred destination against the stored extent.
 	pub fn resolve(&mut self) {
@@ -271,9 +261,7 @@ impl ScrollPhysics {
 	/// Stops motion at the current offset. Cancelling a discrete animation clears
 	/// its destination; a resting deferred request survives cancellation.
 	pub fn cancel(&mut self) {
-		if self.momentum.take().is_some() {
-			self.target = None;
-		}
+		self.last_packet = None;
 		if let Some(animation) = self.animation.take()
 			&& self.target == Some(animation.to)
 		{
@@ -306,7 +294,7 @@ impl ScrollPhysics {
 		self.resolve();
 	}
 	pub fn animate_to(&mut self, target: f32, now: Instant) {
-		self.momentum = None;
+		self.last_packet = None;
 		let target = target.max(0.0);
 		if target == self.offset {
 			self.animation = None;
@@ -320,7 +308,7 @@ impl ScrollPhysics {
 		if delta == 0.0 {
 			return;
 		}
-		if self.momentum.is_some() {
+		if self.last_packet.is_some() {
 			self.cancel();
 		}
 		let base = self.target.filter(|v| v.is_finite()).unwrap_or(self.offset);
@@ -330,20 +318,69 @@ impl ScrollPhysics {
 			now,
 		);
 	}
+	/// One wheel event, in the mode the host read from the device.
+	pub fn wheel(&mut self, delta: f32, now: Instant, mode: WheelMode) {
+		match mode {
+			WheelMode::Direct => self.by(delta),
+			WheelMode::Detent if !self.wheel_stream_alive(now) => {
+				self.wheel_by(delta, now)
+			}
+			WheelMode::Detent | WheelMode::Packet => {
+				self.coast_wheel_by(delta, now)
+			}
+		}
+	}
+
 	pub fn wheel_by(&mut self, delta: f32, now: Instant) {
 		if delta == 0.0 {
 			return;
 		}
-		let velocity = self.animation.map_or(0.0, |a| a.velocity_at(now));
 		// Sample at input time so events between frames never discard travel.
 		self.advance(now);
-		let reversing =
-			(self.target.unwrap_or(self.offset) - self.offset) * delta < 0.0;
-		let base = if reversing {
-			self.offset
+		let velocity = self.animation.map_or(0.0, |a| a.velocity_at(now));
+		let velocity = if velocity * f64::from(delta) < 0.0 {
+			0.0
 		} else {
-			self.target.filter(|v| v.is_finite()).unwrap_or(self.offset)
+			velocity
 		};
+		self.last_packet = None;
+		self.retarget_wheel(delta, |from, to| {
+			ScrollAnimation::wheel(from, to, velocity, now)
+		});
+	}
+
+	/// Reversing packets take over at the displayed position. After a long
+	/// frame stall, skip an expired animation instead of replaying it.
+	pub fn coast_wheel_by(&mut self, delta: f32, now: Instant) {
+		if delta == 0.0 {
+			return;
+		}
+		let stalled = self.last_packet.is_some_and(|at| {
+			now.saturating_duration_since(at) > Duration::from_millis(150)
+		}) && self.animation.is_some_and(|a| a.finished(now));
+		if stalled
+			|| (self.target.unwrap_or(self.offset) - self.offset) * delta < 0.0
+		{
+			self.cancel();
+		} else {
+			self.advance(now);
+		}
+		self.last_packet = Some(now);
+		self.retarget_wheel(delta, |from, to| {
+			ScrollAnimation::packet(from, to, now)
+		});
+	}
+
+	/// Accumulate only in the direction of travel and never past a known edge.
+	fn retarget_wheel(
+		&mut self,
+		delta: f32,
+		animate: impl FnOnce(f32, f32) -> ScrollAnimation,
+	) {
+		let base = self
+			.target
+			.filter(|v| v.is_finite() && (*v - self.offset) * delta >= 0.0)
+			.unwrap_or(self.offset);
 		let max = if self.bounds.complete {
 			self.bounds.max
 		} else {
@@ -354,222 +391,27 @@ impl ScrollPhysics {
 		if self.animation.is_some() && self.target == Some(target) {
 			return;
 		}
-		self.animate_to(target, now);
-		if self.animation.is_some() {
-			let velocity = if reversing || velocity * f64::from(delta) < 0.0 {
-				0.0
-			} else {
-				velocity
-			};
-			self.animation = Some(ScrollAnimation::wheel(
-				self.offset,
-				target,
-				velocity,
-				now,
-			));
-		}
+		self.target = (target != self.offset).then_some(target);
+		self.animation = self.target.map(|to| animate(self.offset, to));
 	}
-	/// One wheel event, in the mode the host read from the device.
-	pub fn wheel(&mut self, delta: f32, now: Instant, mode: WheelMode) {
-		let mode = match mode {
-			WheelMode::Detent if self.wheel_stream_alive(now) => {
-				WheelMode::Packet
-			}
-			mode => mode,
-		};
-		match mode {
-			WheelMode::Detent => self.wheel_by(delta, now),
-			WheelMode::Packet => self.coast_wheel_by(delta, now),
-			WheelMode::Direct => self.by(delta),
-		}
-	}
-	/// A wheel travel from a high-resolution device, which Windows delivers in
-	/// batches rather than as a stream.
-	///
-	/// The packet is distance the hand has already travelled, so the page takes
-	/// its speed from how long the packet took to arrive and keeps it for the
-	/// packets still to come. A packet that follows a silence continues the
-	/// stream: the accounting restarts from the displayed offset, the decaying
-	/// speed is bridged across the silence, and the silence's own distance
-	/// names the fastest speed the hand can be believed to have had. Only a
-	/// packet against the stream's own speed is a new gesture: the speed it
-	/// reverses is spent, and its own rate, not a blend with what it undoes,
-	/// moves the page. Nothing here changes a wheel that reports whole detents
-	/// on its own: those keep the eased step in `wheel_by`.
-	pub fn coast_wheel_by(&mut self, delta: f32, now: Instant) {
-		if delta == 0.0 {
-			return;
-		}
-		let gap = self.momentum.as_ref().map(|momentum| {
-			now.saturating_duration_since(momentum.packet).as_secs_f32()
-		});
-		let reversing = self.momentum.as_ref().is_some_and(|momentum| {
-			let direction = if momentum.velocity == 0.0 {
-				self.target.unwrap_or(self.offset) - self.offset
-			} else {
-				momentum.velocity
-			};
-			delta * direction < 0.0
-		});
-		// A reversal starts from the displayed offset, dropping both the
-		// stream's speed and the target its earlier packets left behind. A
-		// pause drops the target too — new input is followed from where the
-		// page is — but keeps the decaying speed, which bridges the silences
-		// a batchy stream leaves between its bursts.
-		if self.momentum.is_some() && reversing {
-			self.cancel();
-		} else if let Some(gap) = gap.filter(|gap| *gap > PACKET_GAP) {
-			self.target = None;
-			if let Some(momentum) = self.momentum.as_mut() {
-				// Spend unrendered quiet time before bridging the speed. New
-				// travel starts at its arrival, not at the preceding frame.
-				let dt =
-					now.saturating_duration_since(momentum.at).as_secs_f32();
-				momentum.velocity *= (-dt / QUIET_DECAY).exp();
-				momentum.at = now;
-				// The silence's own distance is the fastest the hand can be
-				// believed to have gone, and nothing more.
-				let average = (delta / gap).abs();
-				momentum.velocity = momentum.velocity.clamp(-average, average);
-			}
-		}
-		// The stream owns the displayed offset; an eased step in flight is
-		// distance the packets have already accounted for.
-		self.animation = None;
-		let base = self
-			.target
-			.filter(|value| value.is_finite())
-			.unwrap_or(self.offset);
-		self.target = Some((base + delta).max(0.0));
-		let momentum = self.momentum.get_or_insert(Momentum {
-			velocity: 0.0,
-			at: now,
-			packet: now,
-			// A stream that has just begun has one packet's spacing and
-			// nothing larger; the lead grows only if the packets space out.
-			gap_ema: LEAD_MIN,
-		});
-		// Only nearby packets supply a rate — though no faster than the
-		// reader is willing to chase, for the OS hands a flush over as a
-		// dense burst of large packets whose distance-over-gap names speeds
-		// no finger ever reached.
-		if let Some(gap) = gap.filter(|gap| *gap <= PACKET_GAP) {
-			let rate =
-				(delta / gap.max(PACKET_MIN)).clamp(-CHASE_MAX, CHASE_MAX);
-			let weight = 1.0 - (-gap / PACKET_BLEND).exp();
-			momentum.velocity += (rate - momentum.velocity) * weight;
-		}
-		if let Some(gap) = gap {
-			momentum.gap_ema += (gap.min(LEAD_MAX) - momentum.gap_ema) * 0.3;
-		}
-		momentum.packet = now;
-	}
-	/// Advances a high-resolution stream's momentum.
-	///
-	/// While packets arrive, the page runs at the stream's speed and may lead
-	/// them by the distance that speed predicts over their own spacing. Once
-	/// they go quiet the lead is lifted and the speed dies at the faster quiet
-	/// rate, so a hand that halts on the pad stills the page within a beat
-	/// while a lift's flush, arriving later, finds speed left to continue.
-	/// Returns whether another frame is due.
-	fn advance_momentum(&mut self, now: Instant) -> bool {
-		let Some(momentum) = self.momentum.as_mut() else {
-			return false;
-		};
-		let dt = now.saturating_duration_since(momentum.at).as_secs_f32();
-		momentum.at = now;
-		let quiet =
-			now.saturating_duration_since(momentum.packet).as_secs_f32()
-				> QUIET;
-		let received = self
-			.target
-			.filter(|value| value.is_finite())
-			.unwrap_or(self.offset);
-		let owed = received - self.offset;
-		let forward = if momentum.velocity == 0.0 {
-			owed >= 0.0
-		} else {
-			momentum.velocity > 0.0
-		};
-		// Only a debt still to pay sets a speed; distance the page has already
-		// run past is settled by the packets arriving, never by reversing.
-		let debt = if forward {
-			owed.max(0.0)
-		} else {
-			owed.min(0.0)
-		};
-		let chase = (debt / COAST).clamp(-CHASE_MAX, CHASE_MAX);
-		let used = if forward {
-			momentum.velocity.max(chase)
-		} else {
-			momentum.velocity.min(chase)
-		};
-		// A quiet stream has nothing left to lead; its page travels on speed
-		// alone, either way the debt or the momentum points, bounded by a
-		// tail of the scale the speed decays over — so a stalled frame
-		// cannot fling the page past the packets by seconds of chase. A
-		// live one is bounded by the lead its own packet spacing pays.
-		let (low, high) = if quiet {
-			let limit = received + momentum.velocity * QUIET_DECAY;
-			if forward {
-				(self.offset, limit.max(self.offset))
-			} else {
-				(limit.min(self.offset), self.offset)
-			}
-		} else {
-			let lead = (momentum.gap_ema * LEAD_GAP).clamp(LEAD_MIN, LEAD_MAX);
-			let limit = received + momentum.velocity * lead;
-			if forward {
-				(self.offset, limit.max(self.offset))
-			} else {
-				(limit.min(self.offset), self.offset)
-			}
-		};
-		self.offset = (self.offset + used * dt)
-			.clamp(low, high)
-			.clamp(0.0, self.bounds.max);
-		let decay = if quiet { QUIET_DECAY } else { COAST };
-		momentum.velocity *= (-dt / decay).exp();
-		// Spent once the speed has died with nothing still owed in the
-		// direction of travel — the lead and the quiet tail the packets never
-		// paid are the momentum's own, and they stay where they put the page.
-		// The chase alone keeps a stream alive until the page has caught up,
-		// and a page pinned at the bound the packets ran past while the
-		// layout was growing is spent as well.
-		let settled = debt == 0.0
-			|| (self.offset - received).abs() < 0.5
-			|| (forward && self.offset >= self.bounds.max);
-		if momentum.velocity.abs() <= 4.0 && settled {
-			self.target = None;
-			self.momentum = None;
-			return false;
-		}
-		true
-	}
-	/// Whether a wheel packet stream is live enough that a whole-detent event
-	/// belongs to it: the OS rounds a fractional stream's odd packets to whole
-	/// lines mid-gesture, and easing one of those from a standstill would kill
-	/// the stream's momentum.
+
+	/// Classification survives a short pause without scheduling idle frames.
 	pub fn wheel_stream_alive(&self, now: Instant) -> bool {
-		self.momentum.as_ref().is_some_and(|momentum| {
-			now.saturating_duration_since(momentum.packet).as_secs_f32()
-				<= STREAM_WINDOW
+		self.last_packet.is_some_and(|at| {
+			now.saturating_duration_since(at) <= STREAM_WINDOW
 		})
 	}
 	pub fn advance(&mut self, now: Instant) -> bool {
-		if self.momentum.is_some() {
-			return self.advance_momentum(now);
-		}
 		let Some(animation) = self.animation else {
 			return false;
 		};
 		self.offset = animation.offset_at(now).clamp(0.0, self.bounds.max);
 		let at_end = self.bounds.complete
 			&& animation.to >= self.bounds.max - 0.5
-			&& if animation.wheel_velocity.is_some() {
-				self.offset >= self.bounds.max
-			} else {
+			&& if matches!(animation.curve, Curve::Navigation) {
 				self.offset >= self.bounds.max - 0.5
+			} else {
+				self.offset >= self.bounds.max
 			};
 		if !animation.finished(now) && !at_end {
 			return true;
@@ -579,10 +421,8 @@ impl ScrollPhysics {
 		false
 	}
 	pub fn deadline(&self, now: Instant) -> Option<Instant> {
-		if let Some(animation) = &self.animation {
-			return Some((now + SCROLL_FRAME).min(animation.end()));
-		}
-		self.momentum.is_some().then_some(now + SCROLL_FRAME)
+		self.animation
+			.map(|animation| (now + SCROLL_FRAME).min(animation.end()))
 	}
 }
 

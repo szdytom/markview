@@ -399,8 +399,7 @@ struct App<P = EventProxy> {
 	ui: TextShaper,
 	preferences: preferences::Preferences,
 	settings_resources: settings_load::Resources,
-	/// What one wheel notch travels on this desktop, read once at startup:
-	/// nothing reports the desktop setting changing afterwards.
+	/// System scroll distances, refreshed when the window gains focus.
 	wheel_notch: markview_platform::WheelNotch,
 	/// The window's Direct Manipulation viewport, when the desktop and the
 	/// initialization both offered one; `None` keeps the wheel paths.

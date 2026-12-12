@@ -65,6 +65,8 @@ pub fn window_attributes(
 			.with_visible(false)
 			.with_platform_attributes(Box::new(
 				WindowAttributesWindows::default()
+					// `wheel_notch` already accounts for the system speed on each axis.
+					.with_use_system_scroll_speed(false)
 					.with_undecorated_shadow(true)
 					.with_corner_preference(CornerPreference::Round)
 					.with_taskbar_icon(crate::icon::window_icon()),

@@ -186,9 +186,8 @@ fn axis(action: SystemParametersInfoAction) -> WheelAmount {
 			0,
 		)
 	};
-	// A failed call and "no scrolling" both read as the default: freezing the
-	// wheel silently is worse than ignoring an option nobody sets.
-	if ok == 0 || value == 0 {
+	// Zero disables scrolling on this axis.
+	if ok == 0 {
 		return WheelAmount::Lines(DEFAULT_WHEEL_LINES);
 	}
 	match value {

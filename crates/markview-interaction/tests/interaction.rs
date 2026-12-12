@@ -339,406 +339,115 @@ fn gesture_inertia_and_selection_edges_stop() {
 }
 
 #[test]
-fn wheel_packet_stream_rides_across_gaps_and_settles() {
+fn fractional_wheel_tracks_input_and_stops_at_the_reported_distance() {
 	let start = Instant::now();
-	let bounds = ScrollBounds {
-		max: 4000.0,
-		complete: true,
-	};
-	let mut scroll = ScrollState::default();
-	// A fast two-finger scroll: packets 40 ms apart, with the frame loop
-	// running between them as the event loop would.
-	let mut at = start;
-	for _ in 0..5 {
-		at += Duration::from_millis(40);
-		scroll.coast_wheel_by(120.0, at);
-		for step in 1..=4 {
-			scroll.advance(at + Duration::from_millis(step * 8), bounds);
+	for interval in [8, 16, 33] {
+		let mut scroll = ScrollPhysics::default();
+		scroll.set_max(4000.0);
+		// Twelve fractional packets total one three-line notch.
+		let mut previous = 0.0;
+		for ms in 0..=160 {
+			let now = start + Duration::from_millis(ms);
+			if ms < 96 && ms % 8 == 0 {
+				scroll.wheel(10.5, now, WheelMode::Packet);
+			}
+			if ms % interval == 0 {
+				scroll.advance(now);
+				let received = ((ms / 8 + 1).min(12) as f32) * 10.5;
+				assert!((previous..=received).contains(&scroll.offset));
+				previous = scroll.offset;
+			}
 		}
+		assert!(!scroll.advance(start + Duration::from_millis(160)));
+		assert_eq!(scroll.offset, 126.0);
+		assert_eq!(scroll.target, None);
 	}
-	// The stream keeps a speed of its own, so the page has ridden well past
-	// where easing each packet from a standstill would have left it.
-	assert!(
-		scroll.offset > 300.0,
-		"the page should ride the stream, at {}",
-		scroll.offset
-	);
-	assert_eq!(scroll.target, Some(600.0));
-	// The packets stop and the stream goes quiet: the lead is lifted and the
-	// speed dies at the faster quiet rate, so the page settles within a beat,
-	// keeping only the lead and the tail it travelled — never a long coast.
-	let mut frame = at;
-	for _ in 0..150 {
-		frame += Duration::from_millis(8);
-		if !scroll.advance(frame, bounds) {
-			break;
-		}
-	}
-	assert!(
-		!scroll.animating(),
-		"the quiet stream should settle, at {}",
-		scroll.offset
-	);
-	assert!(
-		scroll.offset > 600.0 && scroll.offset < 900.0,
-		"the page rests near the packets, at {}",
-		scroll.offset
-	);
-	assert_eq!(scroll.target, None);
-	// What settled stays put.
-	let rested = scroll.offset;
-	for _ in 0..50 {
-		frame += Duration::from_millis(8);
-		scroll.advance(frame, bounds);
-	}
-	assert_eq!(scroll.offset, rested);
 }
 
 #[test]
-fn a_quiet_wheel_stream_stops_with_the_hand() {
+fn a_single_fractional_notch_responds_on_the_first_frame() {
 	let start = Instant::now();
-	let bounds = ScrollBounds {
-		max: 20000.0,
-		complete: true,
-	};
-	let mut scroll = ScrollState::default();
-	// A two-finger scroll rides the stream, and then the hand rests on the
-	// pad without lifting: the packets stop, and nothing announces the stop.
-	let mut at = start;
-	for _ in 0..8 {
-		at += Duration::from_millis(40);
-		scroll.coast_wheel_by(120.0, at);
-		for step in 1..=4 {
-			scroll.advance(at + Duration::from_millis(step * 8), bounds);
-		}
-	}
-	// The speed the stream was carrying is still high, so only the quiet decay
-	// can still the page — and at its faster rate the page must look stopped
-	// within a beat instead of riding the old quarter-second coast.
-	let mut frame = at;
-	for _ in 0..150 {
-		frame += Duration::from_millis(8);
-		if !scroll.advance(frame, bounds) {
-			break;
-		}
-	}
-	assert!(
-		!scroll.animating(),
-		"the page should have settled, at {}",
-		scroll.offset
-	);
-	assert!(
-		(scroll.offset - 960.0).abs() < 1.0,
-		"the page rests at the packets' distance, at {}",
-		scroll.offset
-	);
-	assert_eq!(scroll.target, None);
-	// What stopped stays stopped.
-	let rested = scroll.offset;
-	for _ in 0..50 {
-		frame += Duration::from_millis(8);
-		scroll.advance(frame, bounds);
-	}
-	assert_eq!(scroll.offset, rested);
+	let mut scroll = ScrollPhysics::default();
+	scroll.set_max(4000.0);
+	scroll.wheel(31.5, start, WheelMode::Packet);
+	assert!(scroll.advance(start + Duration::from_millis(16)));
+	assert!((12.0..31.5).contains(&scroll.offset));
+	assert!(!scroll.advance(start + Duration::from_millis(80)));
+	assert_eq!(scroll.offset, 31.5);
 }
 
 #[test]
-fn a_flush_after_a_silence_continues_the_stream() {
-	let start = Instant::now();
-	let bounds = ScrollBounds {
-		max: 20000.0,
-		complete: true,
-	};
-	let mut scroll = ScrollState::default();
-	// A batchy touchpad hands one batch of motion over, then falls silent,
-	// then flushes what it accumulated in the silence — same direction, one
-	// large packet, a third of a second later. The stream must continue
-	// through the boundary: no dead stop, no restart from a standstill.
-	let at = start + Duration::from_millis(16);
-	for step in 0..3 {
-		scroll.coast_wheel_by(80.0, at + Duration::from_millis(step * 8));
+fn repeated_flicks_settle_between_batches_and_adopt_rounded_packets() {
+	let mut at = Instant::now();
+	let mut scroll = ScrollPhysics::default();
+	scroll.set_max(4000.0);
+	for burst in 1..=3 {
+		scroll.wheel(60.0, at, WheelMode::Packet);
+		scroll.wheel(120.0, at + Duration::from_millis(8), WheelMode::Detent);
+		scroll.wheel(60.0, at + Duration::from_millis(16), WheelMode::Packet);
+		assert!(!scroll.advance(at + Duration::from_millis(100)));
+		assert_eq!(scroll.offset, 240.0 * burst as f32);
+		assert_eq!(scroll.deadline(at + Duration::from_millis(100)), None);
+		at += Duration::from_millis(350);
 	}
-	for step in 1..=4 {
-		scroll.advance(at + Duration::from_millis(24 + step * 8), bounds);
-	}
-	let before_flush = scroll.offset;
-	// The silence: frames run while nothing arrives, the speed decays but the
-	// stream stays alive.
-	let mut frame = at + Duration::from_millis(56);
-	while frame < at + Duration::from_millis(376) {
-		assert!(
-			scroll.advance(frame, bounds),
-			"the stream died in the silence at {frame:?}"
-		);
-		frame += Duration::from_millis(8);
-	}
-	// The flush: distance the hand travelled during the silence. The stream
-	// takes it as a continuation — the page glides through it from where it
-	// is, and the silence's own average caps the speed it is believed to
-	// have had.
-	scroll.coast_wheel_by(400.0, at + Duration::from_millis(376));
-	let mut frame = at + Duration::from_millis(376);
-	// The flush distance arrives, plus only the bridged speed's small tail.
-	for _ in 0..400 {
-		frame += Duration::from_millis(8);
-		if !scroll.advance(frame, bounds) {
-			break;
-		}
-	}
-	assert!(!scroll.animating());
-	assert!(
-		scroll.offset > before_flush + 400.0
-			&& scroll.offset < before_flush + 260.0 + 400.0,
-		"the flush should land as a glide past {}, at {}",
-		before_flush + 400.0,
-		scroll.offset
-	);
-	assert_eq!(scroll.target, None);
+	assert!(scroll.wheel_stream_alive(at));
+	scroll.wheel(120.0, at, WheelMode::Detent);
+	assert!(!scroll.advance(at + Duration::from_millis(80)));
+	assert_eq!(scroll.offset, 840.0);
+	at += Duration::from_millis(600);
+	assert!(!scroll.wheel_stream_alive(at));
+	scroll.wheel(120.0, at, WheelMode::Detent);
+	assert!(scroll.advance(at + Duration::from_millis(80)));
 }
 
 #[test]
-fn a_late_flush_keeps_a_sane_speed() {
+fn late_and_bursty_wheel_batches_glide_at_a_bounded_speed() {
 	let start = Instant::now();
-	let bounds = ScrollBounds {
-		max: 40000.0,
-		complete: true,
-	};
-	let mut scroll = ScrollState::default();
-	// A fast swipe, then the hand lifts and the OS holds the inertia back.
-	let mut at = start;
-	for _ in 0..8 {
-		at += Duration::from_millis(40);
-		scroll.coast_wheel_by(120.0, at);
-		for step in 1..=4 {
-			scroll.advance(at + Duration::from_millis(step * 8), bounds);
-		}
-	}
-	// The silence: the stream decays while nothing arrives.
-	let mut frame = at;
-	for _ in 0..37 {
-		frame += Duration::from_millis(8);
-		scroll.advance(frame, bounds);
-	}
-	// The flush: detents of accumulated motion, a third of a second late.
-	// Its `distance / gap` would name a speed no hand ever moved at; the
-	// stream keeps the speed it decayed to, and the capped chase pays the
-	// distance as a glide.
-	let before_flush = scroll.offset;
-	scroll.coast_wheel_by(5000.0, at + Duration::from_millis(300));
-	let mut frame = at + Duration::from_millis(300);
-	let mut last = scroll.offset;
-	for _ in 0..12 {
-		frame += Duration::from_millis(8);
-		scroll.advance(frame, bounds);
-		// The first frame after the flush spans the silence's last step too,
-		// so it may carry twelve milliseconds of the capped chase; a snapped
-		// speed would carry far more.
-		assert!(
-			scroll.offset - last <= 8000.0 * 0.0125,
-			"the flush lurched {} px in one frame",
-			scroll.offset - last
-		);
-		last = scroll.offset;
-	}
-	// The flush's distance arrives from where the page was, with only the
-	// bridged speed's small tail past it.
-	for _ in 0..600 {
-		frame += Duration::from_millis(8);
-		if !scroll.advance(frame, bounds) {
-			break;
-		}
-	}
-	assert!(!scroll.animating());
-	assert!(
-		scroll.offset > before_flush + 5000.0 - 1.0
-			&& scroll.offset < before_flush + 5100.0,
-		"the flush should land as a glide at {}, at {}",
-		before_flush + 5000.0,
-		scroll.offset
-	);
-	assert_eq!(scroll.target, None);
-}
-
-#[test]
-fn a_flush_burst_does_not_claim_impossible_speeds() {
-	let start = Instant::now();
-	let bounds = ScrollBounds {
-		max: 40000.0,
-		complete: true,
-	};
-	let mut scroll = ScrollState::default();
-	// The OS hands a flush over as a dense burst of large packets: hundreds
-	// of pixels each, stream cadence. Each packet's distance over its own
-	// gap names tens of thousands of pixels per second — a speed no finger
-	// reached — so the stream believes the hand no faster than it chases.
-	scroll.coast_wheel_by(120.0, start + Duration::from_millis(20));
-	let mut frame = start + Duration::from_millis(24);
-	let mut last = 0.0;
-	for step in 1..=12 {
-		scroll.coast_wheel_by(
-			300.0,
-			start + Duration::from_millis(20 + step * 8),
-		);
-		for tick in 0..1 {
-			frame = start + Duration::from_millis(24 + step * 8 + tick * 8);
-			scroll.advance(frame, bounds);
-			assert!(
-				scroll.offset - last <= 8000.0 * 0.0085,
-				"the burst carried the page {} px in one frame",
-				scroll.offset - last
-			);
+	for (count, delta) in [(1, 5000.0), (12, 300.0)] {
+		let mut scroll = ScrollPhysics::default();
+		scroll.set_max(20000.0);
+		scroll.wheel(120.0, start, WheelMode::Packet);
+		let arrival = start + Duration::from_millis(300);
+		assert!(!scroll.advance(arrival));
+		let mut last = 120.0;
+		for frame in 0..=100 {
+			let now = arrival + Duration::from_millis(frame * 8);
+			if frame < count {
+				scroll.wheel(delta, now, WheelMode::Packet);
+			}
+			scroll.advance(now);
+			assert!((0.0..=64.01).contains(&(scroll.offset - last)));
 			last = scroll.offset;
 		}
+		assert!(!scroll.animating());
+		assert_eq!(scroll.offset, 120.0 + count as f32 * delta);
+		assert_eq!(scroll.target, None);
 	}
-	// The burst's whole distance still arrives, as a bounded glide.
-	for _ in 0..600 {
-		frame += Duration::from_millis(8);
-		if !scroll.advance(frame, bounds) {
-			break;
-		}
-	}
+}
+
+#[test]
+fn packets_do_not_build_up_at_the_edge_or_inherit_an_opposing_detent() {
+	let start = Instant::now();
+	let mut scroll = ScrollPhysics::default();
+	scroll.set_max(100.0);
+	scroll.wheel(120.0, start, WheelMode::Packet);
+	let end = scroll.animation.unwrap().end();
+	scroll.wheel(120.0, start + Duration::from_millis(16), WheelMode::Packet);
+	assert_eq!(scroll.animation.unwrap().end(), end);
+	assert!(!scroll.advance(end));
+	assert_eq!(scroll.offset, 100.0);
+	scroll.wheel(30.0, end, WheelMode::Packet);
 	assert!(!scroll.animating());
-	assert!(
-		(scroll.offset - 3720.0).abs() < 1.0,
-		"the burst distance should arrive, at {}",
-		scroll.offset
-	);
-	assert_eq!(scroll.target, None);
-}
-
-#[test]
-fn repeated_flicks_chain_without_stopping() {
-	let start = Instant::now();
-	let bounds = ScrollBounds {
-		max: 20000.0,
-		complete: true,
-	};
-	let mut scroll = ScrollState::default();
-	// Same-direction flicks, each a short burst, a third of a second apart:
-	// the gaps inside the series are batch gaps, not gesture boundaries. The
-	// stream must run through them all — decaying in each gap, continuing
-	// with the next burst — without a dead stop in between.
-	let mut at = start;
-	for _ in 0..3 {
-		at += Duration::from_millis(350);
-		for step in 0..3 {
-			scroll.coast_wheel_by(120.0, at + Duration::from_millis(step * 8));
-		}
-		let mut frame = at;
-		for _ in 0..44 {
-			frame += Duration::from_millis(8);
-			assert!(
-				scroll.advance(frame, bounds),
-				"the stream died between flicks at {frame:?}"
-			);
-		}
-	}
-	let chained = scroll.offset;
-	// After the last flick the page settles. Each burst's accounting started
-	// from where the page was, and past the last burst the page carries only
-	// its lead and quiet tail — well under another flick's worth of travel.
-	let mut frame = at;
-	for _ in 0..300 {
-		frame += Duration::from_millis(8);
-		if !scroll.advance(frame, bounds) {
-			break;
-		}
-	}
-	assert!(!scroll.animating());
-	assert!(
-		scroll.offset > chained - 0.5 && scroll.offset < chained + 400.0,
-		"the page rests within the flicks' reach, at {}",
-		scroll.offset
-	);
-	assert!(scroll.offset >= chained - 0.5);
-	assert_eq!(scroll.target, None);
-}
-
-#[test]
-fn a_large_flush_lands_as_a_glide_not_a_jump() {
-	let start = Instant::now();
-	let bounds = ScrollBounds {
-		max: 20000.0,
-		complete: true,
-	};
-	let mut scroll = ScrollState::default();
-	// One flush packet carries detents of accumulated motion; the first of a
-	// gesture is pure distance, chased without any speed of its own.
-	scroll.coast_wheel_by(5000.0, start + Duration::from_millis(16));
-	let mut frame = start + Duration::from_millis(16);
-	let mut last = 0.0;
-	for _ in 0..10 {
-		frame += Duration::from_millis(8);
-		scroll.advance(frame, bounds);
-		// The chase is capped, so no frame may teleport the page.
-		assert!(
-			scroll.offset - last <= 8000.0 * 0.0085,
-			"the page jumped {} px in one frame",
-			scroll.offset - last
-		);
-		last = scroll.offset;
-	}
-	// And the whole distance still arrives.
-	for _ in 0..400 {
-		frame += Duration::from_millis(8);
-		if !scroll.advance(frame, bounds) {
-			break;
-		}
-	}
-	assert!(!scroll.animating());
-	assert!((scroll.offset - 5000.0).abs() < 1.0);
-	assert_eq!(scroll.target, None);
-}
-
-#[test]
-fn a_whole_detent_inside_a_live_stream_stays_adopted() {
-	let start = Instant::now();
-	// The OS rounds a fractional stream's odd packets to whole detents; the
-	// stream adopts them while it is alive, and a stale one does not.
-	let mut scroll = ScrollState::default();
-	let at = start + Duration::from_millis(16);
-	scroll.coast_wheel_by(80.0, at);
-	assert!(scroll.wheel_stream_alive(at + Duration::from_millis(400)));
-	assert!(!scroll.wheel_stream_alive(at + Duration::from_millis(600)));
-}
-
-#[test]
-fn wheel_packet_after_a_pause_answers_a_reversal() {
-	let start = Instant::now();
-	let bounds = ScrollBounds {
-		max: 4000.0,
-		complete: true,
-	};
-	let mut scroll = ScrollState::default();
-	// A downward flick hands its inertia over in packets, and the page
-	// rides on after the last one.
-	let mut at = start;
-	for _ in 0..4 {
-		at += Duration::from_millis(40);
-		scroll.coast_wheel_by(120.0, at);
-		for step in 1..=4 {
-			scroll.advance(at + Duration::from_millis(step * 8), bounds);
-		}
-	}
-	let ridden = scroll.offset;
-	// After the stream has gone quiet the hand reverses. The speed the old
-	// gesture left behind is spent, so the page answers the upward packet
-	// instead of carrying on downward past it.
-	at += Duration::from_millis(200);
-	scroll.coast_wheel_by(-300.0, at);
-	let destination = (ridden - 300.0).max(0.0);
-	assert_eq!(scroll.target, Some(destination));
-	let mut frame = at;
-	for _ in 0..400 {
-		frame += Duration::from_millis(8);
-		scroll.advance(frame, bounds);
-	}
-	assert!(
-		scroll.offset < ridden,
-		"the page should have turned, at {ridden}"
-	);
-	assert!((scroll.offset - destination).abs() < 1.0);
-	assert_eq!(scroll.target, None);
+	scroll.set_max(2000.0);
+	assert_eq!(scroll.offset, 100.0);
+	let at = start + Duration::from_secs(1);
+	scroll.wheel(120.0, at, WheelMode::Detent);
+	scroll.advance(at + Duration::from_millis(16));
+	let displayed = scroll.offset;
+	scroll.wheel(-5.0, at + Duration::from_millis(20), WheelMode::Packet);
+	assert_eq!(scroll.target, Some(displayed - 5.0));
+	scroll.advance(at + Duration::from_millis(28));
+	assert!(scroll.offset < displayed);
 }
 
 #[test]
@@ -750,6 +459,7 @@ fn direct_and_eased_steps_take_over_from_a_wheel_stream() {
 	};
 	for eased in [false, true] {
 		let mut scroll = ScrollState::default();
+		scroll.fit(bounds);
 		scroll.coast_wheel_by(120.0, start);
 		scroll.coast_wheel_by(120.0, start + Duration::from_millis(40));
 		scroll.advance(start + Duration::from_millis(48), bounds);
@@ -775,6 +485,7 @@ fn cancelling_a_wheel_stream_forgets_its_target_when_layout_grows() {
 		complete: false,
 	};
 	let mut scroll = ScrollState::default();
+	scroll.fit(prefix);
 	scroll.coast_wheel_by(120.0, start);
 	scroll.coast_wheel_by(120.0, start + Duration::from_millis(40));
 	scroll.advance(start + Duration::from_millis(48), prefix);
@@ -803,6 +514,7 @@ fn a_wheel_packet_after_a_pause_follows_the_new_input() {
 	};
 	for delta in [-10.0, 10.0] {
 		let mut scroll = ScrollState::default();
+		scroll.fit(bounds);
 		for frame in 0..=45 {
 			let at = start + Duration::from_millis(frame * 8);
 			if frame <= 15 && frame % 5 == 0 {
@@ -811,10 +523,8 @@ fn a_wheel_packet_after_a_pause_follows_the_new_input() {
 			scroll.advance(at, bounds);
 		}
 		let displayed = scroll.offset;
-		// The quiet decay still leaves the stream alive this soon; the
-		// paused arrival clamps its carried speed to the silence's own
-		// average, and the page follows the fresh input from where it is.
-		assert!(displayed > 400.0 && scroll.animating());
+		assert_eq!(displayed, 480.0);
+		assert!(!scroll.animating());
 		scroll.coast_wheel_by(delta, start + Duration::from_millis(368));
 		assert_eq!(scroll.target, Some(displayed + delta));
 		for frame in 47..=300 {
@@ -822,9 +532,7 @@ fn a_wheel_packet_after_a_pause_follows_the_new_input() {
 			scroll.advance(start + Duration::from_millis(frame * 8), bounds);
 			assert!((scroll.offset - before) * delta >= 0.0);
 		}
-		// The bridged speed's lead and quiet tail carry the page a few
-		// pixels past the fresh target before it stills.
-		assert!((scroll.offset - displayed - delta).abs() < 12.0);
+		assert_eq!(scroll.offset, displayed + delta);
 		assert!(!scroll.animating());
 	}
 }
@@ -849,7 +557,7 @@ fn a_wheel_packet_after_a_frame_stall_starts_at_its_arrival() {
 			}
 			let displayed = scroll.offset;
 			// No frames run during the pause. New travel starts when its
-			// packet arrives, even if the old stream still carries speed.
+			// packet arrives, without replaying stale motion.
 			let arrival =
 				start + Duration::from_millis((packets - 1) * 40 + 240);
 			scroll.coast_wheel_by(300.0 * direction, arrival);
@@ -884,7 +592,7 @@ fn a_small_wheel_reversal_discards_unpaid_travel() {
 		complete: true,
 	};
 	for direction in [-1.0, 1.0] {
-		// Reverse both before a stream has velocity and while it is moving.
+		// Reverse both a single packet and a burst.
 		for packets in [1, 2] {
 			let mut scroll = ScrollState::default();
 			scroll.set(1000.0, bounds);
