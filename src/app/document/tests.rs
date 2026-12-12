@@ -3517,6 +3517,9 @@ fn backlinks_footer_opens_drawer_and_live_saves_update_the_active_note() {
 		h.app.folder.backlinks.count(&h.app.readers.session),
 		Some(Count::Known(2))
 	);
+	// The footer moves with the folder drawer until the slide finishes.
+	h.app
+		.advance_drawers(Instant::now() + Duration::from_secs(1));
 	let footer = h
 		.app
 		.buttons()
@@ -3532,12 +3535,11 @@ fn backlinks_footer_opens_drawer_and_live_saves_update_the_active_note() {
 		footer.rect.y + footer.rect.h / 2.0,
 	));
 	h.app.pointer_pressed();
+	assert_eq!(h.app.interaction.widgets.captured, Some(footer.id));
 	h.app.pointer_released();
 	h.app
-		.interaction
-		.overlays
-		.outline
-		.advance_animation(Instant::now() + Duration::from_secs(1));
+		.advance_drawers(Instant::now() + Duration::from_secs(1));
+	assert!(h.app.interaction.overlays.outline.open());
 	assert!(h.app.interaction.overlays.outline.backlinks());
 	h.app.action(Command::Document(DocumentCommand::OutlineTab));
 	let tab = h
