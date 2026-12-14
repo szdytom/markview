@@ -45,6 +45,6 @@ swash = "0.2.9"
 # it needs the three crates the reader pins. Same versions as the root
 # workspace; a divergence here would measure a different ratex than the app
 # ships.
-ratex-parser = "=0.1.16"
-ratex-layout = "=0.1.16"
-ratex-types = "=0.1.16"
+ratex-parser = { git = "https://github.com/szdytom/RaTeX", rev = "c3c86e2fdb921e76648486d0cd9dcac9e8911ba8" }
+ratex-layout = { git = "https://github.com/szdytom/RaTeX", rev = "c3c86e2fdb921e76648486d0cd9dcac9e8911ba8" }
+ratex-types = { git = "https://github.com/szdytom/RaTeX", rev = "c3c86e2fdb921e76648486d0cd9dcac9e8911ba8" }

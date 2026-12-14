@@ -68,6 +68,59 @@ impl TextAppearance {
 }
 
 impl TextShaper {
+	/// Match the fallback faces and baseline offsets used by both painters.
+	pub(crate) fn math_metrics(
+		&mut self,
+		ch: char,
+		size: f32,
+		appearance: &TextAppearance,
+	) -> Option<ratex_layout::FallbackGlyphMetrics> {
+		if size <= 0. {
+			return None;
+		}
+		let (draws, _, advance) = self.math_fallback(
+			ch.encode_utf8(&mut [0; 4]),
+			size,
+			0.,
+			0.,
+			appearance,
+		);
+		let mut height = 0_f64;
+		let mut depth = 0_f64;
+		let mut measured = ch.is_whitespace() && advance > 0.;
+		for draw in draws {
+			let crate::scene::Draw::Glyph(g) = draw else {
+				continue;
+			};
+			if g.id == 0 {
+				return None;
+			}
+			let (lo, hi) = match self.glyph_bounds(&g.font, &g.coords, g.id) {
+				Some((lo, hi)) => (f64::from(lo), f64::from(hi)),
+				None if ch.is_whitespace() || advance <= 0. => continue,
+				// Color layers and bitmaps can have an advance without outline bounds.
+				// RaTeX uses a shorter box for supplementary emoji in `\sqrt`.
+				None => (
+					0.,
+					match ch {
+						'\u{1f000}'..='\u{1faff}' => 0.74,
+						_ => 0.92,
+					},
+				),
+			};
+			measured = true;
+			let scale = f64::from(g.size / size);
+			let shift = f64::from(g.y / size);
+			height = height.max(hi * scale - shift);
+			depth = depth.max(shift - lo * scale);
+		}
+		measured.then_some(ratex_layout::FallbackGlyphMetrics {
+			width: f64::from(advance / size),
+			height,
+			depth,
+		})
+	}
+
 	/// Bounds are cached in em units, independent of the requested size.
 	pub(super) fn glyph_bounds(
 		&mut self,

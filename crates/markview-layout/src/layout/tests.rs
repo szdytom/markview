@@ -4992,3 +4992,51 @@ fn equation_trailing_empty_row_does_not_count() {
 		assert_eq!(reviewed_equations(&source), ["a=1(1)b(2)", "2"]);
 	}
 }
+
+#[test]
+fn formula_punctuation_uses_document_advances_and_respects_font_changes() {
+	let mut engine = LayoutEngine::new();
+	let mut opts = LayoutOptions::default();
+	for source in [r"$〖1〗①、。$", r"$$\text{〖1〗①、。}$$"] {
+		let doc = markview_commonmark::parse(source);
+		let layout = |engine: &mut LayoutEngine, opts: &LayoutOptions| {
+			let snapshot = engine.layout(&doc, opts);
+			snapshot.blocks[0]
+				.layout
+				.draws
+				.iter()
+				.find_map(|d| match d {
+					Draw::Math { math, .. } => Some(math.clone()),
+					_ => None,
+				})
+				.unwrap()
+		};
+		let formula = layout(&mut engine, &opts);
+		let glyphs: Vec<_> = formula
+			.display
+			.items
+			.iter()
+			.filter_map(|item| match item {
+				ratex_types::DisplayItem::GlyphPath { font, x, .. } => {
+					Some((font.as_str(), *x))
+				}
+				_ => None,
+			})
+			.collect();
+		assert_eq!(glyphs.len(), 6);
+		for (i, (font, x)) in glyphs.iter().enumerate() {
+			assert_eq!(
+				*font,
+				if i == 1 {
+					"Main-Regular"
+				} else {
+					"CJK-Regular"
+				}
+			);
+			let expected = if i <= 1 { i as f64 } else { i as f64 - 0.5 };
+			assert!((x - expected).abs() < 1e-5, "{glyphs:?}");
+		}
+		opts.fonts.revision += 1;
+		assert!(!Arc::ptr_eq(&formula, &layout(&mut engine, &opts)));
+	}
+}

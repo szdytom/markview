@@ -778,6 +778,25 @@ impl Stylesheet {
 		if self.has_child_rules() {
 			s.push_str("child-positions");
 		}
+		// Include the default text face even when no rule declares a font.
+		let defaults = TextAppearance::default();
+		let families = defaults
+			.font
+			.iter()
+			.chain(
+				self.rules
+					.values()
+					.flat_map(|rule| rule.font.iter().flatten()),
+			)
+			.map(|font| &font.family)
+			.collect::<std::collections::BTreeSet<_>>();
+		for family in families {
+			if let Some(def) = self.fontdefs.get(family) {
+				s.push_str(&format!("{def:?}"));
+			} else if self.has_fontdef_variant(family) {
+				s.push_str(&format!("unselected:{family:?}"));
+			}
+		}
 		for (conditions, rule) in &self.rules {
 			if !rule.layout_relevant() {
 				continue;

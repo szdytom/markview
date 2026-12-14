@@ -19,6 +19,7 @@ hypher.workspace = true
 icu_properties.workspace = true
 icu_segmenter.workspace = true
 parley.workspace = true
+ratex-font.workspace = true
 ratex-layout.workspace = true
 ratex-lexer.workspace = true
 ratex-parser.workspace = true

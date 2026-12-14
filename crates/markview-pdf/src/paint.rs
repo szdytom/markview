@@ -27,7 +27,7 @@ use krilla::{
 };
 use markview_layout::{
 	layout::{BlockLayout, Draw, LayoutSnapshot, Paint, PlacedBlock},
-	math::MathBox,
+	math::{MathBox, katex_glyph},
 	paginate::{
 		FurnitureText, PT_PER_PX, PageGeometry, PageItem, Pagination,
 		page_furniture,
@@ -39,7 +39,6 @@ use markview_layout::{
 use parley::FontData;
 use ratex_types::{Color as MathColor, DisplayItem, PathCommand};
 use std::{collections::HashMap, ops::Range, sync::Arc};
-use swash::FontRef;
 
 /// Quarter-circle handle length for a rounded rectangle.
 const KAPPA: f32 = 0.552_284_8;
@@ -936,22 +935,23 @@ impl Painter<'_> {
 					color,
 				} => {
 					let (color, alpha) = self.math_color(*color, paint);
-					let character = ratex_font::FontId::parse(font)
-						.map_or_else(
-							|| char::from_u32(*char_code).unwrap_or('\u{fffd}'),
-							|id| {
-								ratex_font::katex_ttf_glyph_char(id, *char_code)
-							},
-						);
 					let glyph_size = frame.size(size * *scale as f32);
 					let point = Point::from_xy(
 						frame.x(x + *gx as f32 * size),
 						frame.y(y + *gy as f32 * size),
 					);
-					// A CJK or emoji character inside a formula names a face
-					// the KaTeX bundle does not hold; the document's own fonts
-					// draw it, exactly as the GPU painter falls back.
-					let Some(math_font) = self.math_font(font).cloned() else {
+					let Some((math_font, id)) =
+						self.math_font(font).and_then(|face| {
+							let id = katex_glyph(
+								font,
+								*char_code,
+								face.data.data.data(),
+							)?;
+							Some((face.clone(), id))
+						})
+					else {
+						let character = char::from_u32(*char_code)
+							.unwrap_or(char::REPLACEMENT_CHARACTER);
 						self.flush_math_run(surface, &mut run);
 						self.math_fallback(
 							surface,
@@ -964,16 +964,6 @@ impl Painter<'_> {
 						);
 						continue;
 					};
-					let Some(id) =
-						FontRef::from_index(math_font.data.data.data(), 0).map(
-							|reference| reference.charmap().map(character),
-						)
-					else {
-						continue;
-					};
-					if id == 0 {
-						continue;
-					}
 					if run.push(
 						font,
 						glyph_size,

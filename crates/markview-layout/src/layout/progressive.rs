@@ -245,6 +245,7 @@ impl LayoutEngine {
 				))
 			})
 			.unwrap_or_default();
+		self.math.set_style_key(style_key);
 		let opening =
 			pad[0] + body.space_before.unwrap_or(0.) * options.font_size;
 		let box_template = Draw::Box {

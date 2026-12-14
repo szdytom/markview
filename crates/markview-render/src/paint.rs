@@ -3,12 +3,12 @@ mod proptests;
 
 use crate::{Renderer, Theme, View, intersect, raster::GlyphOrigin};
 use markview_layout::{
+	math::katex_glyph,
 	scene::{Draw, Glyph, Paint, Rect},
 	shaping::TextShaper,
 };
 use ratex_types::DisplayItem;
 use std::sync::Arc;
-use swash::FontRef;
 
 /// Puts an image's edges on the device pixel grid. A raster decodes at the
 /// rounded display size, so a fractional position or width would make the
@@ -417,28 +417,30 @@ impl Renderer {
 						} => {
 							let color =
 								self.math_color(*color, view.theme, *paint);
-							if let Some(data) = self.raster.math_font(font) {
-								let ch = ratex_font::FontId::parse(font)
-									.map_or_else(
-										|| {
-											char::from_u32(*char_code)
-												.unwrap_or('\u{fffd}')
+							if let Some(data) = self.raster.math_font(font)
+								&& let Some(id) = katex_glyph(
+									font,
+									*char_code,
+									data.data.data(),
+								) {
+								let g = Glyph {
+									style: Arc::new(
+										markview_layout::scene::GlyphStyle {
+											font: data,
+											coords: Arc::from([]),
+											size: size * *scale as f32,
+											synthetic_italic: false,
+											synthetic_bold: false,
+											paint: Paint::Text,
 										},
-										|id| {
-											ratex_font::katex_ttf_glyph_char(
-												id, *char_code,
-											)
-										},
-									);
-								if let Some(font) =
-									FontRef::from_index(data.data.data(), 0)
-								{
-									let id = font.charmap().map(ch);
-									let g = Glyph { style: std::sync::Arc::new(markview_layout::scene::GlyphStyle { font: data, coords: Arc::from([]), size: size * *scale as f32, synthetic_italic: false, synthetic_bold: false, paint: Paint::Text }), id, x: x + *gx as f32 * size, y: y + *gy as f32 * size, };
-									self.glyph_quad(
-										&g, 0.0, 0.0, color, clip, view,
-									);
-								}
+									),
+									id,
+									x: x + *gx as f32 * size,
+									y: y + *gy as f32 * size,
+								};
+								self.glyph_quad(
+									&g, 0.0, 0.0, color, clip, view,
+								);
 							} else {
 								let ch = char::from_u32(*char_code)
 									.unwrap_or('\u{fffd}')

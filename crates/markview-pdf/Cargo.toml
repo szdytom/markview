@@ -18,7 +18,6 @@ usvg = { version = "0.47", default-features = false }
 skrifa.workspace = true
 swash.workspace = true
 parley.workspace = true
-ratex-font.workspace = true
 ratex-katex-fonts.workspace = true
 ratex-types.workspace = true
 anyhow.workspace = true

@@ -1575,3 +1575,12 @@ fn documents_without_headings_have_no_bookmarks() {
 		export("Plain text\n\n[Link](https://example.com)", print(), true);
 	assert!(exported.pdf.catalog().unwrap().get(b"Outlines").is_err());
 }
+
+#[test]
+fn formula_punctuation_is_selectable_in_pdf() {
+	let exported = export(r"$$〖1〗\text{①、。}$$", print(), true);
+	let text = exported.pdf.extract_text(&[1]).unwrap();
+	let symbols: String =
+		text.chars().filter(|&c| "〖〗①、。".contains(c)).collect();
+	assert_eq!(symbols, "〖〗①、。", "{text:?}");
+}

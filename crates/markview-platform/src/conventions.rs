@@ -68,3 +68,7 @@ pub fn ua_os_comment() -> &'static str {
 		"X11; Linux x86_64"
 	}
 }
+/// `ratex-svg` requests double-resolution emoji strikes on macOS.
+pub const fn svg_emoji_strike_scale() -> f32 {
+	if cfg!(target_os = "macos") { 2. } else { 1. }
+}

@@ -539,3 +539,323 @@ fn preview_scene_composes_above_the_frame_only_in_its_rect()
 	assert_eq!(plain, renderer.read_pixels(&target)?.rgba);
 	Ok(())
 }
+
+fn render_formula(
+	source: &str,
+	options: &LayoutOptions,
+) -> anyhow::Result<(
+	markview_layout::scene::LayoutSnapshot,
+	markview_render::Readback,
+)> {
+	let mut renderer = pollster::block_on(Renderer::new(None))?;
+	renderer.set_fonts(options.fonts.clone());
+	renderer.set_stylesheet(options.stylesheet.clone());
+	let snapshot = LayoutEngine::new()
+		.layout(&markview_commonmark::parse(source), options);
+	assert_eq!(snapshot.math_errors, 0);
+	let horizontal = HashMap::new();
+	let view = view(Theme::Light, 1., &horizontal);
+	let target = renderer.offscreen(view.width, view.height);
+	let submission = renderer.render(
+		&snapshot,
+		&view,
+		&[],
+		&target.create_view(&Default::default()),
+	)?;
+	renderer.wait(Some(submission))?;
+	Ok((snapshot, renderer.read_pixels(&target)?))
+}
+
+#[test]
+fn formula_punctuation_draws_ink() -> anyhow::Result<()> {
+	let face = include_bytes!(
+		"../../markview-layout/tests/fonts/NotoSansCJKsc-Regular-subset.otf"
+	);
+	let options = LayoutOptions {
+		fonts: FontConfig::from_faces(
+			0x201c,
+			vec![parley::fontique::Blob::new(Arc::new(face.as_slice()))],
+		),
+		width: 360.,
+		font_size: 36.,
+		..Default::default()
+	};
+	let (_, frame) = render_formula("$①$", &options)?;
+	let (pixels, _) = frame.rgba.as_chunks::<4>();
+	assert!(pixels.iter().filter(|&&p| p != pixels[0]).count() > 40);
+	Ok(())
+}
+
+#[test]
+fn bitmap_formula_advance() -> anyhow::Result<()> {
+	color_formula_advance(
+		'😀',
+		include_bytes!(
+			"../../markview-layout/tests/fonts/NotoColorEmoji-subset.ttf"
+		),
+		swash::scale::Source::ColorBitmap(swash::scale::StrikeWith::BestFit),
+	)
+}
+
+#[test]
+fn layered_color_formula_advance() -> anyhow::Result<()> {
+	// The fixture maps `①` to an empty base with a red COLR v0 circle and digit.
+	color_formula_advance(
+		'①',
+		include_bytes!("fonts/MarkviewColorTest.ttf"),
+		swash::scale::Source::ColorOutline(0),
+	)
+}
+
+fn color_formula_advance(
+	ch: char,
+	data: &'static [u8],
+	source: swash::scale::Source,
+) -> anyhow::Result<()> {
+	use markview_layout::{scene::Draw, shaping::TextShaper};
+	let options = LayoutOptions {
+		fonts: FontConfig::from_faces(
+			0x201ee + ch as u64,
+			vec![parley::fontique::Blob::new(Arc::new(data))],
+		),
+		width: 360.,
+		font_size: 48.,
+		..Default::default()
+	};
+	let (snapshot, frame) =
+		render_formula(&format!(r"$\verb|{ch}{ch}|$"), &options)?;
+	let formula = snapshot.blocks[0]
+		.layout
+		.draws
+		.iter()
+		.find_map(|d| match d {
+			Draw::Math { math, .. } => Some(math.clone()),
+			_ => None,
+		})
+		.unwrap();
+	let mut shaper = TextShaper::with_fonts(options.fonts.clone());
+	shaper.set_stylesheet(options.stylesheet.clone());
+	let (draws, _, advance) = shaper.math_fallback(
+		&ch.to_string(),
+		formula.size,
+		0.,
+		0.,
+		&formula.appearance,
+	);
+	let Draw::Glyph(g) = &draws[0] else { panic!() };
+	assert_ne!(g.id, 0);
+	let face = swash::FontRef::from_index(g.font.data.data(), 0).unwrap();
+	let mut context = swash::scale::ScaleContext::new();
+	let mut scaler = context.builder(face).size(g.size).build();
+	assert!(
+		scaler
+			.scale_outline(g.id)
+			.is_none_or(|o| o.points().is_empty())
+	);
+	if matches!(source, swash::scale::Source::ColorOutline(_)) {
+		assert!(!scaler.has_color_bitmaps());
+	}
+	let bitmap = swash::scale::Render::new(&[source])
+		.render(&mut scaler, g.id)
+		.unwrap();
+	let xs: Vec<_> =
+		formula
+			.display
+			.items
+			.iter()
+			.filter_map(|i| match i {
+				ratex_types::DisplayItem::GlyphPath {
+					x, char_code, ..
+				} if *char_code == ch as u32 => Some(*x as f32 * formula.size),
+				_ => None,
+			})
+			.collect();
+	assert_eq!(xs.len(), 2);
+	// Count colored columns against two single-glyph masks, allowing for edge filtering.
+	let mut cols = std::collections::BTreeSet::new();
+	for (i, p) in frame.rgba.as_chunks::<4>().0.iter().enumerate() {
+		if p[0].saturating_sub(p[2]) > 40 {
+			cols.insert(i % frame.width as usize);
+		}
+	}
+	let ink: std::collections::BTreeSet<_> = bitmap
+		.data
+		.as_chunks::<4>()
+		.0
+		.iter()
+		.enumerate()
+		.filter(|(_, p)| p[3] > 32)
+		.map(|(i, _)| i % bitmap.placement.width as usize)
+		.collect();
+	assert!(ink.len() as f32 > formula.size * 0.5);
+	assert!(cols.len() >= 2 * ink.len() - 6);
+	assert!((xs[1] - xs[0] - advance).abs() < 0.05);
+	Ok(())
+}
+
+#[test]
+fn math_spacing_follows_redefined_font_families() {
+	use markview_layout::scene::Draw;
+	let fonts = FontConfig::from_faces(
+		0x201def,
+		[
+			include_bytes!("fonts/MarkviewColorTest.ttf").as_slice(),
+			include_bytes!(
+				"../../markview-layout/tests/fonts/NotoSansCJKsc-Regular-subset.otf"
+			)
+			.as_slice(),
+		]
+		.into_iter()
+		.map(|face| parley::fontique::Blob::new(Arc::new(face)))
+		.collect(),
+	);
+	let options = |family: &str, id: &str, rule: &str| LayoutOptions {
+		fonts: fonts.clone(),
+		stylesheet: Arc::new(
+			Stylesheet::parse(&format!(
+				"format_version=4\nversion=1\n\
+				 [[fontdef]]\nid='{id}'\nlookfor=['{family}']\n{rule}"
+			))
+			.unwrap(),
+		),
+		..Default::default()
+	};
+	let doc = markview_commonmark::parse(r"$\verb|①①|$");
+	let gap = |engine: &mut LayoutEngine, opts: &LayoutOptions| {
+		let snapshot = engine.layout(&doc, opts);
+		let math = snapshot.blocks[0]
+			.layout
+			.draws
+			.iter()
+			.find_map(|d| match d {
+				Draw::Math { math, .. } => Some(math),
+				_ => None,
+			})
+			.unwrap();
+
+		let xs: Vec<_> = math
+			.display
+			.items
+			.iter()
+			.filter_map(|i| match i {
+				ratex_types::DisplayItem::GlyphPath { x, .. } => Some(*x),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(xs.len(), 2);
+		xs[1] - xs[0]
+	};
+	for (id, rule) in [
+		(
+			"numbers",
+			"[[rule]]\nwhen=['math']\nfont=[{family='numbers'}]",
+		),
+		("serif", ""),
+	] {
+		let first = options("Noto Sans CJK SC", id, rule);
+		let second = options("Markview Color Test", id, rule);
+		let expected = gap(&mut LayoutEngine::new(), &second);
+		assert!((expected - 1.25).abs() < 1e-5, "{expected}");
+		for delta in [0., 10.] {
+			let mut engine = LayoutEngine::new();
+			assert!((gap(&mut engine, &first) - 1.).abs() < 1e-5);
+			let mut changed = second.clone();
+			changed.width += delta;
+			assert_eq!(gap(&mut engine, &changed), expected, "{delta}");
+		}
+	}
+}
+
+#[test]
+fn bitmap_checkmark_under_radical() -> anyhow::Result<()> {
+	let data = include_bytes!(
+		"../../markview-layout/tests/fonts/NotoColorEmoji-subset.ttf"
+	);
+	let face = swash::FontRef::from_index(data, 0).unwrap();
+	let id = face.charmap().map('✅');
+	assert_ne!(id, 0);
+	let mut cx = swash::scale::ScaleContext::new();
+	let mut scaler = cx.builder(face).size(64.).build();
+	assert!(scaler.scale_outline(id).is_none());
+	assert!(scaler.has_color_bitmaps());
+	let options = LayoutOptions {
+		fonts: FontConfig::from_faces(
+			0x205c,
+			vec![parley::fontique::Blob::new(Arc::new(data.as_slice()))],
+		),
+		width: 360.,
+		font_size: 64.,
+		..Default::default()
+	};
+	let (_, frame) = render_formula(r"$\sqrt{✅}$", &options)?;
+	assert_radical_gap(&frame, |p| p[1].saturating_sub(p[0]) > 40);
+	Ok(())
+}
+
+#[test]
+fn color_layers_follow_the_math_baseline() -> anyhow::Result<()> {
+	use markview_layout::scene::Draw;
+	let data = include_bytes!("fonts/MarkviewColorTest.ttf");
+	let measure = |shift: f32| -> anyhow::Result<(f32, f32)> {
+		let options = LayoutOptions {
+			fonts: FontConfig::from_faces(
+				0x206c,
+				vec![parley::fontique::Blob::new(Arc::new(data.as_slice()))],
+			),
+			stylesheet: Arc::new(Stylesheet::parse(&format!(
+				"format_version=4\nversion=1\n[[rule]]\nwhen=['math']\nbaseline={shift:.2}"
+			))?),
+			width: 360.,
+			font_size: 64.,
+			..Default::default()
+		};
+		let (snapshot, frame) = render_formula(r"$\sqrt{①}$", &options)?;
+		assert_radical_gap(&frame, |p| p[0].saturating_sub(p[2]) > 40);
+		Ok(snapshot.blocks[0]
+			.layout
+			.draws
+			.iter()
+			.find_map(|d| match d {
+				Draw::Math { math, .. } => Some((math.ascent, math.descent)),
+				_ => None,
+			})
+			.unwrap())
+	};
+	let (height, depth) = measure(0.)?;
+	assert!(measure(-0.35)?.0 > height);
+	assert!(measure(0.35)?.1 > depth);
+	Ok(())
+}
+
+fn assert_radical_gap(
+	frame: &markview_render::Readback,
+	colored: impl Fn(&[u8; 4]) -> bool,
+) {
+	// The horizontal bar spans the glyph. Its stem alone is much narrower.
+	let mut bar = None;
+	let mut ink = None;
+	for (y, row) in frame
+		.rgba
+		.chunks_exact(frame.width as usize * 4)
+		.enumerate()
+	{
+		let pixels = row.as_chunks::<4>().0;
+		if pixels
+			.iter()
+			.filter(|p| p[0].max(p[1]).max(p[2]) < 120)
+			.count()
+			> 35
+		{
+			bar = Some(y);
+		}
+		if pixels.iter().any(&colored) {
+			ink.get_or_insert(y);
+		}
+	}
+	let bottom = bar.expect("radical bar");
+	let top = ink.expect("colored glyph");
+	assert!(
+		top > bottom + 1,
+		"bar ends at {bottom}, ink starts at {top}"
+	);
+}

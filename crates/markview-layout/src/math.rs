@@ -1,4 +1,4 @@
-use crate::{limits::Limits, style::TextAppearance};
+use crate::{limits::Limits, shaping::TextShaper, style::TextAppearance};
 use ratex_parser::{Mode, ParseNode, parse_node::ArrayTag};
 use ratex_types::{DisplayList, MathStyle};
 use std::{collections::HashMap, sync::Arc};
@@ -12,6 +12,18 @@ pub struct MathBox {
 	pub display: DisplayList,
 	/// The resolved `[math]` appearance for a missing KaTeX face.
 	pub appearance: Arc<TextAppearance>,
+}
+
+/// Resolve a display character in a bundled KaTeX face. Both painters
+/// delegate missing faces and missing glyphs to the document shaper.
+pub fn katex_glyph(font: &str, code: u32, bytes: &[u8]) -> Option<u16> {
+	let face = swash::FontRef::from_index(bytes, 0)?;
+	let ch = ratex_font::katex_ttf_glyph_char(
+		ratex_font::FontId::parse(font)?,
+		code,
+	);
+	let id = face.charmap().map(ch);
+	(id != 0).then_some(id)
 }
 
 type CacheKey = (String, bool, u32, u64, usize);
@@ -187,6 +199,7 @@ fn numbered(latex: &str, mut counter: usize) -> Result<Vec<ParseNode>, String> {
 #[derive(Default)]
 pub struct MathEngine {
 	appearances: Vec<(u64, Arc<TextAppearance>)>,
+	style_key: Option<u64>,
 	cache: HashMap<CacheKey, Result<Arc<MathBox>, String>>,
 	limits: Limits,
 	/// Formula bytes laid out since `set_limits`, which resets per pass.
@@ -228,7 +241,20 @@ impl MathEngine {
 		size: f32,
 		appearance: &TextAppearance,
 	) -> Result<Arc<MathBox>, String> {
-		self.layout_numbered(latex, display, size, appearance, 0)
+		let mut shaper = None;
+		self.layout_numbered(latex, display, size, appearance, 0, |ch| {
+			shaper
+				.get_or_insert_with(TextShaper::new)
+				.math_metrics(ch, size, appearance)
+		})
+	}
+
+	/// Font sources and stylesheet definitions affect fallback measurements.
+	pub(crate) fn set_style_key(&mut self, key: u64) {
+		if self.style_key != Some(key) {
+			self.cache.clear();
+			self.style_key = Some(key);
+		}
 	}
 
 	pub(crate) fn layout_numbered(
@@ -238,6 +264,7 @@ impl MathEngine {
 		size: f32,
 		appearance: &TextAppearance,
 		start: usize,
+		measure: impl FnMut(char) -> Option<ratex_layout::FallbackGlyphMetrics>,
 	) -> Result<Arc<MathBox>, String> {
 		let key = (
 			latex.to_string(),
@@ -264,7 +291,7 @@ impl MathEngine {
 			Err("Document formula budget exceeded".into())
 		} else {
 			let shared_appearance = self.shared_appearance(appearance);
-			std::panic::catch_unwind(|| {
+			std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 				let ast = numbered(latex, start)?;
 				let opts = ratex_layout::LayoutOptions {
 					style: if display {
@@ -274,7 +301,12 @@ impl MathEngine {
 					},
 					..Default::default()
 				};
-				let layout = ratex_layout::layout(&ast, &opts);
+				// TODO(RaTeX): `\char"2211` borrows Size2 metrics before
+				// consulting the host even though Main lacks the glyph.
+				let layout = ratex_layout::layout_with_fallback_provider(
+					&ast, &opts, measure,
+				);
+				ratex_layout::validate_layout(&layout)?;
 				let mut commands = ratex_layout::to_display_list(&layout);
 				commands.items.shrink_to_fit();
 				let width = commands.width as f32 * size;
@@ -294,7 +326,7 @@ impl MathEngine {
 					display: commands,
 					appearance: shared_appearance.clone(),
 				}))
-			})
+			}))
 			.unwrap_or_else(|_| Err("Formula could not be laid out".into()))
 		};
 		match &result {
@@ -316,6 +348,32 @@ impl MathEngine {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn katex_missing_glyphs_fall_back_without_losing_math_alphabet_mappings() {
+		let main =
+			ratex_katex_fonts::ttf_bytes("KaTeX_Main-Regular.ttf").unwrap();
+		assert_eq!(katex_glyph("Main-Regular", '①' as u32, &main), None);
+		let bold = ratex_katex_fonts::ttf_bytes("KaTeX_Main-Bold.ttf").unwrap();
+		let glyph = katex_glyph("Main-Bold", 'A' as u32, &bold).unwrap();
+		assert_eq!(katex_glyph("Main-Bold", '𝐀' as u32, &bold), Some(glyph));
+	}
+
+	#[test]
+	fn bitmap_only_emoji_keep_ratex_vertical_estimates() {
+		let mut engine = MathEngine::default();
+		let formula = engine
+			.layout("😀", true, 18., &TextAppearance::default())
+			.unwrap();
+		let ast = ratex_parser::parse("😀").unwrap();
+		let expected = ratex_layout::layout(
+			&ast,
+			&ratex_layout::LayoutOptions::default()
+				.with_style(MathStyle::Display),
+		);
+		assert!(formula.ascent > 0.);
+		assert_eq!(formula.display.height, expected.height);
+	}
+
 	#[test]
 	fn equation_tags_accept_text_with_embedded_math() {
 		let mut engine = MathEngine::default();

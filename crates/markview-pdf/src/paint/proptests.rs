@@ -7,6 +7,7 @@ use markview_layout::{
 	text::{TextCluster, TextNode},
 };
 use proptest::prelude::*;
+use swash::FontRef;
 
 fn metadata_text(indices: Vec<usize>) -> String {
 	let alphabet = ["A", "é", "中", "😀", "\\", "(", ")", "<", "&", "|"];
