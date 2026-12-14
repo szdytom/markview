@@ -27,6 +27,30 @@ fn validate(parsed: &MarkdownParse) {
 }
 
 #[test]
+fn equation_tags_preserve_inner_dollars_for_ratex() {
+	let body = r"x\tag{$x^2$}";
+	for (source, expected_display) in [
+		(format!("$${body}$$"), true),
+		(format!("$$\n{body}\n$$"), true),
+		(format!(r"\[{body}\]"), true),
+		(format!(r"\({body}\)"), false),
+	] {
+		let parsed = parse(source);
+		validate(&parsed);
+		assert_eq!(parsed.blocks().len(), 1);
+		let BlockKind::Paragraph(text) = parsed.blocks()[0].kind() else {
+			panic!("expected a paragraph");
+		};
+		assert_eq!(text.len(), 1);
+		let InlineKind::Math { latex, display } = &text[0].kind else {
+			panic!("expected math");
+		};
+		assert_eq!(latex.trim_end(), body);
+		assert_eq!(*display, expected_display);
+	}
+}
+
+#[test]
 fn issue_40_array_is_one_literal_display_block_by_default() {
 	let body = concat!(
 		"\\begin{array}{c}\n",

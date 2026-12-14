@@ -6,8 +6,7 @@
 //! quantity [`crate::budget::InputGuard`] meters: the window high-water mark
 //! of live bytes.
 //!
-//! A probe that drives an amplification must be bounded by the OS, not by
-//! this process: the only lever ratex 0.1.15 exposes is the input, so run the
+//! RaTeX does not cap total process memory. Run the probe
 //! binary under `ulimit -v` (or `slot.sh`'s RSS cap) and treat an
 //! allocation-failure abort as a data point rather than a lost run.
 

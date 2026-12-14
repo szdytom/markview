@@ -133,6 +133,22 @@ impl MathEngine {
 mod tests {
 	use super::*;
 	#[test]
+	fn equation_tags_accept_text_with_embedded_math() {
+		let mut engine = MathEngine::default();
+		let appearance = TextAppearance::default();
+		let plain = engine.layout("x", true, 18.0, &appearance).unwrap();
+		let tagged = engine
+			.layout(r"x\tag{Result $x^2$}", true, 18.0, &appearance)
+			.unwrap();
+		assert!(tagged.width > plain.width);
+		assert!(
+			engine
+				.layout(r"x\tag{x^2}", true, 18.0, &appearance)
+				.is_err()
+		);
+	}
+
+	#[test]
 	fn baseline_and_errors() {
 		let mut e = MathEngine::default();
 		let m = e

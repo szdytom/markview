@@ -21,6 +21,14 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+### Changed
+
+- Equation tags now use text mode. Write math inside a tag as `\tag{$x^2$}` instead of `\tag{x^2}`. Use `$$…$$` for display math or `\(…\)` for inline math so the inner dollar signs stay inside the formula. Nested tags are no longer supported.
+
+### Fixed
+
+- Show every digit in automatically generated equation numbers from 10 onward.
+
 ## 0.7.0 - 2026-12-12
 
 This release updates Mermaid rendering, fixing the layout of left-to-right subgraphs inside top-to-bottom flowcharts and adding math support to diagram labels, with formulas that stay sharp in PDF exports. Thanks to @nexmoe for developing [pele-rs](https://github.com/nexmoe/pele-rs), Markview’s new Mermaid renderer. It also adds note backlinks, stackable utility styles, and pinch-to-zoom on Windows. [Custom themes now require MVSS 4](https://github.com/szdytom/markview/blob/v0.7.0/docs/users/mvss-v4-upgrade.md).
