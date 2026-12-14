@@ -63,6 +63,7 @@ impl BlockContext<'_> {
 			link_ids: Vec::new(),
 			link_occurrences: crate::document::inline_link_origins(rich),
 			padding: Vec::new(),
+			equation_links: BTreeMap::new(),
 			math: BTreeMap::new(),
 			notes: BTreeMap::new(),
 			note_spans: BTreeMap::new(),
@@ -145,11 +146,17 @@ impl BlockContext<'_> {
 					);
 					let fallback =
 						self.shaper.stylesheet.math_fallback(&formula);
+					let resolution = self.fields.equations.get(inline);
 					let laid_out = crate::profile::span(
 						crate::profile::Stage::Math,
 						|| {
-							self.math.layout(
-								latex,
+							if resolution.over_limit {
+								return Err(
+									"Equation exceeds the size budget".into()
+								);
+							}
+							self.math.layout_numbered(
+								resolution.latex.as_deref().unwrap_or(latex),
 								*display,
 								size * self
 									.shaper
@@ -158,11 +165,18 @@ impl BlockContext<'_> {
 									.size
 									.unwrap_or(1.),
 								&fallback,
+								resolution.start,
 							)
 						},
 					);
+					p.anchors.extend(
+						resolution.anchors.iter().map(|a| (start, a.clone())),
+					);
 					match laid_out {
 						Ok(m) => {
+							if let Some(link) = &resolution.link {
+								p.equation_links.insert(start, link.clone());
+							}
 							p.math.insert(start, m);
 							p.text.push('\u{fffc}');
 						}

@@ -33,7 +33,7 @@ struct Measurements {
 }
 
 impl Measurements {
-	fn new(probe: &TableProbe<'_>) -> Self {
+	fn new(probe: &TableProbe<'_>, context: &BlockContext<'_>) -> Self {
 		let content = probe
 			.cells
 			.iter()
@@ -49,6 +49,11 @@ impl Measurements {
 				appearance.key().hash(&mut key);
 				for block in &cell_data(probe.table, cell).blocks {
 					block.content_key().hash(&mut key);
+					context
+						.fields
+						.equations
+						.leaf_key(block.id())
+						.hash(&mut key);
 				}
 				key.finish()
 			})
@@ -124,7 +129,7 @@ impl TableProbe<'_> {
 			}) {
 			return widths;
 		}
-		let mut measurements = Measurements::new(self);
+		let mut measurements = Measurements::new(self, context);
 		let Some(mut best) =
 			self.evaluate(context, &mut measurements, &widths, None)
 		else {

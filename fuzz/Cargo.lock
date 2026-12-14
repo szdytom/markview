@@ -1537,6 +1537,7 @@ name = "markview-document"
 version = "0.7.0"
 dependencies = [
  "percent-encoding",
+ "ratex-lexer",
  "serde",
 ]
 
@@ -1609,6 +1610,7 @@ dependencies = [
  "memmap2",
  "parley",
  "ratex-layout",
+ "ratex-lexer",
  "ratex-parser",
  "ratex-types",
  "rayon",

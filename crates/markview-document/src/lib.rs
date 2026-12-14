@@ -6,6 +6,7 @@
 //! front end may have no source text at all.
 mod color;
 pub mod embed;
+pub mod equations;
 pub mod image;
 pub use color::Color;
 pub use image::{Diagram, ImageSource, ImageSpec, ResourceBase, ResourceRef};

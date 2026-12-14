@@ -305,7 +305,7 @@ impl LinePainter<'_, '_> {
 		// number of a merged group resolves through `notes` instead.
 		let span_note = span
 			.and_then(|index| p.note_spans.get(&p.spans[index].range.start));
-		let link_target = span
+		let mut link_target = span
 			.and_then(|index| p.spans[index].link.as_ref())
 			.map(|link| LinkTarget::Url(link.shared().clone()))
 			.or_else(|| {
@@ -317,6 +317,14 @@ impl LinePainter<'_, '_> {
 			&& let Some(reference) = span_note
 		{
 			link_id = Some(LinkId::Inline(reference.occurrence));
+		}
+		if link_target.is_none()
+			&& let Some(url) = p.equation_links.get(&offset)
+		{
+			link_target = Some(LinkTarget::Url(url.clone()));
+			link_id = Some(LinkId::Special(
+				self.out.links.len() + usize::from(self.link.is_some()),
+			));
 		}
 		// A link wraps as one run per line, so hit testing stays tight.
 		let pair = link_target.as_ref().zip(link_id);

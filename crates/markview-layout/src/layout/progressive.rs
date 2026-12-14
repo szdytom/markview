@@ -53,6 +53,7 @@ pub struct ProgressiveLayout {
 
 /// What a pass resolves once and uses for every block.
 struct Pass {
+	equations: super::equations::Index,
 	#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 	parallel_start: f32,
 	options: LayoutOptions,
@@ -122,7 +123,8 @@ impl LayoutEngine {
 		if cancelled() {
 			return None;
 		}
-		let layout = self.begin_layout(document, options, images);
+		let layout =
+			self.begin_layout_root(document, None, options, images, &cancelled);
 		self.complete_prefix(document, layout, height, &cancelled)
 	}
 
@@ -159,7 +161,7 @@ impl LayoutEngine {
 		options: &LayoutOptions,
 		images: &ImageSnapshot,
 	) -> ProgressiveLayout {
-		self.begin_layout_root(document, None, options, images)
+		self.begin_layout_root(document, None, options, images, &|| false)
 	}
 
 	pub(super) fn begin_layout_root(
@@ -168,6 +170,7 @@ impl LayoutEngine {
 		root: Option<&[Block]>,
 		options: &LayoutOptions,
 		images: &ImageSnapshot,
+		cancelled: &impl Fn() -> bool,
 	) -> ProgressiveLayout {
 		let blocks = root.unwrap_or_else(|| document.blocks());
 		self.shaper.set_stylesheet(options.stylesheet.clone());
@@ -284,6 +287,11 @@ impl LayoutEngine {
 				|| completed.is_some() && entry.completed == completed
 		});
 		let pass = Pass {
+			equations: self.equations.index(
+				document,
+				options.limits,
+				cancelled,
+			),
 			#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 			parallel_start: self.parallel_start,
 			options: options.clone(),
@@ -584,6 +592,7 @@ impl Pass {
 		let visible = !anchor_only(block);
 		let options = &self.options;
 		let key = CacheKey {
+			equations: self.equations.key(block),
 			context: self.appearance.key(),
 			position: if visible && options.stylesheet.has_child_rules() {
 				u8::from(child_index == 0)
@@ -652,7 +661,10 @@ impl Measurement<'_> {
 					base: &job.key,
 				}),
 				cancelled: self.cancelled,
-				fields: super::blocks::FieldCursor::new(job.block),
+				fields: super::blocks::FieldCursor::with_equations(
+					job.block,
+					&self.pass.equations,
+				),
 				shaper,
 				math,
 				images: &self.pass.images,

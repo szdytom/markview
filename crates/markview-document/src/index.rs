@@ -92,6 +92,16 @@ fn walk(
 	for text in fields(block) {
 		for inline in text {
 			match &inline.kind {
+				InlineKind::Math { latex, .. } => {
+					crate::equations::visit_anchors(latex, |anchor| {
+						register(
+							index,
+							block.id,
+							AnchorId::Fragment(anchor),
+							open,
+						);
+					});
+				}
 				InlineKind::Anchor(anchor) => {
 					register(
 						index,

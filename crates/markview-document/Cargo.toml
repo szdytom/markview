@@ -10,6 +10,7 @@ publish = false
 fuzz = []
 
 [dependencies]
+ratex-lexer.workspace = true
 percent-encoding = "2"
 serde.workspace = true
 

@@ -124,6 +124,28 @@ natively without a browser or external process. Animated images show a static
 frame. Unsupported browser behavior, scripts and arbitrary HTML/CSS are outside
 the reader's scope. The [examples](../../examples) show representative content.
 
+### Equation references
+
+Numbered environments such as `equation`, `align` and `gather` share a counter
+across math blocks. Put `\label{…}` on the row you want to reference. Write
+`$\ref{…}$` for the number or `$\eqref{…}$` for the number in parentheses.
+A reference on its own inside math delimiters links to the formula.
+
+```markdown
+See $\eqref{eq:energy}$.
+
+$$
+\begin{equation}
+E = mc^2 \label{eq:energy}
+\end{equation}
+$$
+```
+
+Use `\tag{A}` to display `(A)` or `\tag*{A}` to display `A`. Neither advances
+the automatic counter. Use `\notag` to skip a row. An unresolved
+reference displays `??`. If a label occurs more than once, the first definition
+wins.
+
 ## Web articles
 
 ```sh

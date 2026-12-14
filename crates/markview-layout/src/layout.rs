@@ -4,6 +4,7 @@ mod blocks;
 mod cache;
 mod callout_icons;
 pub(crate) mod code;
+mod equations;
 mod highlights;
 mod images;
 mod inline;
@@ -308,6 +309,7 @@ struct BlockContext<'a> {
 	footnote_column: u32,
 }
 pub struct LayoutEngine {
+	equations: equations::Cache,
 	shaper: TextShaper,
 	math: MathEngine,
 	cache: HashMap<CacheKey, CacheEntry>,
@@ -343,6 +345,7 @@ struct CacheKey {
 	context: u64,
 	position: u8,
 	external: u64,
+	equations: u64,
 	content: markview_document::ContentKey,
 	width: u32,
 	size: u32,
@@ -378,6 +381,7 @@ impl LayoutEngine {
 		Self {
 			shaper: TextShaper::new(),
 			math: MathEngine::default(),
+			equations: Default::default(),
 			cache: HashMap::new(),
 			nested_cache: HashMap::new(),
 			pass: 0,
@@ -470,6 +474,7 @@ impl LayoutEngine {
 		self.cache.clear();
 		self.nested_cache.clear();
 		self.highlights.clear();
+		self.equations = Default::default();
 	}
 	/// How many block geometries the cache holds, so a test can check that
 	/// abandoned passes cannot accumulate.
@@ -535,7 +540,8 @@ impl LayoutEngine {
 		progress: impl FnMut(&LayoutSnapshot) -> bool,
 		cancelled: impl Fn() -> bool + Sync,
 	) -> Option<LayoutSnapshot> {
-		let layout = self.begin_layout(document, options, images);
+		let layout =
+			self.begin_layout_root(document, None, options, images, &cancelled);
 		self.complete_layout(document, layout, progress, cancelled)
 	}
 

@@ -57,6 +57,7 @@ impl BlockContext<'_> {
 		let mut key = cache.base.clone();
 		key.position = 0;
 		key.content = block.content_key();
+		key.equations = self.fields.equations.leaf_key(block.id());
 		key.width = width.to_bits();
 		key.paragraph_indent = opts.paragraph_indent.to_bits();
 		let theme = opts.codeblock_theme_override.as_deref().or_else(|| {

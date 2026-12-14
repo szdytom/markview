@@ -2525,6 +2525,7 @@ version = "0.7.0"
 dependencies = [
  "percent-encoding",
  "proptest",
+ "ratex-lexer",
  "serde",
 ]
 
@@ -2611,6 +2612,7 @@ dependencies = [
  "proptest",
  "ratex-katex-fonts",
  "ratex-layout",
+ "ratex-lexer",
  "ratex-parser",
  "ratex-types",
  "rayon",

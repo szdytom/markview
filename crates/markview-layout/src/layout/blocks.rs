@@ -1298,6 +1298,7 @@ impl BlockContext<'_> {
 /// binds the id the semantic walk assigned.
 #[derive(Default)]
 pub(super) struct FieldCursor {
+	pub(super) equations: super::equations::Bindings,
 	fields: std::collections::HashMap<
 		markview_document::BlockId,
 		(Vec<markview_document::FieldId>, usize),
@@ -1305,13 +1306,22 @@ pub(super) struct FieldCursor {
 }
 
 impl FieldCursor {
+	#[cfg(test)]
 	pub(super) fn new(block: &Block) -> Self {
+		Self::with_equations(block, &Default::default())
+	}
+
+	pub(super) fn with_equations(
+		block: &Block,
+		equations: &super::equations::Index,
+	) -> Self {
 		let mut fields = Self::default();
 		markview_document::visit_fields(
 			block,
 			&mut Vec::new(),
 			&|| false,
-			&mut |owner, id, _, _| {
+			&mut |owner, id, field, _| {
+				fields.equations.bind(equations, owner, field);
 				fields.fields.entry(owner).or_default().0.push(id);
 			},
 		);

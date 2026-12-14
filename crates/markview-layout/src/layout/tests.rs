@@ -4320,3 +4320,675 @@ fn codeblock_bounds_follow_nested_flow_flattening_and_leaf_reuse() {
 		}
 	}
 }
+
+fn equation_glyphs(snapshot: &LayoutSnapshot) -> Vec<String> {
+	assert_eq!(snapshot.math_errors, 0);
+	snapshot
+		.blocks
+		.iter()
+		.flat_map(|block| &block.layout.draws)
+		.filter_map(|draw| {
+			let Draw::Math { math, .. } = draw else {
+				return None;
+			};
+			Some(
+				math.display
+					.items
+					.iter()
+					.filter_map(|item| {
+						if let ratex_types::DisplayItem::GlyphPath {
+							char_code,
+							..
+						} = item
+						{
+							char::from_u32(*char_code)
+						} else {
+							None
+						}
+					})
+					.collect(),
+			)
+		})
+		.collect()
+}
+
+#[test]
+fn equation_numbers_and_references_survive_incremental_edits() {
+	let equation = r"$$\begin{equation}x\end{equation}$$";
+	let source = format!(
+		"See $\\eqref{{last}}$.\n\n{equation}\n\nKeep $x$.\n\n{equation}\n\n$$\\begin{{equation}}y\\label{{last}}\\end{{equation}}$$"
+	);
+	let before = markview_commonmark::parse(source.as_str());
+	let mut engine = LayoutEngine::new();
+	let opts = LayoutOptions::default();
+	let one = engine.layout(&before, &opts);
+	assert_eq!(equation_glyphs(&one), ["(3)", "x(1)", "x", "x(2)", "y(3)"]);
+	let (link, _) = one.blocks[0].links().next().unwrap();
+	assert!(
+		one.anchor_y(link.url.strip_prefix('#').unwrap()).unwrap()
+			>= one.blocks[4].y
+	);
+	let edited = source.replace("Keep", &format!("{equation}\n\nKeep"));
+	let after = markview_commonmark::parse_incremental(
+		&before,
+		edited.into(),
+		Default::default(),
+	)
+	.unwrap();
+	let two = engine.layout(&after, &opts);
+	assert_eq!(
+		equation_glyphs(&two),
+		["(4)", "x(1)", "x(2)", "x", "x(3)", "y(4)"]
+	);
+	assert!(Arc::ptr_eq(&one.blocks[2].layout, &two.blocks[3].layout));
+	assert_eq!(
+		equation_glyphs(&engine.layout_subtree(
+			&after,
+			&after.blocks()[5],
+			&opts
+		)),
+		["y(4)"]
+	);
+	assert_eq!(
+		equation_glyphs(&engine.layout(&before, &opts)),
+		equation_glyphs(&one)
+	);
+}
+
+#[test]
+fn equation_rows_tags_and_missing_references() {
+	let source = r"$$
+\begin{align}
+a&=1\label{a}\\
+b&=2\notag\\
+c&=3\label{c}\\
+d&=4\tag{D}\label{d}
+\end{align}
+$$
+
+$\ref{a}$ $\eqref{c}$ $\ref{d}$ $\ref{undefined}$
+
+$$\begin{equation}e\end{equation}$$";
+	let doc = markview_commonmark::parse(source);
+	let result = LayoutEngine::new().layout(&doc, &Default::default());
+	assert_eq!(
+		equation_glyphs(&result),
+		["a=1(1)b=2c=3(2)d=4(D)", "1", "(2)", "D", "??", "e(3)"]
+	);
+}
+
+proptest::proptest! {
+	#![proptest_config(proptest::test_runner::Config::with_cases(24))]
+	#[test]
+	fn equation_edits_match_cold_layout(
+		edits in proptest::collection::vec(0usize..14, 2..6),
+	) {
+		let opts = LayoutOptions::default();
+		let mut engine = LayoutEngine::new();
+		let mut doc = markview_commonmark::parse("See $\\ref{end}$.");
+		for n in edits {
+			let equations = "$$\\begin{equation}x\\end{equation}$$\n\n".repeat(n);
+			let source = format!("See $\\ref{{end}}$.\n\n{equations}$$\\begin{{equation}}y\\label{{end}}\\end{{equation}}$$");
+			doc = markview_commonmark::reparse(&doc, Arc::from(source.as_str()));
+			let warm = equation_glyphs(&engine.layout(&doc, &opts));
+			let cold = equation_glyphs(&LayoutEngine::new().layout(&markview_commonmark::parse(source), &opts));
+			proptest::prop_assert_eq!(&warm, &cold);
+			proptest::prop_assert_eq!(&warm[0], &(n+1).to_string());
+			proptest::prop_assert_eq!(&warm[n+1], &format!("y({})", n+1));
+		}
+	}
+}
+
+#[test]
+fn equation_prefix_and_nested_blocks_refresh_their_dependencies() {
+	let mut engine = LayoutEngine::new();
+	let opts = LayoutOptions::default();
+	let prefix = "> $\\eqref{key}$\n\n> $$\\begin{equation}x\\end{equation}$$";
+	let partial = engine.layout(&markview_commonmark::parse(prefix), &opts);
+	assert_eq!(equation_glyphs(&partial), ["(??)", "x(1)"]);
+	assert!(partial.blocks[0].layout.links.is_empty());
+	let source = format!("{prefix}\n\n$$y\\tag{{A}}\\label{{key}}$$");
+	let full =
+		engine.layout(&markview_commonmark::parse(source.as_str()), &opts);
+	assert_eq!(equation_glyphs(&full), ["(A)", "x(1)", "y(A)"]);
+	let changed =
+		format!("$$\\begin{{equation}}z\\end{{equation}}$$\n\n{source}");
+	let new = engine.layout(&markview_commonmark::parse(changed), &opts);
+	assert_eq!(equation_glyphs(&new), ["z(1)", "(A)", "x(2)", "y(A)"]);
+}
+
+#[test]
+fn equation_budget_cannot_reuse_a_previous_number() {
+	let source = r"$$\begin{equation}x\end{equation}$$";
+	let doc = markview_commonmark::parse(format!("{source}\n\n{source}"));
+	let mut engine = LayoutEngine::new();
+	let mut opts = LayoutOptions::default();
+	let full = engine.layout(&doc, &opts);
+	assert_eq!(equation_glyphs(&full), ["x(1)", "x(2)"]);
+	opts.limits.math_bytes = source.len();
+	assert_eq!(engine.layout(&doc, &opts).math_errors, 1);
+	assert_eq!(
+		equation_glyphs(&engine.layout(&doc, &Default::default())),
+		["x(1)", "x(2)"]
+	);
+}
+
+#[test]
+fn manual_tags_preserve_their_text_and_skip_the_counter() {
+	let source = r"$$\begin{equation}x\end{equation}$$
+
+$$
+\begin{align}
+a&=1\tag{22}\label{a}\\
+b&=2\label{b}\\
+c&=3\tag*{(C)}\label{c}\\
+d&=4\label{d}
+\end{align}
+$$
+
+$\ref{a}$ $\eqref{b}$ $\ref{c}$ $\eqref{c}$ $\ref{d}$
+
+$$\begin{equation}y\tag{A}\end{equation}$$
+
+$$\begin{equation}z\end{equation}$$";
+	let doc = markview_commonmark::parse(source);
+	let result = LayoutEngine::new().layout(&doc, &Default::default());
+	assert_eq!(
+		equation_glyphs(&result),
+		[
+			"x(1)",
+			"a=1(22)b=2(2)c=3(C)d=4(3)",
+			"22",
+			"(2)",
+			"(C)",
+			"((C))",
+			"3",
+			"y(A)",
+			"z(4)"
+		]
+	);
+}
+
+fn reviewed_equations(source: &str) -> Vec<String> {
+	let doc = markview_commonmark::parse(source);
+	equation_glyphs(&LayoutEngine::new().layout(&doc, &Default::default()))
+}
+
+#[test]
+fn substack_breaks_stay_inside_the_equation_row() {
+	let src = r"$$\begin{align}a&=\sum_{\substack{i\\j}}x\label{a}\\b&=2\label{b}\end{align}$$";
+	let control = reviewed_equations(
+		&src.replace(r"\label{a}", "").replace(r"\label{b}", ""),
+	);
+	assert!(control[0].contains("(1)") && control[0].ends_with("(2)"));
+	let actual =
+		reviewed_equations(&format!("{src}\n\n$\\ref{{a}}$ $\\ref{{b}}$"));
+	assert_eq!(actual[0], control[0]);
+	assert_eq!(actual[1..], ["1", "2"]);
+}
+
+#[test]
+fn single_token_tags_accept_labels() {
+	assert_eq!(reviewed_equations(r"$$x\tag A$$"), ["x(A)"]);
+	for tag in ["{A}", " A"] {
+		assert_eq!(
+			reviewed_equations(&format!(
+				"$$x\\tag{tag}\\label{{x}}$$\n\n$\\ref{{x}}$"
+			)),
+			["x(A)", "A"]
+		);
+	}
+}
+
+#[test]
+fn equation_references_keep_the_defining_macro_scope() {
+	let src = r"$$\def\mytag{A}x\tag{\mytag}\label{x}$$";
+	assert_eq!(reviewed_equations(src), ["x(A)"]);
+	for formula in [r"$$x\tag{A}\label{x}$$", src] {
+		assert_eq!(
+			reviewed_equations(&format!("{formula}\n\n$\\eqref{{x}}$")),
+			["x(A)", "(A)"]
+		);
+	}
+}
+
+#[test]
+fn grouped_align_keeps_distinct_row_references() {
+	let src = r"$${\begin{align}a&=1\label{a}\\b&=2\label{b}\end{align}}$$";
+	assert_eq!(
+		reviewed_equations(
+			&src.replace(r"\label{a}", "").replace(r"\label{b}", "")
+		),
+		["a=1(1)b=2(2)"]
+	);
+	assert_eq!(
+		reviewed_equations(&format!("{src}\n\n$\\ref{{a}}$ $\\ref{{b}}$")),
+		["a=1(1)b=2(2)", "1", "2"]
+	);
+}
+
+#[test]
+fn rich_equation_tags_keep_local_macros() {
+	let src = r"$$\def\mytag{A}x\tag{\textbf{\mytag}}\label{x}$$";
+	let literal = r"$$x\tag{\textbf{A}}\label{x}$$";
+	for tag in [literal, src] {
+		assert_eq!(reviewed_equations(tag), ["x(A)"]);
+		assert_eq!(
+			reviewed_equations(&format!("{tag}\n\n$\\eqref{{x}}$")),
+			["x(A)", "(A)"]
+		);
+	}
+}
+
+#[test]
+fn embedded_tag_math_uses_the_defining_scope() {
+	for tag in [
+		r"$$x\tag{$A$}\label{x}$$",
+		r"$$\def\mytag{A}x\tag{$\mytag$}\label{x}$$",
+	] {
+		assert_eq!(reviewed_equations(tag), ["x(A)"]);
+		assert_eq!(
+			reviewed_equations(&format!(
+				"{tag}\n\n$$\\def\\mytag{{B}}\\ref{{x}}$$"
+			)),
+			["x(A)", "A"]
+		);
+	}
+}
+
+#[test]
+fn unused_tag_definition_does_not_override_number() {
+	for prefix in ["", r"\def\unused{\tag{Z}}"] {
+		let src = format!(
+			"$${prefix}\\begin{{equation}}x\\label{{x}}\\end{{equation}}$$\n\n$\\ref{{x}}$"
+		);
+		assert_eq!(reviewed_equations(&src), ["x(1)", "1"]);
+	}
+}
+
+#[test]
+fn outer_tags_follow_multiline_bodies() {
+	for body in [r"a&=1", r"a&=1\\b&=2"] {
+		let display =
+			format!("$$\\begin{{aligned}}{body}\\end{{aligned}}\\tag{{A}}");
+		let control = reviewed_equations(&format!("{display}$$"));
+		assert!(control[0].ends_with("(A)"));
+		let tagged = reviewed_equations(&format!(
+			"{display}\\label{{x}}$$\n\n$\\eqref{{x}}$"
+		));
+		assert_eq!(tagged[0], control[0]);
+		assert_eq!(tagged[1], "(A)");
+	}
+}
+
+#[test]
+fn unused_label_cannot_claim_a_later_definition() {
+	for prefix in ["", r"\def\unused{\label{x}}"] {
+		let src = format!(
+			"$${prefix}\\begin{{equation}}a\\end{{equation}}$$\n\n$$\\begin{{equation}}b\\label{{x}}\\end{{equation}}$$\n\n$\\ref{{x}}$"
+		);
+		assert_eq!(reviewed_equations(&src), ["a(1)", "b(2)", "2"]);
+	}
+}
+
+#[test]
+fn macro_row_breaks_bind_the_correct_labels() {
+	let formula = r"$$\def\nextrow{\\}\begin{align}a&=1\label{a}\nextrow b&=2\label{b}\end{align}$$";
+	assert_eq!(
+		reviewed_equations(
+			&formula.replace(r"\label{a}", "").replace(r"\label{b}", "")
+		),
+		["a=1(1)b=2(2)"]
+	);
+	assert_eq!(
+		reviewed_equations(&format!("{formula}\n\n$\\ref{{a}}$ $\\ref{{b}}$")),
+		["a=1(1)b=2(2)", "1", "2"]
+	);
+}
+
+#[test]
+fn macro_supplied_tags_resolve() {
+	for src in [
+		r"$$x\tag{A}\label{x}$$",
+		r"$$\def\mytag{\tag{A}}x\mytag\label{x}$$",
+	] {
+		assert_eq!(reviewed_equations(src), ["x(A)"]);
+		let doc =
+			markview_commonmark::parse(format!("{src}\n\n$\\eqref{{x}}$"));
+		let result = LayoutEngine::new().layout(&doc, &Default::default());
+		assert_eq!(equation_glyphs(&result), ["x(A)", "(A)"]);
+		assert_eq!(result.blocks[1].links().count(), 1);
+	}
+}
+
+#[test]
+fn suppressed_environment_does_not_shift_later_labels() {
+	let formula = r"$$\begin{align}a&=1\notag\label{a}\end{align}\begin{equation}b\label{b}\end{equation}$$";
+	assert_eq!(
+		reviewed_equations(
+			&formula.replace(r"\label{a}", "").replace(r"\label{b}", "")
+		),
+		["a=1b(1)"]
+	);
+	assert_eq!(
+		reviewed_equations(&format!("{formula}\n\n$\\ref{{a}}$ $\\ref{{b}}$")),
+		["a=1b(1)", "??", "1"]
+	);
+}
+
+#[test]
+fn sized_equations_share_the_counter() {
+	let eq = r"$${\small\begin{equation}b\label{b}\end{equation}}$$";
+	assert_eq!(reviewed_equations(&eq.replace(r"\label{b}", "")), ["b(1)"]);
+	let source = format!(
+		"$$\\begin{{equation}}a\\end{{equation}}$$\n\n{eq}\n\n$$\\begin{{equation}}c\\end{{equation}}$$\n\n$\\ref{{b}}$"
+	);
+	assert_eq!(reviewed_equations(&source), ["a(1)", "b(2)", "c(3)", "2"]);
+}
+
+#[test]
+fn local_reference_macro_keeps_its_meaning() {
+	assert_eq!(reviewed_equations(r"$$\def\ref#1{R#1}\ref{7}$$"), ["R7"]);
+}
+
+#[test]
+fn equation_labels_share_whitespace_rules() {
+	for key in ["a b", "a  b"] {
+		let doc = markview_commonmark::parse(format!(
+			"$$\\begin{{equation}}x\\label{{{key}}}\\end{{equation}}$$\n\n$\\ref{{{key}}}$"
+		));
+		let layout = LayoutEngine::new().layout(&doc, &Default::default());
+		assert_eq!(equation_glyphs(&layout), ["x(1)", "1"]);
+		let (link, _) = layout.blocks[1].links().next().unwrap();
+		let target = link.url.strip_prefix('#').unwrap();
+		assert!(layout.anchor_y(target).is_some());
+		assert!(doc.anchor_block(target).is_some());
+	}
+}
+
+#[test]
+fn equation_error_keeps_the_link_destination() {
+	let doc = markview_commonmark::parse(format!(
+		"$$x\\tag{{{}}}\\label{{a}}$$\n\n$$\\begin{{equation}}\\ref{{a}}\\label{{b}}\\end{{equation}}$$\n\n$\\ref{{b}}$",
+		"A".repeat(50)
+	));
+	let mut opts = LayoutOptions::default();
+	let mut engine = LayoutEngine::new();
+	assert_eq!(engine.layout(&doc, &opts).math_errors, 0);
+	opts.limits.math_formula_bytes = 80;
+	let layout = engine.layout(&doc, &opts);
+	assert_eq!(layout.math_errors, 1);
+	let (link, _) = layout.blocks[2].links().next().unwrap();
+	assert!(
+		layout
+			.anchor_y(link.url.strip_prefix('#').unwrap())
+			.is_some()
+	);
+}
+
+#[test]
+fn equation_macro_is_local_to_the_cell() {
+	assert_eq!(
+		reviewed_equations(
+			r"$$\def\foo{A}\begin{aligned}\def\foo{B}\foo&=\foo\end{aligned}$$"
+		),
+		["B=A"]
+	);
+	for rhs in [r"\text{A}", r"\ref{x}"] {
+		let src = format!(
+			"$$x\\tag{{A}}\\label{{x}}$$\n\n$$\\begin{{aligned}}\\def\\ref#1{{R#1}}\\ref{{7}}&={rhs}\\end{{aligned}}$$"
+		);
+		assert_eq!(reviewed_equations(&src), ["x(A)", "R7=A"]);
+	}
+}
+
+#[test]
+fn equation_suppression_applies_to_the_whole_row() {
+	for row in [r"a&=1\notag", r"a\notag&=1"] {
+		let src = format!(
+			"$$\\begin{{align}}{row}\\\\b&=2\\label{{b}}\\end{{align}}$$\n\n$\\ref{{b}}$"
+		);
+		assert_eq!(reviewed_equations(&src), ["a=1b=2(1)", "1"]);
+	}
+}
+
+#[test]
+fn equation_label_after_newcommand() {
+	check_equation_macro(r"\newcommand{\ref}[1]{R#1}", r"\ref{7}");
+}
+
+#[test]
+fn equation_label_after_unbraced_macro() {
+	for call in [r"\ref{7}", r"\ref7"] {
+		check_equation_macro(r"\def\ref#1{R#1}", call);
+	}
+}
+
+fn check_equation_macro(definition: &str, call: &str) {
+	let source = format!(
+		"$${definition}\\begin{{equation}}{call}\\label{{x}}\\end{{equation}}$$"
+	);
+	assert_eq!(
+		reviewed_equations(&source.replace(r"\label{x}", "")),
+		["R7(1)"]
+	);
+	let doc = markview_commonmark::parse(format!("{source}\n\n$\\ref{{x}}$"));
+	let layout = LayoutEngine::new().layout(&doc, &Default::default());
+	assert_eq!(equation_glyphs(&layout), ["R7(1)", "1"]);
+	let (link, _) = layout.blocks[1].links().next().unwrap();
+	let target = link.url.strip_prefix('#').unwrap();
+	assert!(layout.anchor_y(target).is_some());
+	assert!(doc.anchor_block(target).is_some());
+}
+
+#[test]
+fn equation_tag_applies_to_the_whole_row() {
+	for row in [r"a&=1\tag{A}", r"a\tag{A}&=1"] {
+		let src = format!(
+			"$$\\begin{{align}}{row}\\label{{a}}\\\\b&=2\\label{{b}}\\end{{align}}$$\n\n$\\ref{{a}}$ $\\ref{{b}}$"
+		);
+		assert_eq!(reviewed_equations(&src), ["a=1(A)b=2(1)", "A", "1"]);
+	}
+}
+
+#[test]
+fn equation_label_before_script_anchors_the_base() {
+	for body in [r"x^2\label{x}", r"x\label{x}^2"] {
+		let doc = markview_commonmark::parse(format!(
+			"$$\\begin{{equation}}{body}\\end{{equation}}$$\n\n$\\ref{{x}}$"
+		));
+		let layout = LayoutEngine::new().layout(&doc, &Default::default());
+		assert_eq!(equation_glyphs(&layout), ["x2(1)", "1"]);
+		let (link, _) = layout.blocks[1].links().next().unwrap();
+		assert!(
+			layout
+				.anchor_y(link.url.strip_prefix('#').unwrap())
+				.is_some()
+		);
+	}
+}
+
+#[test]
+fn equation_tag_in_starred_alignment() {
+	for row in [r"a&=1\tag{A}", r"a\tag{A}&=1"] {
+		let src = format!(
+			"$$\\begin{{align*}}{row}\\label{{a}}\\\\b&=2\\end{{align*}}$$\n\n$\\ref{{a}}$"
+		);
+		assert_eq!(reviewed_equations(&src), ["a=1(A)b=2", "A"]);
+	}
+}
+
+#[test]
+fn equation_label_after_let() {
+	check_equation_macro(r"\def\foo#1{R#1}\let\ref=\foo", r"\ref{7}");
+}
+
+#[test]
+fn equation_global_macro_survives_group() {
+	for cmd in [r"\gdef", r"\global\def"] {
+		let source = format!("$${{{cmd}\\ref#1{{R#1}}}}\\ref{{7}}$$");
+		assert_eq!(reviewed_equations(&source), ["R7"]);
+	}
+}
+
+#[test]
+fn equation_nested_suppression_stays_local() {
+	let src = r"$$\begin{align}a&=\begin{aligned}x&=1\notag\end{aligned}\label{a}\\b&=2\label{b}\end{align}$$";
+	assert_eq!(
+		reviewed_equations(
+			&src.replace(r"\label{a}", "").replace(r"\label{b}", "")
+		),
+		["a=x=1(1)b=2(2)"]
+	);
+	assert_eq!(
+		reviewed_equations(&format!("{src}\n\n$\\ref{{a}}$ $\\ref{{b}}$")),
+		["a=x=1(1)b=2(2)", "1", "2"]
+	);
+}
+
+#[test]
+fn equation_suppression_before_operand() {
+	for row in [r"a&=1\notag", r"a&=\notag 1"] {
+		let src = format!(
+			"$$\\begin{{align}}{row}\\\\b&=2\\label{{b}}\\end{{align}}$$\n\n$\\ref{{b}}$"
+		);
+		assert_eq!(reviewed_equations(&src), ["a=1b=2(1)", "1"]);
+	}
+}
+
+#[test]
+fn equation_explicit_tag_overrides_suppression() {
+	for row in [
+		r"a&=1\tag{A}",
+		r"a\notag&=1\tag{A}",
+		r"a&=1\notag\tag{A}",
+		r"a\tag{A}&=1\notag",
+	] {
+		let src = format!(
+			"$$\\begin{{align}}{row}\\label{{a}}\\end{{align}}$$\n\n$\\ref{{a}}$"
+		);
+		assert_eq!(reviewed_equations(&src), ["a=1(A)", "A"]);
+	}
+}
+
+#[test]
+fn equation_label_in_radical() {
+	for body in [r"\sqrt{x}\label{a}", r"\sqrt{x\label{a}}"] {
+		let doc = markview_commonmark::parse(format!(
+			"$$\\begin{{equation}}{body}\\end{{equation}}$$\n\n$\\ref{{a}}$"
+		));
+		let layout = LayoutEngine::new().layout(&doc, &Default::default());
+		let glyphs = equation_glyphs(&layout);
+		assert!(glyphs[0].ends_with("x(1)"));
+		assert_eq!((&*glyphs[1], layout.blocks[1].links().count()), ("1", 1));
+	}
+}
+
+#[test]
+fn equation_label_in_fraction_and_scripts() {
+	for (expr, nested) in [
+		(r"\frac{x}{y}", r"\frac{x\label{a}}{y}"),
+		(r"x^2", r"x^{2\label{a}}"),
+	] {
+		let baseline = reviewed_equations(&format!(
+			"$$\\begin{{equation}}{expr}\\label{{a}}\\end{{equation}}$$\n\n$\\ref{{a}}$"
+		));
+		assert_eq!(baseline[1], "1");
+		let doc = markview_commonmark::parse(format!(
+			"$$\\begin{{equation}}{nested}\\end{{equation}}$$\n\n$\\ref{{a}}$"
+		));
+		let layout = LayoutEngine::new().layout(&doc, &Default::default());
+		assert_eq!(equation_glyphs(&layout), baseline);
+		assert_eq!(layout.blocks[1].links().count(), 1);
+	}
+}
+
+#[test]
+fn equation_explicit_group_limits_macros() {
+	for group in [
+		r"{\def\ref#1{R#1}\ref{7}}",
+		r"\begingroup\def\ref#1{R#1}\ref{7}\endgroup",
+	] {
+		assert_eq!(reviewed_equations(&format!("$${group}$$")), ["R7"]);
+		assert_eq!(
+			reviewed_equations(&format!(
+				"$$x\\tag{{A}}\\label{{x}}$$\n\n$${group}+\\ref{{x}}$$"
+			)),
+			["x(A)", "R7+A"]
+		);
+	}
+}
+
+#[test]
+fn equation_duplicate_tags_are_invalid() {
+	for row in [
+		r"x&=1\tag{A}\tag{B}",
+		r"x&=1\notag\tag{A}\tag{B}",
+		r"x\tag{A}&=1\tag{B}",
+	] {
+		let doc = markview_commonmark::parse(format!(
+			"$$\\begin{{align}}{row}\\end{{align}}$$"
+		));
+		let layout = LayoutEngine::new().layout(&doc, &Default::default());
+		assert_eq!(layout.math_errors, 1, "{row}");
+	}
+}
+
+#[test]
+fn equation_reference_preserves_tag_formatting_commands() {
+	assert_eq!(reviewed_equations(r"$$\def\textbf#1{B}\textbf{A}$$"), ["B"]);
+	for prefix in ["", r"\def\textbf#1{B}"] {
+		let src = format!(
+			"$$x\\tag{{\\textbf{{A}}}}\\label{{x}}$$\n\n$${prefix}\\ref{{x}}$$"
+		);
+		assert_eq!(reviewed_equations(&src), ["x(A)", "A"]);
+	}
+}
+
+#[test]
+fn equation_label_does_not_add_a_text_space() {
+	let gap = |body: &str| {
+		let doc = markview_commonmark::parse(format!(
+			"$$\\begin{{equation}}{body}\\end{{equation}}$$\n\n$\\ref{{x}}$"
+		));
+		let layout = LayoutEngine::new().layout(&doc, &Default::default());
+		assert_eq!(equation_glyphs(&layout)[1], "1");
+		let math = layout.blocks[0]
+			.layout
+			.draws
+			.iter()
+			.find_map(|draw| match draw {
+				Draw::Math { math, .. } => Some(math),
+				_ => None,
+			})
+			.unwrap();
+		let pos = |ch: char| {
+			math.display
+				.items
+				.iter()
+				.find_map(|item| match item {
+					ratex_types::DisplayItem::GlyphPath {
+						x,
+						char_code,
+						..
+					} if *char_code == ch as u32 => Some(*x),
+					_ => None,
+				})
+				.unwrap()
+		};
+		pos('b') - pos('a')
+	};
+	let ab = gap(r"\text{ab}\label{x}");
+	assert!(gap(r"\text{a b}\label{x}") > ab);
+	assert_eq!(gap(r"\text{a\label{x}b}"), ab);
+}
+
+#[test]
+fn equation_trailing_empty_row_does_not_count() {
+	for label in ["", r"\label{empty}"] {
+		let source = format!(
+			"$$\\begin{{align}}a&=1\\\\{label}\\end{{align}}\\begin{{equation}}b\\label{{b}}\\end{{equation}}$$\n\n$\\ref{{b}}$"
+		);
+		assert_eq!(reviewed_equations(&source), ["a=1(1)b(2)", "2"]);
+	}
+}

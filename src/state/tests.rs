@@ -1855,3 +1855,65 @@ fn an_anchor_queued_on_another_revision_is_rejected() {
 	);
 	assert!(session.pending_anchor.is_none());
 }
+
+#[test]
+fn equation_link_opens_its_enclosing_disclosure() {
+	check_equation_jump("");
+}
+
+#[test]
+fn suppressed_equation_link_opens_its_enclosing_disclosure() {
+	check_equation_jump(
+		"$$\\begin{align}a&=1\\notag\\label{x}\\end{align}$$\n\n",
+	);
+}
+
+fn check_equation_jump(extra: &str) {
+	let document = crate::loaded::LoadedDocument::markdown(Arc::new(
+		markview_commonmark::parse(format!(
+			"$\\eqref{{x}}$\n\n{extra}<details>\n<summary>More</summary>\n\n$$\\begin{{equation}}x\\label{{x}}\\end{{equation}}$$\n\n</details>\n",
+		)),
+	));
+	let id = document.blocks().last().unwrap().id();
+	let mut engine = crate::layout::LayoutEngine::new();
+	let mut opts = crate::test_support::options();
+	let layout = engine.layout(&document, &opts);
+	assert_eq!(layout.math_errors, 0);
+	let target = layout.blocks[0]
+		.links()
+		.next()
+		.unwrap()
+		.0
+		.url
+		.strip_prefix('#')
+		.unwrap()
+		.to_owned();
+	assert!(layout.anchor_y(&target).is_none());
+	opts.force_open = true;
+	assert!(engine.layout(&document, &opts).anchor_y(&target).is_some());
+	let mut session = ReaderSession::default();
+	session.accept(
+		crate::worker::ReaderSnapshot {
+			blocked_images: Default::default(),
+			document,
+			layout,
+			content_version: 1,
+			complete: true,
+			parse_complete: true,
+			remote_deferred: 0,
+		},
+		300.,
+		None,
+	);
+	session.pending_anchor = Some(PendingAnchor {
+		target: target.as_str().into(),
+		revision: None,
+	});
+	assert!(session.open_enclosing_details(target.as_str()));
+	assert_eq!(session.details_open.get(&id), Some(&true));
+	session
+		.display
+		.snapshot
+		.set_disclosures(&session.details_open, false);
+	assert_eq!(session.resolve_anchor(300.), Some(Ok(())));
+}

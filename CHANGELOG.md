@@ -21,6 +21,10 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+### Added
+
+- Number equations continuously across math blocks, skipping manually tagged rows. Follow standalone `$\ref{…}$` and `$\eqref{…}$` links to labeled equations.
+
 ### Changed
 
 - Equation tags now use text mode. Write math inside a tag as `\tag{$x^2$}` instead of `\tag{x^2}`. Use `$$…$$` for display math or `\(…\)` for inline math so the inner dollar signs stay inside the formula. Nested tags are no longer supported.

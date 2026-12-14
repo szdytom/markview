@@ -66,6 +66,7 @@ impl LayoutEngine {
 			Some(std::slice::from_ref(node)),
 			options,
 			images,
+			&cancelled,
 		);
 		self.complete_layout(document, layout, |_| true, cancelled)
 	}
@@ -94,8 +95,13 @@ impl LayoutEngine {
 				.expect("the layout root must belong to the source document");
 			&siblings[start..(start + 64).min(siblings.len())]
 		};
-		let layout =
-			self.begin_layout_root(document, Some(roots), options, images);
+		let layout = self.begin_layout_root(
+			document,
+			Some(roots),
+			options,
+			images,
+			&cancelled,
+		);
 		self.complete_prefix(document, layout, height, &cancelled)
 	}
 }

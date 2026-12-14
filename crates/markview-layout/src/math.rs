@@ -1,4 +1,5 @@
 use crate::{limits::Limits, style::TextAppearance};
+use ratex_parser::{Mode, ParseNode, parse_node::ArrayTag};
 use ratex_types::{DisplayList, MathStyle};
 use std::{collections::HashMap, sync::Arc};
 
@@ -13,7 +14,175 @@ pub struct MathBox {
 	pub appearance: Arc<TextAppearance>,
 }
 
-type CacheKey = (String, bool, u32, u64);
+type CacheKey = (String, bool, u32, u64, usize);
+
+/// RaTeX 0.1.16 represents both automatic numbers and user tags as
+/// `Explicit`. Only generated numbers consist of locationless math glyphs.
+/// A numeric `\tag{1}` has a text-mode digit and must keep its literal value.
+fn automatic(nodes: &[ParseNode]) -> bool {
+	let [left, digits @ .., right] = nodes else {
+		return false;
+	};
+	left.symbol_text() == Some("(")
+		&& right.symbol_text() == Some(")")
+		&& !digits.is_empty()
+		&& digits.iter().all(|node| matches!(node,
+			ParseNode::MathOrd { text, loc: None, .. } if matches!(text.as_bytes(), [b'0'..=b'9'])
+		))
+}
+
+/// Formatting groups preserve the enclosing equation context.
+pub(crate) fn groups(node: &mut ParseNode) -> [&mut [ParseNode]; 3] {
+	use std::slice::from_mut;
+	fn optional(node: &mut Option<Box<ParseNode>>) -> &mut [ParseNode] {
+		node.as_deref_mut().map(from_mut).unwrap_or_default()
+	}
+	use ParseNode::*;
+	match node {
+		OrdGroup { body, .. }
+		| Styling { body, .. }
+		| Sizing { body, .. }
+		| Color { body, .. }
+		| Text { body, .. }
+		| LeftRight { body, .. }
+		| MClass { body, .. }
+		| Href { body, .. }
+		| HBox { body, .. }
+		| Pmb { body, .. }
+		| Phantom { body, .. }
+		| Op {
+			body: Some(body), ..
+		}
+		| OperatorName { body, .. }
+		| Html { body, .. } => [body, &mut [], &mut []],
+		SupSub { base, sup, sub, .. } => {
+			[optional(base), optional(sup), optional(sub)]
+		}
+		GenFrac { numer, denom, .. } => {
+			[from_mut(numer), from_mut(denom), &mut []]
+		}
+		Sqrt { body, index, .. }
+		| XArrow {
+			body, below: index, ..
+		} => [from_mut(body), optional(index), &mut []],
+		Accent { base: body, .. }
+		| AccentUnder { base: body, .. }
+		| HorizBrace { base: body, .. }
+		| Overline { body, .. }
+		| Underline { body, .. }
+		| VPhantom { body, .. }
+		| Enclose { body, .. }
+		| Font { body, .. }
+		| RaiseBox { body, .. }
+		| Smash { body, .. }
+		| VCenter { body, .. }
+		| Lap { body, .. } => [from_mut(body), &mut [], &mut []],
+		_ => [&mut [], &mut [], &mut []],
+	}
+}
+
+/// RaTeX extracts only trailing row directives from the last cell.
+fn row_directive(
+	nodes: &mut [ParseNode],
+	directive: &mut Option<ArrayTag>,
+) -> Result<(), &'static str> {
+	for node in nodes {
+		match node {
+			ParseNode::NoNumber { .. } => {
+				directive.get_or_insert(ArrayTag::Auto(false));
+			}
+			ParseNode::Tag { tag, body, .. } if body.is_empty() => {
+				if matches!(directive, Some(ArrayTag::Explicit(_))) {
+					return Err(r"Multiple \tag in a row");
+				}
+				*directive = Some(ArrayTag::Explicit(std::mem::take(tag)));
+				*node = ParseNode::NoNumber {
+					mode: Mode::Math,
+					loc: None,
+				};
+			}
+			_ => {
+				for body in groups(node) {
+					row_directive(body, directive)?;
+				}
+			}
+		}
+	}
+	Ok(())
+}
+
+/// Visit the same rows for document analysis and for drawing. Explicit tags
+/// and suppressed rows occupy a row but do not advance the document counter.
+pub(crate) fn equation_rows(
+	ast: &mut [ParseNode],
+	array_size: &mut impl FnMut(usize),
+	visit: &mut impl FnMut(&mut Vec<ParseNode>),
+) -> Result<(), &'static str> {
+	for node in ast {
+		match node {
+			ParseNode::Array { body, tags, .. } => {
+				let rows = body.len();
+				array_size(rows);
+				for (i, cells) in body.iter_mut().enumerate() {
+					let current = tags.as_mut().map(|tags| &mut tags[i]);
+					let mut directive = None;
+					row_directive(cells, &mut directive)?;
+					if matches!(&current, Some(ArrayTag::Explicit(nodes)) if !automatic(nodes))
+					{
+						if matches!(directive, Some(ArrayTag::Explicit(_))) {
+							return Err(r"Multiple \tag in a row");
+						}
+						continue;
+					}
+					if let Some(directive) = directive {
+						// Starred environments may have no tag vector yet.
+						tags.get_or_insert_with(|| {
+							vec![ArrayTag::Auto(false); rows]
+						})[i] = directive;
+					} else if let Some(ArrayTag::Explicit(nodes)) = current {
+						visit(nodes);
+					}
+				}
+			}
+			_ => {
+				for body in groups(node) {
+					equation_rows(body, array_size, visit)?
+				}
+			}
+		}
+	}
+	Ok(())
+}
+
+/// Group nonterminal directives so RaTeX leaves them in the cell for
+/// `row_directive`, just as it does for earlier cells.
+pub(crate) fn parse(source: &str) -> ratex_parser::ParseResult<Vec<ParseNode>> {
+	ratex_parser::parse(source).or_else(|error| {
+		if !error.message.contains("must appear at the end of the row")
+			&& !error.message.contains(r"both \tag and \nonumber")
+		{
+			return Err(error);
+		}
+		let grouped = markview_document::equations::group_directives(source);
+		ratex_parser::parse(&grouped)
+	})
+}
+
+fn numbered(latex: &str, mut counter: usize) -> Result<Vec<ParseNode>, String> {
+	let mut ast = parse(latex).map_err(|error| error.to_string())?;
+	equation_rows(&mut ast, &mut |_| {}, &mut |nodes| {
+		counter += 1;
+		nodes.clear();
+		nodes.extend(format!("({counter})").chars().map(|c| {
+			ParseNode::MathOrd {
+				mode: Mode::Math,
+				text: c.to_string(),
+				loc: None,
+			}
+		}));
+	})?;
+	Ok(ast)
+}
 
 #[derive(Default)]
 pub struct MathEngine {
@@ -59,8 +228,24 @@ impl MathEngine {
 		size: f32,
 		appearance: &TextAppearance,
 	) -> Result<Arc<MathBox>, String> {
-		let key =
-			(latex.to_string(), display, size.to_bits(), appearance.key());
+		self.layout_numbered(latex, display, size, appearance, 0)
+	}
+
+	pub(crate) fn layout_numbered(
+		&mut self,
+		latex: &str,
+		display: bool,
+		size: f32,
+		appearance: &TextAppearance,
+		start: usize,
+	) -> Result<Arc<MathBox>, String> {
+		let key = (
+			latex.to_string(),
+			display,
+			size.to_bits(),
+			appearance.key(),
+			start,
+		);
 		if let Some(value) = self.cache.get(&key) {
 			return value.clone();
 		}
@@ -80,8 +265,7 @@ impl MathEngine {
 		} else {
 			let shared_appearance = self.shared_appearance(appearance);
 			std::panic::catch_unwind(|| {
-				let ast =
-					ratex_parser::parse(latex).map_err(|e| e.to_string())?;
+				let ast = numbered(latex, start)?;
 				let opts = ratex_layout::LayoutOptions {
 					style: if display {
 						MathStyle::Display
