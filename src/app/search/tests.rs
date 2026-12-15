@@ -74,47 +74,42 @@ impl Harness {
 		self.settle();
 	}
 	fn settle(&mut self) {
+		struct Loop;
+		impl crate::app::window::Loop for Loop {
+			fn exit(&self) {}
+		}
 		let deadline = Instant::now() + Duration::from_secs(10);
 		while self.app.readers.session.search.preparing
 			|| self.app.readers.session.search.pending_navigation
+			|| self.app.readers.session.layout_pending
 		{
+			let event = self
+				.events
+				.recv_timeout(
+					deadline.saturating_duration_since(Instant::now()),
+				)
+				.expect("search or layout did not settle");
+			self.app.handle_user_event(&Loop, event);
+		}
+	}
+
+	fn check_navigation(&mut self) {
+		use markview_layout::style::Condition::SearchCurrent;
+		for (command, index) in [
+			(SearchCommand::SearchNext, 0),
+			(SearchCommand::SearchNext, 1),
+			(SearchCommand::SearchPrevious, 0),
+		] {
+			self.app.search_command(command);
+			assert_eq!(self.app.readers.session.search.current, Some(index));
 			assert!(
-				Instant::now() < deadline,
-				"search or navigation did not settle"
+				matches!(self.app.draw_search_highlights().as_slice(),
+					[Draw::Clipped { draws, .. }] if draws.iter().any(|draw| matches!(
+						draw, Draw::Rect(_, Paint::Styled(SearchCurrent, _))
+					))
+				),
+				"match {index} should be visible"
 			);
-			let event =
-				self.events.recv_timeout(Duration::from_secs(10)).unwrap();
-			match event {
-				Event::SearchReady(result) => self.app.search_ready(result),
-				Event::Parsed {
-					path,
-					content_version,
-					document,
-				} if self.app.readers.session.path.as_ref() == Some(&path)
-					&& self.app.readers.session.content_version
-						== content_version =>
-				{
-					self.app.readers.session.parse_complete = true;
-					self.app.readers.session.search.document = Some(document);
-					self.app.search_tick();
-				}
-				Event::Ready(mut update)
-					if update.version == self.app.readers.session.version =>
-				{
-					if let Some(Ok(reader)) = update.result.take() {
-						let viewport = self.app.viewport();
-						self.app.readers.session.accept(
-							reader,
-							viewport,
-							update.counts,
-						);
-						self.app.readers.session.displayed_version =
-							update.version;
-						self.app.apply_search_navigation();
-					}
-				}
-				_ => {}
-			}
 		}
 	}
 }
@@ -458,6 +453,43 @@ fn navigation_starts_near_viewport_wraps_and_opens_only_ancestors() {
 	h.app.close_search();
 	assert_eq!(h.app.readers.session.details_open.len(), 2);
 }
+#[test]
+fn navigation_after_reparse_reveals_the_current_match_in_both_directions() {
+	let mut h = Harness::new(&format!(
+		"needle\n\n{}needle\n",
+		"Paragraph.\n\n".repeat(80)
+	));
+	h.query("needle");
+	// Like returning from another tab, the layout worker has no cached
+	// parse of this file, but the tab still has its original search index.
+	let original = h.app.readers.session.display.snapshot.revision;
+	h.app.request(false);
+	h.settle();
+	assert_ne!(h.app.readers.session.display.snapshot.revision, original);
+	h.check_navigation();
+}
+
+#[test]
+fn navigation_after_edit_follows_reading_order() {
+	let source =
+		format!("Title\n\nneedle\n\n{}needle\n", "Paragraph.\n\n".repeat(80));
+	let mut h = Harness::new(&source);
+	h.app.request(false);
+	h.settle();
+	h.query("needle");
+	let path = h.app.readers.session.path.clone().unwrap();
+	std::fs::write(&path, source.replacen("needle", "edited needle", 1))
+		.unwrap();
+	h.app.reload_document(&path, true);
+	h.settle();
+	let hits = &h.app.readers.session.search.matches;
+	assert!(hits[0].block > hits[1].block);
+	h.check_navigation();
+	h.app.search_command(SearchCommand::SearchCase);
+	h.settle();
+	assert_eq!(h.app.readers.session.search.current, Some(0));
+}
+
 #[test]
 fn horizontal_navigation_reveals_code_and_table_targets() {
 	let source = format!(
@@ -1062,6 +1094,8 @@ fn search_navigation_cancels_restoration_before_later_layouts_arrive() {
 		session.snapshot_complete = false;
 		session.layout_pending = true;
 		session.scrolling.offset = 0.0;
+		// Auto-refresh at the bottom defers following the end until completion.
+		session.scrolling.target = Some(f32::INFINITY);
 		session.search.current = Some(hit);
 		session.search.pending_navigation = true;
 		h.app.apply_search_navigation();

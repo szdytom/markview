@@ -31,6 +31,7 @@ at the same level, without `[brackets]`.
 
 ### Fixed
 
+- Keep the active search match visible when navigating after a document refresh or tab switch.
 - Keep punctuation and circled numbers in math visible and correctly spaced on screen and in exported PDFs when the document fonts contain them.
 - Show every digit in automatically generated equation numbers from 10 onward.
 

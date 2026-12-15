@@ -10,12 +10,14 @@ use crate::{
 	layout::{Draw, Paint, Rect},
 	state::{Command, PanelPage, TextField},
 };
+use markview_document::{BlockId, Document, DocumentRevision};
 use markview_layout::{
 	scene::{PlacedBlock, ScrollbarMetrics, Viewport},
 	search::{SearchIndex, SearchMatch, SearchOptions},
 	text_input::TextInput,
 };
 use std::{
+	ops::Range,
 	path::PathBuf,
 	sync::{Arc, Condvar, Mutex, atomic::Ordering},
 	time::{Duration, Instant},
@@ -27,6 +29,19 @@ const ACTIONS_WIDTH: f32 = 12.0 + CONTROL + 4.0 * ACTION_PITCH;
 
 pub(super) fn bottom(open: bool) -> f32 {
 	if open { HEIGHT } else { super::BOTTOM }
+}
+
+/// Incremental edits allocate new block IDs in the middle of reading order.
+fn matches_in_block(
+	document: &Document,
+	matches: &[SearchMatch],
+	block: BlockId,
+) -> Range<usize> {
+	let path = document.path_of(block);
+	let start =
+		matches.partition_point(|hit| document.path_of(hit.block) < path);
+	let len = matches[start..].partition_point(|hit| hit.block == block);
+	start..start + len
 }
 
 fn search_scroll_target(
@@ -73,7 +88,8 @@ pub(crate) struct SearchState {
 	pub queued_navigation: Option<bool>,
 	pub dirty: bool,
 	pub sequence: u64,
-	pub content: Option<u64>,
+	/// A tab can reparse the same file version after the worker switches files.
+	content: Option<(u64, DocumentRevision)>,
 	pub query: String,
 	pub preparing: bool,
 	progress_at: Option<Instant>,
@@ -83,6 +99,13 @@ pub(crate) struct SearchState {
 	pub needs_query: bool,
 }
 impl SearchState {
+	fn prepare(&mut self, sequence: u64) {
+		self.sequence = sequence;
+		self.preparing = true;
+		self.progress_at = Some(Instant::now() + Duration::from_millis(100));
+		self.dirty = true;
+		self.pending_navigation = false;
+	}
 	pub(super) fn progress_deadline(&self) -> Option<Instant> {
 		self.progress_at.filter(|_| self.open && self.preparing)
 	}
@@ -110,7 +133,7 @@ struct Request {
 	query: String,
 	options: SearchOptions,
 }
-type Inbox = crate::mailbox::Inbox<Request, Option<(PathBuf, u64)>>;
+type Inbox = crate::mailbox::Inbox<Request, Option<DocumentRevision>>;
 
 pub(super) struct Worker {
 	inbox: Arc<(Mutex<Inbox>, Condvar)>,
@@ -127,7 +150,7 @@ impl Worker {
 		let handle = std::thread::Builder::new()
 			.name("markview-search".into())
 			.spawn(move || {
-				let mut cache: Option<(PathBuf, u64, SearchIndex)> = None;
+				let mut cache: Option<(DocumentRevision, SearchIndex)> = None;
 				loop {
 					let (request, index_version) = {
 						let (lock, wake) = &*shared;
@@ -159,12 +182,10 @@ impl Worker {
 					if cancelled() {
 						continue;
 					}
-					if cache.as_ref().is_none_or(|(p, v, _)| {
-						p != &request.path || *v != request.content
-					}) {
+					let revision = request.document.revision();
+					if cache.as_ref().is_none_or(|(v, _)| *v != revision) {
 						cache = Some((
-							request.path.clone(),
-							request.content,
+							revision,
 							match SearchIndex::new_cancellable(
 								&request.document,
 								|| {
@@ -180,7 +201,7 @@ impl Worker {
 						));
 					}
 					if let Some(matches) =
-						cache.as_ref().unwrap().2.find_cancellable(
+						cache.as_ref().unwrap().1.find_cancellable(
 							&request.query,
 							request.options,
 							cancelled,
@@ -220,10 +241,9 @@ impl Worker {
 	fn submit(&self, request: Request) {
 		let (lock, wake) = &*self.inbox;
 		let mut inbox = Inbox::lock(lock);
-		if inbox.control.as_ref().is_none_or(|(path, content)| {
-			path != &request.path || *content != request.content
-		}) {
-			inbox.control = Some((request.path.clone(), request.content));
+		let revision = request.document.revision();
+		if inbox.control != Some(revision) {
+			inbox.control = Some(revision);
 			self.control.generation.fetch_add(1, Ordering::Relaxed);
 		}
 		if inbox.stopped {
@@ -383,13 +403,8 @@ impl<P: SendEvent> App<P> {
 		self.search_changed();
 	}
 	pub(super) fn search_changed(&mut self) {
-		let sequence = self.search_worker.cancel();
 		let search = &mut self.readers.session.search;
-		search.sequence = sequence;
-		search.preparing = true;
-		search.progress_at = Some(Instant::now() + Duration::from_millis(100));
-		search.dirty = true;
-		search.pending_navigation = false;
+		search.prepare(self.search_worker.cancel());
 		search.queued_navigation = None;
 		self.search_tick();
 		self.redraw();
@@ -402,40 +417,33 @@ impl<P: SendEvent> App<P> {
 		}
 	}
 	pub(super) fn search_tick(&mut self) {
-		if !self.readers.session.search.open {
-			return;
-		}
-		let session = &self.readers.session;
-		if session.search.input.is_composing() {
-			return;
-		}
-		if session.search.content != Some(session.content_version)
-			&& !session.search.dirty
-		{
-			self.readers.session.search.matches = Arc::default();
-			self.search_changed();
-			return;
-		}
 		let session = &mut self.readers.session;
-		if !session.search.dirty || !session.parse_complete {
+		let search = &mut session.search;
+		if !search.open
+			|| search.input.is_composing()
+			|| !session.parse_complete
+		{
 			return;
 		}
 		let (Some(document), Some(path)) = (
-			session
-				.search
-				.document
-				.clone()
-				.or_else(|| session.document.clone()),
-			session.path.clone(),
+			search.document.as_ref().or(session.document.as_ref()),
+			session.path.as_ref(),
 		) else {
 			return;
 		};
-		let search = &mut session.search;
+		let content = (session.content_version, document.revision());
+		if !search.dirty && search.content == Some(content) {
+			return;
+		}
+		let document = document.clone();
+		if !search.dirty {
+			search.prepare(self.search_worker.cancel());
+		}
 		search.dirty = false;
-		search.content = Some(session.content_version);
+		search.content = Some(content);
 		search.query = search.input.text().to_owned();
 		self.search_worker.submit(Request {
-			path,
+			path: path.clone(),
 			content: session.content_version,
 			sequence: search.sequence,
 			document,
@@ -458,13 +466,18 @@ impl<P: SendEvent> App<P> {
 			.cloned()
 			.or_else(|| search.retained.take());
 		search.current = previous.and_then(|old| {
-			result
-				.matches
-				.binary_search_by_key(
-					&(old.block, old.field, old.range.start),
-					|hit| (hit.block, hit.field, hit.range.start),
-				)
+			let document =
+				search.document.as_ref().or(session.document.as_ref())?;
+			if old.revision != document.revision() {
+				return None;
+			}
+			let hits = matches_in_block(document, &result.matches, old.block);
+			result.matches[hits.clone()]
+				.binary_search_by_key(&(old.field, old.range.start), |hit| {
+					(hit.field, hit.range.start)
+				})
 				.ok()
+				.map(|i| hits.start + i)
 				.filter(|&i| result.matches[i] == old)
 		});
 		search.matches = result.matches;
@@ -582,6 +595,9 @@ impl<P: SendEvent> App<P> {
 			return;
 		}
 		session.saved_reading = None;
+		// A pending follow-to-end would override the jump on the final layout.
+		session.follow_update = false;
+		session.scrolling.target = None;
 		if session.accepted_revision != session.content_version {
 			return;
 		}
@@ -836,9 +852,13 @@ impl<P: SendEvent> App<P> {
 		use markview_layout::style::{ColorField as C, Condition};
 		let session = &self.readers.session;
 		let search = &session.search;
+		let Some(document) = &session.document else {
+			return vec![];
+		};
 		if !search.open
-			|| search.matches.is_empty()
-			|| search.content != Some(session.content_version)
+			|| search.matches.first().is_none_or(|hit| {
+				hit.revision != session.display.snapshot.revision
+			})
 			|| session.accepted_revision != session.content_version
 		{
 			return vec![];
@@ -847,25 +867,29 @@ impl<P: SendEvent> App<P> {
 		let visible = session.scrolling.offset
 			..session.scrolling.offset + self.viewport();
 		let mut out = Vec::new();
+		let mut block = None;
+		let mut hits = 0..0;
 		session.display.snapshot.visit_search_clusters(
 			&session.display.horizontal,
 			visible,
-			|bi, field, range, mut rect| {
-				let key = (bi, field);
-				let first = search.matches.partition_point(|hit| {
-					(hit.block, hit.field) < key
-						|| ((hit.block, hit.field) == key
-							&& hit.range.end <= range.start)
+			|id, field, range, mut rect| {
+				if block != Some(id) {
+					block = Some(id);
+					hits = matches_in_block(document, &search.matches, id);
+				}
+				let matches = &search.matches[hits.clone()];
+				let first = matches.partition_point(|hit| {
+					hit.field < field
+						|| (hit.field == field && hit.range.end <= range.start)
 				});
 				let mut active = None;
-				for (i, hit) in search.matches.iter().enumerate().skip(first) {
-					if (hit.block, hit.field) != key
-						|| hit.range.start >= range.end
-					{
+				for (i, hit) in matches.iter().enumerate().skip(first) {
+					if hit.field != field || hit.range.start >= range.end {
 						break;
 					}
 					active = Some(
-						active.unwrap_or(false) || search.current == Some(i),
+						active.unwrap_or(false)
+							|| search.current == Some(hits.start + i),
 					);
 				}
 				if let Some(active) = active {
