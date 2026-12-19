@@ -484,6 +484,15 @@ fn selection_endpoints_exclude_automatic_mixed_script_spacing() {
 		("测试MarkView", "测试", false, true),
 		("a测b", "测", true, true),
 		("MarkView 测试文本", " 测试", false, false),
+		("中(甲)文", "中", false, true),
+		("中(甲)文", "文", true, false),
+		("中(甲)文", "(甲)", false, false),
+		("中(甲)文", "中(", false, false),
+		("中(甲)文", ")文", false, false),
+		("第(一)章", "一", false, false),
+		("参考文献[12]和附录[甲]", "和", true, false),
+		("参考文献[12]和附录[甲]", "录", false, true),
+		("参考文献[12]和附录[甲]", "[12]", false, false),
 	] {
 		let options = LayoutOptions {
 			justify: false,

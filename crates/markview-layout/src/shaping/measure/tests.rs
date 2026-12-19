@@ -59,6 +59,7 @@ fn measurements_match_full_shaping_without_retaining_ink_bounds() {
 			"office ffi fi  ",
 			"e\u{301} a\u{308}",
 			"中文 typography，“测试”！",
+			"浓度(mg/L)增大，参考文献[12]和附录[甲]。",
 			"\u{202e}office ab\u{202c}",
 			"مرحبا العربية",
 			"👩‍💻 ✈️ 🇨🇳",

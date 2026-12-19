@@ -263,6 +263,8 @@ The same choices apply to the independent background edges. Each line fragment u
 
 CJK prose keeps the same quarter-em gap outside an adjacent inline code background whether the code contains Chinese, Latin or symbols. This gap is separate from the chip's padding, participates in justification, and disappears at a line break. Explicit whitespace already separates the runs and does not gain an extra gap.
 
+Half-width parentheses and square brackets take the same quarter-em gap on their outer side beside Han or kana: before `(` or `[`, and after `)` or `]`. The gap is not added inside the brackets, beside full-width brackets, after existing whitespace, inside inline code or math, or across superscript and subscript boundaries. It compresses with the mixed-script gap under justification and disappears at a line break.
+
 `baseline` shifts glyphs, their background and line decorations together and contributes to the text's layout edges. It is additive with superscript positioning and does not disable mixed-script spacing. A value of `-0.08` raises 16.2px text by 1.296px. Bundled reader and Print inline code use that offset, retain `size = 0.9`, and keep their existing padding.
 
 Underlines sit below the baseline with a thickness that scales with the text size and skips descending glyph outlines with a small clearance. CJK text keeps one continuous underline, and strikethrough remains an unbroken line across its run. Reader windows and PDF exports share the same rule geometry, with no new style property needed beyond `decoration`.

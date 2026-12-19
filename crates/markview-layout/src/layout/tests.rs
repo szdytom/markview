@@ -2626,6 +2626,258 @@ fn han_next_to_latin_gains_a_quarter_em() {
 }
 
 #[test]
+fn halfwidth_brackets_gain_mixed_gaps_only_on_their_outer_sides() {
+	type ExpectedGap<'a> = (&'a str, (f32, f32));
+	let size = 18.0;
+	let gap = size * 0.25;
+	let cases: &[(&str, &[ExpectedGap<'_>])] = &[
+		(
+			"浓度(mg/L)增大\n",
+			&[("度", (0.0, gap)), ("增", (gap, 0.0))],
+		),
+		(
+			"参考文献[12]和附录[甲]\n",
+			&[("献", (0.0, gap)), ("和", (gap, 0.0)), ("录", (0.0, gap))],
+		),
+		("第(一)章\n", &[("第", (0.0, gap)), ("章", (gap, 0.0))]),
+		(
+			"调用f(x)获取数组[i]值\n",
+			&[
+				("用", (0.0, gap)),
+				("获", (gap, 0.0)),
+				("组", (0.0, gap)),
+				("值", (gap, 0.0)),
+			],
+		),
+		("呼(あ)と\n", &[("呼", (0.0, gap)), ("と", (gap, 0.0))]),
+		("考[甲]和\n", &[("考", (0.0, gap)), ("和", (gap, 0.0))]),
+		(
+			"測試(内容)結束\n",
+			&[("試", (0.0, gap)), ("結", (gap, 0.0))],
+		),
+	];
+	for (source, expected) in cases {
+		let doc = markview_commonmark::parse(*source);
+		let snapshot = LayoutEngine::new().layout(
+			&doc,
+			&LayoutOptions {
+				width: 4000.0,
+				font_size: size,
+				justify: false,
+				..Default::default()
+			},
+		);
+		let node = &snapshot.blocks[0].layout.text[0];
+		let actual: Vec<(String, (f32, f32))> = node
+			.clusters
+			.iter()
+			.filter(|c| c.mixed_spacing.0 != 0.0 || c.mixed_spacing.1 != 0.0)
+			.map(|c| (node.text[c.range.clone()].to_string(), c.mixed_spacing))
+			.collect();
+		assert_eq!(actual.len(), expected.len(), "{source}: {actual:?}");
+		for ((text, spacing), (want_text, want_spacing)) in
+			actual.iter().zip(*expected)
+		{
+			assert_eq!(text, want_text, "{source}: {actual:?}");
+			assert!(
+				(spacing.0 - want_spacing.0).abs() < 0.01
+					&& (spacing.1 - want_spacing.1).abs() < 0.01,
+				"{source}: {actual:?}"
+			);
+		}
+	}
+}
+
+#[test]
+fn halfwidth_bracket_gaps_respect_typographic_exclusions() {
+	let size = 18.0;
+	let gaps = |source: &str| {
+		let doc = markview_commonmark::parse(source);
+		let snapshot = LayoutEngine::new().layout(
+			&doc,
+			&LayoutOptions {
+				width: 4000.0,
+				font_size: size,
+				justify: false,
+				..Default::default()
+			},
+		);
+		let node = &snapshot.blocks[0].layout.text[0];
+		node.clusters
+			.iter()
+			.filter(|c| c.mixed_spacing.0 != 0.0 || c.mixed_spacing.1 != 0.0)
+			.map(|c| (node.text[c.range.clone()].to_string(), c.mixed_spacing))
+			.collect::<Vec<_>>()
+	};
+	for source in [
+		"中（甲）文\n",
+		"f(x)[i]\n",
+		"中 (甲) 文\n",
+		"`中(甲)`\n",
+		"中$(x)$文\n",
+	] {
+		assert!(gaps(source).is_empty(), "{source}: {:?}", gaps(source));
+	}
+
+	let ofm = markview_commonmark::Dialect {
+		ofm: true,
+		..Default::default()
+	};
+	for source in [
+		"中<sup>(a)</sup>\n",
+		"中<sub>[a]</sub>\n",
+		"<sup>中</sup>(a)\n",
+		"<sub>中</sub>[a]\n",
+	] {
+		let doc = markview_commonmark::parse_with(source, ofm);
+		let snapshot = LayoutEngine::new().layout(
+			&doc,
+			&LayoutOptions {
+				width: 4000.0,
+				font_size: size,
+				justify: false,
+				..Default::default()
+			},
+		);
+		let node = &snapshot.blocks[0].layout.text[0];
+		assert!(
+			node.clusters.iter().all(|c| c.mixed_spacing == (0.0, 0.0)),
+			"{source}: {:?}",
+			node.clusters
+				.iter()
+				.map(|c| (
+					c.mixed_spacing,
+					node.text[c.range.clone()].to_string()
+				))
+				.collect::<Vec<_>>()
+		);
+	}
+
+	let note = markview_commonmark::parse("文[^注]\n\n[^注]: 注释\n");
+	let snapshot = LayoutEngine::new().layout(
+		&note,
+		&LayoutOptions {
+			width: 4000.0,
+			font_size: size,
+			justify: false,
+			..Default::default()
+		},
+	);
+	let node = &snapshot.blocks[0].layout.text[0];
+	assert!(
+		node.clusters.iter().all(|c| c.mixed_spacing == (0.0, 0.0)),
+		"{:?}",
+		node.clusters
+			.iter()
+			.map(|c| (c.mixed_spacing, node.text[c.range.clone()].to_string()))
+			.collect::<Vec<_>>()
+	);
+
+	// Existing inline-code outer spacing already covers a code bracket beside
+	// Han, so the bracket rule must not add a second quarter em.
+	let han_width = |source: &str| {
+		let doc = markview_commonmark::parse(source);
+		let snapshot = LayoutEngine::new().layout(
+			&doc,
+			&LayoutOptions {
+				width: 4000.0,
+				font_size: size,
+				justify: false,
+				..Default::default()
+			},
+		);
+		let node = &snapshot.blocks[0].layout.text[0];
+		node.clusters
+			.iter()
+			.find(|c| &node.text[c.range.clone()] == "中")
+			.unwrap()
+			.rect
+			.w
+	};
+	let (bracket, code) = (han_width("中(甲)\n"), han_width("中`(甲)`\n"));
+	assert!((bracket - code).abs() < 0.01, "{bracket} versus {code}");
+}
+
+#[test]
+fn halfwidth_bracket_gaps_compress_and_drop_at_line_breaks() {
+	let size = 18.0;
+	let gap = size * 0.25;
+	let wide = lines_of("中(甲)\n", 4000.0, false);
+	let total = right_of(&wide[0]);
+	let plain = wide[0][0].1.w - gap;
+	let doc = markview_commonmark::parse("中(甲)\n");
+	let snapshot = LayoutEngine::new().layout(
+		&doc,
+		&LayoutOptions {
+			width: total - gap * 0.5,
+			font_size: size,
+			justify: true,
+			justification: crate::JustificationLimits {
+				tracking_min: 0.0,
+				tracking_max: 0.0,
+				..Default::default()
+			},
+			..Default::default()
+		},
+	);
+	let rows = drawn_lines(&snapshot);
+	assert_eq!(rows.len(), 1, "{rows:?}");
+	let node = &snapshot.blocks[0].layout.text[0];
+	let first = node.clusters.at(0);
+	assert!(
+		(first.mixed_spacing.1 - gap * 0.5).abs() < 0.01,
+		"{:?}",
+		first.mixed_spacing
+	);
+	assert!(
+		(first.rect.w - (plain + gap * 0.5)).abs() < 0.01,
+		"{} against {}",
+		first.rect.w,
+		plain + gap * 0.5
+	);
+
+	let wide = lines_of("甲)乙\n", 4000.0, false);
+	let width = wide[0][0].1.w + wide[0][1].1.w + 0.1;
+	let doc = markview_commonmark::parse("甲)乙\n");
+	let snapshot = LayoutEngine::new().layout(
+		&doc,
+		&LayoutOptions {
+			width,
+			font_size: size,
+			justify: false,
+			..Default::default()
+		},
+	);
+	let rows = drawn_lines(&snapshot);
+	assert_eq!(rows.len(), 2, "{rows:?}");
+	assert_eq!(rows[0].last().unwrap().0, ")");
+	assert_eq!(rows[1][0].0, "乙");
+	let node = &snapshot.blocks[0].layout.text[0];
+	let last = node.clusters.last().unwrap();
+	assert_eq!(last.mixed_spacing, (0.0, 0.0));
+	assert!((last.rect.w - wide[0][2].1.w + gap).abs() < 0.01);
+
+	let doc = markview_commonmark::parse("中(甲)\n");
+	let snapshot = LayoutEngine::new().layout(
+		&doc,
+		&LayoutOptions {
+			width: total - gap * 0.5,
+			font_size: size,
+			justify: false,
+			..Default::default()
+		},
+	);
+	let rows = drawn_lines(&snapshot);
+	assert_eq!(rows.len(), 2, "{rows:?}");
+	assert_eq!(rows[0].last().unwrap().0, "中");
+	assert_eq!(rows[1][0].0, "(");
+	let node = &snapshot.blocks[0].layout.text[0];
+	let first = node.clusters.at(0);
+	assert_eq!(first.mixed_spacing, (0.0, 0.0));
+	assert!((first.rect.w - plain).abs() < 0.01);
+}
+
+#[test]
 fn a_justified_cjk_line_reaches_the_measure() {
 	let doc = markview_commonmark::parse(
 		"这是一段用于测试中文排版效果的文字，它应当填满整行并且每个字之间的\

@@ -463,8 +463,10 @@ pub(crate) fn cjk_punct(
 /// Insert the mixed CJK and Latin gap of CLReq 3.2.2.
 ///
 /// CJK prose also keeps this gap outside an inline code chip, regardless of
-/// its script. The blank belongs to the CJK cluster, so a line break drops it.
-/// Superscripts are already set apart and do not gain a gap.
+/// its script, and outside the outer side of half-width parentheses and square
+/// brackets. The blank belongs to the CJK cluster, so a line break drops it.
+/// Superscripts and subscripts are already set apart and do not gain a gap
+/// across a script shift.
 pub(crate) fn space_mixed_scripts(
 	clusters: &mut ShapedText,
 	text: &str,
@@ -495,16 +497,25 @@ fn space_mixed<C: AsRef<ClusterMetrics> + AsMut<ClusterMetrics>>(
 	let styles = spacing_styles(clusters, spans);
 	for i in 0..clusters.len() {
 		let c = first_char(text, &clusters[i]);
-		let (shifted, code) = styles[i];
+		let (superscript, subscript, code) = styles[i];
 		if is_han_kana(c) {
-			let adjacent = |j: usize| {
+			let adjacent = |j: usize, opening: bool| {
 				let other = first_char(text, &clusters[j]);
-				styles[j].0 == shifted
+				let (other_superscript, other_subscript, other_code) =
+					styles[j];
+				other_superscript == superscript
 					&& (is_word_spaced(other)
-						|| (!code && styles[j].1 && !other.is_whitespace()))
+						|| (!code && other_code && !other.is_whitespace())
+						|| (!code
+							&& !other_code
+							&& other_subscript == subscript
+							&& matches!(
+								(opening, other),
+								(true, '(' | '[') | (false, ')' | ']')
+							)))
 			};
-			let left = i > 0 && adjacent(i - 1);
-			let right = i + 1 < clusters.len() && adjacent(i + 1);
+			let left = i > 0 && adjacent(i - 1, false);
+			let right = i + 1 < clusters.len() && adjacent(i + 1, true);
 			let cluster = clusters[i].as_mut();
 			cluster.mixed = (left, right);
 			if left {
@@ -520,11 +531,12 @@ fn space_mixed<C: AsRef<ClusterMetrics> + AsMut<ClusterMetrics>>(
 	}
 }
 
-/// Superscript and inline-code status, found by walking spans in reading order.
+/// Superscript, subscript and inline-code status, found by walking spans in
+/// reading order.
 fn spacing_styles(
 	clusters: &[impl AsRef<ClusterMetrics>],
 	spans: &[Span],
-) -> Vec<(bool, bool)> {
+) -> Vec<(bool, bool, bool)> {
 	let mut styles = Vec::with_capacity(clusters.len());
 	let mut cursor = 0;
 	for cluster in clusters {
@@ -538,8 +550,12 @@ fn spacing_styles(
 			spans
 				.get(cursor)
 				.filter(|span| span.range.contains(&cluster.range.start))
-				.map_or((false, false), |span| {
-					(span.style.superscript, span.style.code)
+				.map_or((false, false, false), |span| {
+					(
+						span.style.superscript,
+						span.style.subscript,
+						span.style.code,
+					)
 				}),
 		);
 	}
@@ -921,6 +937,124 @@ mod tests {
 		assert_eq!(clusters[2].width, 18.0 + gap);
 		assert_eq!(clusters[0].mixed, (false, true));
 		assert_eq!(clusters[2].mixed, (true, false));
+	}
+
+	#[test]
+	fn halfwidth_brackets_gain_the_mixed_gap_on_their_outer_sides() {
+		for text in ["中(甲)文", "第(一)章", "考[甲]和", "呼(あ)と"]
+		{
+			let (text, mut shaped) = per_char(text, 18.0);
+			space_mixed_scripts(&mut shaped, &text, &[], 18.0);
+			let gap = 18.0 * MIXED_GAP;
+			let clusters = &shaped.clusters;
+			assert_eq!(clusters.len(), 5, "{text}");
+			// The Han or kana before an opening bracket faces its outer left
+			// side; the one after a closing bracket faces its outer right.
+			assert_eq!(clusters[0].mixed, (false, true), "{text}");
+			assert_eq!(clusters[0].width, 18.0 + gap, "{text}");
+			// Inside the brackets neither side takes a gap.
+			for cluster in &clusters[1..4] {
+				assert_eq!(cluster.mixed, (false, false), "{text}");
+				assert_eq!(cluster.width, 18.0, "{text}");
+			}
+			assert_eq!(clusters[4].mixed, (true, false), "{text}");
+			assert_eq!(clusters[4].width, 18.0 + gap, "{text}");
+		}
+	}
+
+	#[test]
+	fn halfwidth_brackets_skip_fullwidth_western_spaces_and_math() {
+		for text in [
+			"中（甲）文",
+			"a(x)b[1]",
+			"中 (甲) 文",
+			"中\u{fffc}(a)\u{fffc}文",
+		] {
+			let (text, mut shaped) = per_char(text, 18.0);
+			space_mixed_scripts(&mut shaped, &text, &[], 18.0);
+			for cluster in &shaped.clusters {
+				assert_eq!(cluster.mixed, (false, false), "{text}");
+			}
+		}
+	}
+
+	#[test]
+	fn halfwidth_brackets_do_not_duplicate_inline_code_spacing() {
+		let gap = 18.0 * MIXED_GAP;
+		// Brackets and Han inside one code run are set literally.
+		let (text, mut shaped) = per_char("中(甲)", 18.0);
+		let span = Span {
+			link: None,
+			range: 0..text.len(),
+			style: TextStyle {
+				code: true,
+				..Default::default()
+			},
+			math_error: false,
+			footnote_ref: false,
+		};
+		space_mixed_scripts(&mut shaped, &text, &[span], 18.0);
+		assert!(shaped.clusters.iter().all(|c| c.mixed == (false, false)));
+
+		// A bracket in a code chip beside plain Han already has the chip's
+		// outer gap, and does not gain a second one.
+		let (text, mut shaped) = per_char("中(甲)", 18.0);
+		let span = Span {
+			link: None,
+			range: 3..text.len(),
+			style: TextStyle {
+				code: true,
+				..Default::default()
+			},
+			math_error: false,
+			footnote_ref: false,
+		};
+		space_mixed_scripts(&mut shaped, &text, &[span], 18.0);
+		assert_eq!(shaped.clusters[0].mixed, (false, true));
+		assert_eq!(shaped.clusters[0].width, 18.0 + gap);
+		assert_eq!(shaped.clusters[2].width, 18.0);
+
+		// Han inside code does not gain a bracket gap against text outside.
+		let (text, mut shaped) = per_char("中(甲)", 18.0);
+		let span = Span {
+			link: None,
+			range: 0..3,
+			style: TextStyle {
+				code: true,
+				..Default::default()
+			},
+			math_error: false,
+			footnote_ref: false,
+		};
+		space_mixed_scripts(&mut shaped, &text, &[span], 18.0);
+		assert!(shaped.clusters.iter().all(|c| c.mixed == (false, false)));
+	}
+
+	#[test]
+	fn halfwidth_brackets_respect_superscript_and_subscript_shifts() {
+		for (text, range, superscript, subscript) in [
+			("中(甲)", 3..4, true, false),
+			("中)甲", 3..4, false, true),
+			("中(甲", 0..3, false, true),
+		] {
+			let (text, mut shaped) = per_char(text, 18.0);
+			let span = Span {
+				link: None,
+				range,
+				style: TextStyle {
+					superscript,
+					subscript,
+					..Default::default()
+				},
+				math_error: false,
+				footnote_ref: false,
+			};
+			space_mixed_scripts(&mut shaped, &text, &[span], 18.0);
+			assert!(
+				shaped.clusters.iter().all(|c| c.mixed == (false, false)),
+				"{text}"
+			);
+		}
 	}
 
 	#[test]
