@@ -37,6 +37,7 @@ at the same level, without `[brackets]`.
 - Page through documents by rendered lines, keeping up to two complete lines of context and at least half a viewport; Shift+Space now pages backward. Tall content falls back to 90% of the viewport.
 - Draw underlines below the baseline with a size-scaled thickness, skipping descending glyph outlines while keeping CJK text and strikethrough continuous in reader and PDF output.
 - Add quarter-em spacing on the outer side of half-width parentheses and square brackets beside Han or kana, with the same compression and line-break behavior as mixed-script spacing.
+- Reduce inline code horizontal padding by half at line edges and against adjacent external punctuation, following each side's MVSS value.
 - Equation tags now use text mode. Write math inside a tag as `\tag{$x^2$}` instead of `\tag{x^2}`. Use `$$…$$` for display math or `\(…\)` for inline math so the inner dollar signs stay inside the formula. Nested tags are no longer supported.
 
 ### Fixed

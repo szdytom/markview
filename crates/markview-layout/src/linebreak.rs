@@ -27,6 +27,11 @@ pub struct Unit {
 	pub width: f32,
 	pub stretch: f32,
 	pub shrink: f32,
+	/// Signed width change when a line starts on this unit, after trimming
+	/// discarded whitespace at the line edge.
+	pub start_adjust: f32,
+	/// Signed width change when a line ends on this unit.
+	pub end_adjust: f32,
 	/// Whether the line's leftover slack may be shared out over this unit.
 	pub justifiable: bool,
 	pub discard: bool,
@@ -133,6 +138,10 @@ impl Prefix {
 				end -= 1;
 			}
 		}
+		let mut width = self.width[end] - self.width[start];
+		if start < end {
+			width += units[start].start_adjust + units[end - 1].end_adjust;
+		}
 		let mut stretch = self.stretch[end] - self.stretch[start];
 		let mut shrink = self.shrink[end] - self.shrink[start];
 		let mut justifiables =
@@ -145,7 +154,7 @@ impl Prefix {
 		}
 		(
 			start..end,
-			self.width[end] - self.width[start],
+			width,
 			stretch.max(0.0),
 			shrink.max(0.0),
 			justifiables,
@@ -515,6 +524,20 @@ mod tests {
 		assert!(Prefix::new(&units).discard_boundaries.is_some());
 	}
 	#[test]
+	fn line_edge_adjustments_follow_the_trimmed_units() {
+		let mut units = words(&[10.; 3]);
+		units[0].start_adjust = 3.0;
+		units[0].end_adjust = -2.0;
+		units[2].start_adjust = 5.0;
+		units[2].end_adjust = 7.0;
+		let prefix = Prefix::new(&units);
+		assert_eq!(prefix.metrics(&units, 0, 1).1, 11.0);
+		// Leading and trailing discarded spaces are trimmed before the edges.
+		assert_eq!(prefix.metrics(&units, 1, 3).0, 2..3);
+		assert_eq!(prefix.metrics(&units, 1, 3).1, 22.0);
+	}
+
+	#[test]
 	fn long_whitespace_runs_trim_from_interior_and_empty_boundaries() {
 		let mut units = words(&[12.; 1024]);
 		for unit in &mut units[1..2047] {
@@ -539,6 +562,8 @@ mod tests {
 				width,
 				stretch: 0.0,
 				shrink: 0.0,
+				start_adjust: 0.0,
+				end_adjust: 0.0,
 				justifiable: false,
 				discard: false,
 				after: None,
@@ -548,6 +573,8 @@ mod tests {
 				width: 3.0,
 				stretch: 2.0,
 				shrink: 1.0,
+				start_adjust: 0.0,
+				end_adjust: 0.0,
 				justifiable: true,
 				discard: true,
 				after: Some(Break::NORMAL),

@@ -142,6 +142,9 @@ pub fn cases() -> Vec<Case> {
 		case.cjk = CjkType::None;
 		cases.push(case);
 	}
+	let mut inline_padding = Case::new("inline-code-padding", 1000.);
+	inline_padding.width = 420.;
+	cases.push(inline_padding);
 	let mut narrow = Case::new("prose", 960.);
 	narrow.name = "prose-narrow".into();
 	narrow.width = 320.;

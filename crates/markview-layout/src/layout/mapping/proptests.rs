@@ -26,6 +26,7 @@ fn prepared() -> Prepared {
 		link_ids: vec![],
 		link_occurrences: vec![],
 		padding: vec![],
+		has_code: false,
 		equation_links: BTreeMap::new(),
 		math: BTreeMap::new(),
 		notes: BTreeMap::new(),

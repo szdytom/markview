@@ -22,9 +22,15 @@ fn scanned_metrics(
 		shrink -= units[end - 1].shrink;
 		justifiables -= units[end - 1].justifiable as usize;
 	}
+	let width = prefix.width[end] - prefix.width[start]
+		+ if start < end {
+			units[start].start_adjust + units[end - 1].end_adjust
+		} else {
+			0.0
+		};
 	(
 		start..end,
-		(prefix.width[end] - prefix.width[start]).to_bits(),
+		width.to_bits(),
 		stretch.max(0.0).to_bits(),
 		shrink.max(0.0).to_bits(),
 		justifiables,
@@ -34,13 +40,18 @@ fn scanned_metrics(
 proptest! {
 	#[test]
 	fn boundary_metrics_match_scanning_for_every_subrange(
-		data in prop::collection::vec((any::<bool>(), 0u16..1000, any::<bool>()), 0..48),
+		data in prop::collection::vec(
+			(any::<bool>(), 0u16..1000, any::<bool>(), -8i8..8, -8i8..8),
+			0..48,
+		),
 	) {
-		let units: Vec<_> = data.into_iter().enumerate().map(|(i, (discard, width, justifiable))| Unit {
+		let units: Vec<_> = data.into_iter().enumerate().map(|(i, (discard, width, justifiable, start, end))| Unit {
 			source: i..i + 1,
 			width: f32::from(width) / 13.,
 			stretch: f32::from(width) / 37.,
 			shrink: f32::from(width) / 61.,
+			start_adjust: f32::from(start) / 7.,
+			end_adjust: f32::from(end) / 11.,
 			justifiable,
 			discard,
 			after: Some(Break::NORMAL),
@@ -109,6 +120,8 @@ proptest! {
 			width: width as f32,
 			stretch: 2.0,
 			shrink: 1.0,
+			start_adjust: 0.0,
+			end_adjust: 0.0,
 			justifiable: true,
 			discard: false,
 			after: Some(Break::FORCED),
@@ -139,6 +152,8 @@ proptest! {
 				width: w as f32,
 				stretch: 2.,
 				shrink: 1.,
+				start_adjust: 0.0,
+				end_adjust: 0.0,
 				justifiable: true,
 				discard,
 				after: match kind {
@@ -189,6 +204,8 @@ proptest! {
 				width: w as f32,
 				stretch: 0.,
 				shrink: 0.,
+				start_adjust: 0.0,
+				end_adjust: 0.0,
 				justifiable: false,
 				discard: false,
 				after: Some(if i == forced {

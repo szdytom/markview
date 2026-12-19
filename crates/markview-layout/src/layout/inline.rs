@@ -1,11 +1,11 @@
-use super::{BlockContext, Prepared};
+use super::{BlockContext, Prepared, mapping::CodePadding};
 use crate::{
 	document::{Inline, InlineKind, TextStyle},
 	interval,
 	linebreak::{Break, Unit},
 	microtype,
 	scene::{BlockLayout, LinkId},
-	shaping::{ClusterMetrics, ShapedText, Span},
+	shaping::{ShapedText, Span},
 	style::Condition,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -63,6 +63,7 @@ impl BlockContext<'_> {
 			link_ids: Vec::new(),
 			link_occurrences: crate::document::inline_link_origins(rich),
 			padding: Vec::new(),
+			has_code: false,
 			equation_links: BTreeMap::new(),
 			math: BTreeMap::new(),
 			notes: BTreeMap::new(),
@@ -90,7 +91,7 @@ impl BlockContext<'_> {
 			if run > i + 1 {
 				footnote_group(&mut p, &rich[i..run]);
 				// A footnote reference is never code, so its chip is unpadded.
-				p.padding.push([0.0; 4]);
+				p.padding.push(CodePadding::default());
 				p.mapping.push((
 					start..p.text.len(),
 					reading_start..p.reading.len(),
@@ -248,6 +249,7 @@ impl BlockContext<'_> {
 			previous_text = text;
 			i += 1;
 		}
+		fill_code_padding(&mut p);
 		p.link_ids = collect_link_ids(&p.spans);
 		p
 	}
@@ -318,6 +320,7 @@ impl BlockContext<'_> {
 			last.footnote_ref |= footnote_ref;
 		} else {
 			let padding = self.code_padding(&style, size, link.is_some());
+			p.has_code |= style.code;
 			p.spans.push(Span {
 				range: start..p.text.len(),
 				style,
@@ -325,7 +328,10 @@ impl BlockContext<'_> {
 				math_error: false,
 				footnote_ref,
 			});
-			p.padding.push(padding);
+			p.padding.push(CodePadding {
+				sides: padding,
+				..Default::default()
+			});
 		}
 	}
 
@@ -385,10 +391,17 @@ impl BlockContext<'_> {
 			&p.spans,
 			size,
 		);
-		let code = code_clusters(&clusters, &p.spans);
-		let chip = chip_padding(&clusters, &p.spans, &p.padding);
+		let mut span_cursor = 0;
 		let mut units = Vec::new();
 		for (i, c) in clusters.iter().enumerate() {
+			let code_span = p
+				.has_code
+				.then(|| {
+					span_at(&p.spans, &mut span_cursor, c.range.start)
+						.filter(|(_, span)| span.style.code)
+						.map(|(index, _)| index)
+				})
+				.flatten();
 			let t = &p.text[c.range.clone()];
 			let whitespace = microtype::is_space(t);
 			let hard = t.contains('\n');
@@ -400,7 +413,16 @@ impl BlockContext<'_> {
 			// run. Its edges belong to the surrounding text, so the segmenter's
 			// rules still decide them and a following comma or closing bracket
 			// is never left to start the next line.
-			let in_code = code[i] && code.get(i + 1).copied().unwrap_or(false);
+			let in_code = code_span.is_some_and(|index| {
+				let span = &p.spans[index];
+				c.range.end < span.range.end
+					|| clusters.get(i + 1).is_some_and(|next| {
+						p.spans.get(index + 1).is_some_and(|next_span| {
+							next_span.style.code
+								&& next_span.range.contains(&next.range.start)
+						})
+					})
+			});
 			let after = if hard {
 				Some(Break::FORCED)
 			} else if soft_hyphen {
@@ -448,12 +470,20 @@ impl BlockContext<'_> {
 				microtype::adjust(t, width, size, c.mixed, c.glyph_count, typo);
 			// A code chip's horizontal padding is part of the advance the line
 			// breaks against, but it is rigid, so `adjust` sees only the glyphs.
-			let pad = chip[i];
+			let (pad, start_adjust, end_adjust) =
+				code_span.map_or(([0.0; 4], 0.0, 0.0), |index| {
+					p.padding[index].measured(
+						c.range.start == p.spans[index].range.start,
+						c.range.end >= p.spans[index].range.end,
+					)
+				});
 			units.push(Unit {
 				source: c.range.clone(),
 				width: width + pad[1] + pad[3],
 				stretch: adjust.stretch(),
 				shrink: adjust.shrink(),
+				start_adjust,
+				end_adjust,
 				justifiable,
 				discard: whitespace,
 				after,
@@ -550,17 +580,76 @@ impl BlockContext<'_> {
 		microtype::compress_line_edges(&mut clusters, &p.text, size, typo.cjk);
 		// The chip's horizontal padding widens the run and insets its glyphs,
 		// while its vertical padding only expands the decoration.
-		let chip = chip_padding(&clusters, &p.spans, &p.padding);
-		for (c, pad) in clusters.clusters.iter_mut().zip(chip) {
-			if pad == [0.0; 4] {
-				continue;
-			}
-			c.width += pad[1] + pad[3];
-			c.background.0 += pad[0];
-			c.background.1 += pad[2];
-			clusters.glyphs.shift(c.glyphs.clone(), pad[3]);
-		}
+		apply_line_code_padding(p, &mut clusters);
 		clusters
+	}
+}
+
+fn fill_code_padding(p: &mut Prepared) {
+	for (span, pad) in p.spans.iter().zip(&mut p.padding) {
+		if !span.style.code {
+			continue;
+		}
+		pad.left_half = p.text[..span.range.start]
+			.chars()
+			.next_back()
+			.is_some_and(is_opening_punct);
+		pad.right_half = p.text[span.range.end..]
+			.chars()
+			.next()
+			.is_some_and(is_closing_punct);
+	}
+}
+
+/// The span containing `start`, advancing a monotonic cursor over sorted spans.
+fn span_at<'a>(
+	spans: &'a [Span],
+	cursor: &mut usize,
+	start: usize,
+) -> Option<(usize, &'a Span)> {
+	while *cursor < spans.len() && spans[*cursor].range.end <= start {
+		*cursor += 1;
+	}
+	let span = spans.get(*cursor)?;
+	span.range.contains(&start).then_some((*cursor, span))
+}
+
+fn apply_line_code_padding(p: &Prepared, clusters: &mut ShapedText) {
+	if !p.has_code {
+		return;
+	}
+	let mut span_cursor = 0;
+	let count = clusters.clusters.len();
+	for i in 0..count {
+		let start = clusters.clusters[i].range.start;
+		let end = clusters.clusters[i].range.end;
+		let Some((index, span)) = span_at(&p.spans, &mut span_cursor, start)
+		else {
+			continue;
+		};
+		if !span.style.code {
+			continue;
+		}
+		let first = i == 0
+			|| !span.range.contains(&clusters.clusters[i - 1].range.start);
+		let last = i + 1 == count
+			|| !span.range.contains(&clusters.clusters[i + 1].range.start);
+		let pad = p.padding[index].painted(
+			first,
+			last,
+			i == 0,
+			i + 1 == count,
+			start == span.range.start,
+			end >= span.range.end,
+		);
+		if pad == [0.0; 4] {
+			continue;
+		}
+		let c = &mut clusters.clusters[i];
+		c.width += pad[1] + pad[3];
+		c.background.0 += pad[0];
+		c.background.1 += pad[2];
+		clusters.glyphs.shift(c.glyphs.clone(), pad[3]);
 	}
 }
 
@@ -578,69 +667,71 @@ fn collect_link_ids(spans: &[Span]) -> Vec<Option<LinkId>> {
 		.collect()
 }
 
-/// Whether each cluster belongs to an inline code run, found by walking the
-/// spans alongside the clusters, both of which are in reading order.
-fn code_clusters(
-	clusters: &[impl AsRef<ClusterMetrics>],
-	spans: &[Span],
-) -> Vec<bool> {
-	let mut code = Vec::with_capacity(clusters.len());
-	let mut cursor = 0;
-	for cluster in clusters {
-		let cluster = cluster.as_ref();
-		while cursor < spans.len()
-			&& spans[cursor].range.end <= cluster.range.start
-		{
-			cursor += 1;
-		}
-		code.push(spans.get(cursor).is_some_and(|span| {
-			span.style.code && span.range.contains(&cluster.range.start)
-		}));
-	}
-	code
+/// Whether `c` is opening punctuation that hugs a following inline code run.
+fn is_opening_punct(c: char) -> bool {
+	matches!(
+		c,
+		'（' | '【'
+			| '《'
+			| '〈'
+			| '「'
+			| '『'
+			| '“'
+			| '‘'
+			| '〔'
+			| '［'
+			| '('
+			| '['
+			| '{'
+			| '｛'
+			| '｟'
+			| '〘'
+			| '〝'
+			| '〖'
+			| '‹'
+			| '«'
+	)
 }
 
-/// The chip padding of each cluster, in the canonical top, right, bottom, left
-/// order. The run's left and right padding lands only on the cluster holding
-/// that edge, so a run broken across lines keeps a flush fragment; the vertical
-/// padding lands on every cluster, so the chip stays one rectangle.
-fn chip_padding(
-	clusters: &[impl AsRef<ClusterMetrics>],
-	spans: &[Span],
-	padding: &[[f32; 4]],
-) -> Vec<[f32; 4]> {
-	let mut chip = vec![[0.0; 4]; clusters.len()];
-	let mut cursor = 0;
-	for (i, cluster) in clusters.iter().enumerate() {
-		let cluster = cluster.as_ref();
-		while cursor < spans.len()
-			&& spans[cursor].range.end <= cluster.range.start
-		{
-			cursor += 1;
-		}
-		let (Some(span), Some(pad)) = (spans.get(cursor), padding.get(cursor))
-		else {
-			continue;
-		};
-		if !span.style.code || !span.range.contains(&cluster.range.start) {
-			continue;
-		}
-		chip[i] = [
-			pad[0],
-			if cluster.range.end >= span.range.end {
-				pad[1]
-			} else {
-				0.0
-			},
-			pad[2],
-			if cluster.range.start == span.range.start {
-				pad[3]
-			} else {
-				0.0
-			},
-		];
-	}
-	chip
+/// Whether `c` is closing punctuation that hugs a preceding inline code run.
+fn is_closing_punct(c: char) -> bool {
+	matches!(
+		c,
+		'，' | '。'
+			| '、'
+			| '：'
+			| '；'
+			| '！'
+			| '？'
+			| '）'
+			| '】'
+			| '》'
+			| '〉'
+			| '」'
+			| '』'
+			| '”'
+			| '’'
+			| '〕'
+			| '］'
+			| ','
+			| '.'
+			| '!'
+			| '?'
+			| ';'
+			| ':'
+			| ')'
+			| ']'
+			| '}'
+			| '．'
+			| '｝'
+			| '｠'
+			| '〙'
+			| '〟'
+			| '〗'
+			| '›'
+			| '»'
+			| '…'
+	)
 }
 
 /// Whether the boundary at `at` falls inside a word, which is a split of an

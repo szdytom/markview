@@ -1,5 +1,88 @@
 use crate::{interval, math::MathBox, scene::LinkId, shaping::Span};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
+
+/// The inline code chip padding of one span, in logical pixels.
+#[derive(Clone, Copy, Default)]
+pub(super) struct CodePadding {
+	/// Canonical top, right, bottom, left values.
+	pub(super) sides: [f32; 4],
+	/// Whether external opening punctuation on the left halves the left side.
+	pub(super) left_half: bool,
+	/// Whether external closing punctuation on the right halves the right side.
+	pub(super) right_half: bool,
+}
+
+impl CodePadding {
+	/// The left padding after external punctuation, before line-edge reduction.
+	pub(super) fn base_left(self) -> f32 {
+		if self.left_half {
+			self.sides[3] * 0.5
+		} else {
+			self.sides[3]
+		}
+	}
+
+	/// The right padding after external punctuation, before line-edge reduction.
+	pub(super) fn base_right(self) -> f32 {
+		if self.right_half {
+			self.sides[1] * 0.5
+		} else {
+			self.sides[1]
+		}
+	}
+
+	/// Static chip padding for measurement and the signed changes when a line
+	/// starts or ends on this cluster.
+	pub(super) fn measured(
+		self,
+		span_start: bool,
+		span_end: bool,
+	) -> ([f32; 4], f32, f32) {
+		let left = if span_start { self.base_left() } else { 0.0 };
+		let right = if span_end { self.base_right() } else { 0.0 };
+		(
+			[self.sides[0], right, self.sides[2], left],
+			self.sides[3] * 0.5 - left,
+			self.sides[1] * 0.5 - right,
+		)
+	}
+
+	/// Painted chip padding for one cluster on a line.
+	pub(super) fn painted(
+		self,
+		first: bool,
+		last: bool,
+		line_start: bool,
+		line_end: bool,
+		span_start: bool,
+		span_end: bool,
+	) -> [f32; 4] {
+		let left = if first {
+			if line_start {
+				self.sides[3] * 0.5
+			} else if span_start {
+				self.base_left()
+			} else {
+				0.0
+			}
+		} else {
+			0.0
+		};
+		let right = if last {
+			if line_end {
+				self.sides[1] * 0.5
+			} else if span_end {
+				self.base_right()
+			} else {
+				0.0
+			}
+		} else {
+			0.0
+		};
+		[self.sides[0], right, self.sides[2], left]
+	}
+}
+
 pub(super) struct Prepared {
 	pub(super) anchors: Vec<(usize, String)>,
 	pub(super) images: BTreeMap<usize, crate::image::ImageSpec>,
@@ -14,9 +97,10 @@ pub(super) struct Prepared {
 	/// Every inline link occurrence the paragraph prepares, in reading order,
 	/// including runs that line breaking discards.
 	pub(super) link_occurrences: Vec<markview_document::LinkOccurrenceId>,
-	/// The inline code chip padding for each span, in logical pixels, in the
-	/// canonical top, right, bottom, left order.
-	pub(super) padding: Vec<[f32; 4]>,
+	/// The inline code chip padding for each span.
+	pub(super) padding: Vec<CodePadding>,
+	/// Whether any span in the paragraph is inline code.
+	pub(super) has_code: bool,
 	pub(super) equation_links: BTreeMap<usize, Arc<str>>,
 	pub(super) math: BTreeMap<usize, Arc<MathBox>>,
 	/// Footnote references by the offset of their first digit, each with the
