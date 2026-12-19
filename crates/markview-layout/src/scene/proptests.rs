@@ -224,6 +224,36 @@ proptest! {
 	}
 
 	#[test]
+	fn page_scroll_moves_at_least_half_a_viewport_without_skipping_content(
+		lines in 3usize..40, font_size in 8u16..25, viewport in 80u16..501,
+		fraction in 0u16..257,
+	) {
+		let source = format!("{}Last line.", "Reading line.  \n".repeat(lines));
+		let snapshot = crate::layout::LayoutEngine::new().layout(
+			&markview_commonmark::parse(source),
+			&crate::layout::LayoutOptions {
+				width: 260.0,
+				font_size: f32::from(font_size),
+				..Default::default()
+			},
+		);
+		let viewport = f32::from(viewport);
+		let max = snapshot.scroll_limit(viewport);
+		let current = max * f32::from(fraction) / 256.0;
+		let forward = snapshot.page_scroll_offset(current, viewport, true);
+		let backward = snapshot.page_scroll_offset(current, viewport, false);
+		let half = viewport * 0.5;
+		let step = (max - current).min(half);
+		prop_assert!(forward - current >= step - 0.02);
+		prop_assert!(forward <= current + viewport + 0.02);
+		prop_assert_eq!(snapshot.page_scroll_offset(max, viewport, true), max);
+		let step = current.min(half);
+		prop_assert!(current - backward >= step - 0.02);
+		prop_assert!(backward >= current - viewport - 0.02);
+		prop_assert_eq!(snapshot.page_scroll_offset(0.0, viewport, false), 0.0);
+	}
+
+	#[test]
 	fn drawing_translation_moves_absolute_nested_coordinates_and_preserves_other_fields(
 		x in -256i16..257, y in -256i16..257, dx in -128i16..129, dy in -128i16..129, depth in 0usize..4,
 	) {

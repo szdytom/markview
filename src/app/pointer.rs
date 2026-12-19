@@ -732,6 +732,31 @@ impl<P: super::SendEvent> App<P> {
 		}
 		self.after_scroll();
 	}
+	/// One page through the reading body, aligned to rendered lines.
+	pub(super) fn page_step(&mut self, forward: bool) {
+		if self.readers.session.path.is_none()
+			&& self.readers.session.display.snapshot.blocks.is_empty()
+		{
+			let distance = self.viewport() * 0.9;
+			self.scroll_step(if forward { distance } else { -distance });
+			return;
+		}
+		let viewport = self.viewport();
+		self.readers.session.resolve_scroll(viewport);
+		let session = &self.readers.session;
+		let base = session
+			.scrolling
+			.target
+			.filter(|target| target.is_finite())
+			.unwrap_or(session.scrolling.offset);
+		let target = session
+			.display
+			.snapshot
+			.page_scroll_offset(base, viewport, forward);
+		if target != base {
+			self.scroll_step(target - base);
+		}
+	}
 	/// A wheel travel in whichever mode the device supplied.
 	pub(super) fn scroll_wheel(
 		&mut self,

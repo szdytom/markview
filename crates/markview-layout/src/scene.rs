@@ -415,6 +415,16 @@ pub struct LayoutSnapshot {
 	pub math_errors: usize,
 }
 
+/// Tolerance for matching line edges and checking the half-viewport minimum.
+const PAGE_EPSILON: f32 = 0.01;
+
+/// One visual line of readable content in document coordinates.
+#[derive(Clone, Copy, Debug)]
+struct VisualLine {
+	top: f32,
+	bottom: f32,
+}
+
 impl LayoutSnapshot {
 	/// The furthest this snapshot scrolls, keeping its last visible line at the
 	/// top and the final overflow gutter reachable. A centered picture that
@@ -447,6 +457,149 @@ impl LayoutSnapshot {
 			return line_limit;
 		}
 		line_limit.max(block.overflow_bottom(viewport) - viewport)
+	}
+	/// Visible visual lines whose top lies in `start..=end`, merged by top edge.
+	fn visual_lines_in(&self, start: f32, end: f32) -> Vec<VisualLine> {
+		let mut raw = Vec::new();
+		let first = self
+			.blocks
+			.partition_point(|block| block.y < start)
+			.saturating_sub(1);
+		for block in &self.blocks[first..] {
+			if block.y > end {
+				break;
+			}
+			if block.y + block.height() < start {
+				continue;
+			}
+			block.visit_visible_lines_in(start, end, |top, bottom| {
+				if top.is_finite()
+					&& bottom.is_finite()
+					&& bottom > top + PAGE_EPSILON
+				{
+					raw.push(VisualLine { top, bottom });
+				}
+			});
+		}
+		raw.sort_by(|a, b| {
+			a.top
+				.total_cmp(&b.top)
+				.then_with(|| a.bottom.total_cmp(&b.bottom))
+		});
+		let mut lines: Vec<VisualLine> = Vec::with_capacity(raw.len());
+		for line in raw {
+			if let Some(last) = lines.last_mut()
+				&& (line.top - last.top).abs() <= 0.5
+			{
+				last.bottom = last.bottom.max(line.bottom);
+				continue;
+			}
+			lines.push(line);
+		}
+		lines
+	}
+	/// The scroll offset one page from `offset` at a viewport of `viewport`
+	/// logical pixels.
+	///
+	/// A forward page keeps the last two fully visible lines at the top of the
+	/// next viewport; a backward page keeps the first two at the bottom. The
+	/// step is at least half the viewport and never leaves an unseen gap.
+	/// Tall content with no suitable line boundary falls back to 90% of the
+	/// viewport.
+	pub fn page_scroll_offset(
+		&self,
+		offset: f32,
+		viewport: f32,
+		forward: bool,
+	) -> f32 {
+		let max = self.scroll_limit(viewport);
+		let current = offset.clamp(0.0, max);
+		if viewport <= 0.0 || max <= 0.0 {
+			return current;
+		}
+		let fallback = |distance: f32| {
+			if forward {
+				(current + distance).clamp(0.0, max)
+			} else {
+				(current - distance).clamp(0.0, max)
+			}
+		};
+		let (start, end) = if forward {
+			(current, current + viewport)
+		} else {
+			((current - viewport).max(0.0), current + viewport)
+		};
+		let lines = self.visual_lines_in(start, end);
+		let full: Vec<VisualLine> = lines
+			.iter()
+			.copied()
+			.filter(|line| {
+				line.top >= current - PAGE_EPSILON
+					&& line.bottom <= current + viewport + PAGE_EPSILON
+			})
+			.collect();
+		if full.len() < 2 {
+			return fallback(viewport * 0.9);
+		}
+		let half = viewport * 0.5;
+		let target = if forward {
+			Self::forward_page_target(&full, current, half)
+		} else {
+			Self::backward_page_target(&lines, &full, current, viewport, half)
+		};
+		target
+			.unwrap_or_else(|| fallback(viewport * 0.9))
+			.clamp(0.0, max)
+	}
+	/// The next line-aligned top that keeps two complete lines where possible
+	/// while advancing at least half the viewport.
+	fn forward_page_target(
+		full: &[VisualLine],
+		current: f32,
+		half: f32,
+	) -> Option<f32> {
+		let desired = full[full.len() - 2].top;
+		if desired > current + PAGE_EPSILON
+			&& desired - current + PAGE_EPSILON >= half
+		{
+			return Some(desired);
+		}
+		full.iter().map(|line| line.top).find(|&top| {
+			top > current + PAGE_EPSILON && top - current + PAGE_EPSILON >= half
+		})
+	}
+	/// The previous line-aligned top that leaves the first two complete lines
+	/// at the bottom where possible while moving back at least half the viewport.
+	fn backward_page_target(
+		lines: &[VisualLine],
+		full: &[VisualLine],
+		current: f32,
+		viewport: f32,
+		half: f32,
+	) -> Option<f32> {
+		let min = (current - viewport).max(0.0);
+		let max = current - half;
+		if max < min - PAGE_EPSILON {
+			return None;
+		}
+		let valid = |top: f32| {
+			top >= min - PAGE_EPSILON
+				&& top <= max + PAGE_EPSILON
+				&& top < current - PAGE_EPSILON
+		};
+		let raw = full[1].bottom - viewport;
+		let index = lines.partition_point(|line| line.top < raw - PAGE_EPSILON);
+		if let Some(line) = lines.get(index)
+			&& valid(line.top)
+		{
+			return Some(line.top);
+		}
+		let end = lines.partition_point(|line| line.top <= max + PAGE_EPSILON);
+		lines[..end]
+			.iter()
+			.rev()
+			.find(|line| valid(line.top))
+			.map(|line| line.top)
 	}
 	/// The document y a typed anchor should scroll to, once it has been laid
 	/// out. A prefix snapshot only answers for anchors it already contains.

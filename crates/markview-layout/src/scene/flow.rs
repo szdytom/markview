@@ -825,6 +825,32 @@ impl PlacedBlock {
 			})
 	}
 
+	/// Visits visible text rows whose document top lies in `start..=end`.
+	pub(crate) fn visit_visible_lines_in(
+		&self,
+		start: f32,
+		end: f32,
+		mut visit: impl FnMut(f32, f32),
+	) {
+		let start = start - self.y;
+		let end = end - self.y;
+		for node in &self.layout.text {
+			let Some(first) = node.clusters.first() else {
+				continue;
+			};
+			let Some(first_rect) = self.rect(first.command, first.rect) else {
+				continue;
+			};
+			let offset = first_rect.y - first.rect.y;
+			node.clusters.visit_rows_in(
+				start - offset,
+				end - offset,
+				|top, bottom| {
+					visit(self.y + offset + top, self.y + offset + bottom);
+				},
+			);
+		}
+	}
 	pub fn visible_ancestor_y(&self, command: usize) -> Option<f32> {
 		let mut node = self.layout.scene.owner(command, |span| &span.draws)?;
 		loop {

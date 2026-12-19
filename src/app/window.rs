@@ -1075,15 +1075,13 @@ impl<P: super::SendEvent> App<P> {
 			Key::Named(NamedKey::ArrowUp) => {
 				self.scroll_step(-self.line_step())
 			}
-			Key::Named(NamedKey::PageDown) => {
-				self.scroll_step(self.viewport() * 0.9)
-			}
+			Key::Named(NamedKey::PageDown) => self.page_step(true),
 			Key::Character(text) if text == " " => {
-				self.scroll_step(self.viewport() * 0.9)
+				let backwards =
+					self.interaction.pointer.modifiers().shift_key();
+				self.page_step(!backwards);
 			}
-			Key::Named(NamedKey::PageUp) => {
-				self.scroll_step(-self.viewport() * 0.9)
-			}
+			Key::Named(NamedKey::PageUp) => self.page_step(false),
 			Key::Named(NamedKey::Home) => self.scroll_bound(false),
 			Key::Named(NamedKey::End) => self.scroll_bound(true),
 			Key::Named(NamedKey::ArrowLeft) => {

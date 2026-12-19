@@ -301,3 +301,137 @@ fn a_zero_extent_edge_fit_keeps_denormals_finite() {
 		"a zero or negative extent must not scale the edges: {out:?}"
 	);
 }
+
+fn visual_line_boxes(snapshot: &LayoutSnapshot) -> Vec<Rect> {
+	let mut raw: Vec<Rect> = snapshot
+		.blocks
+		.iter()
+		.flat_map(|block| {
+			block.clusters().map(move |(_, _, mut rect)| {
+				rect.y += block.y;
+				rect
+			})
+		})
+		.collect();
+	raw.sort_by(|a, b| a.y.total_cmp(&b.y).then_with(|| a.h.total_cmp(&b.h)));
+	let mut lines: Vec<Rect> = Vec::new();
+	for rect in raw {
+		if let Some(line) = lines.last_mut()
+			&& (rect.y - line.y).abs() <= 0.5
+		{
+			line.h = line.h.max(rect.h);
+			continue;
+		}
+		lines.push(rect);
+	}
+	lines
+}
+
+#[test]
+fn page_scroll_keeps_two_lines_and_reverses_on_interior_pages() {
+	let source = format!("{}Last line.", "Scrolling line.  \n".repeat(120));
+	let snapshot = crate::layout::LayoutEngine::new().layout(
+		&markview_commonmark::parse(source.as_str()),
+		&crate::layout::LayoutOptions {
+			width: 360.0,
+			..Default::default()
+		},
+	);
+	let lines = visual_line_boxes(&snapshot);
+	for viewport in [240.0, 600.0] {
+		let max = snapshot.scroll_limit(viewport);
+		assert!(max > viewport);
+		let start = lines[12].y;
+		let forward = snapshot.page_scroll_offset(start, viewport, true);
+		assert!(
+			lines.iter().any(|line| (line.y - forward).abs() <= 0.01),
+			"the page lands on a line top"
+		);
+		assert!(forward - start + 0.01 >= viewport * 0.5);
+		assert!(forward <= start + viewport + 0.01);
+		let at = lines
+			.iter()
+			.position(|line| (line.y - forward).abs() <= 0.01)
+			.unwrap();
+		assert!(at + 1 < lines.len());
+		assert!(lines[at].y + lines[at].h <= start + viewport + 0.01);
+		assert!(lines[at + 1].y + lines[at + 1].h <= start + viewport + 0.01);
+		let backward = snapshot.page_scroll_offset(forward, viewport, false);
+		assert!((backward - start).abs() <= 0.02);
+	}
+}
+
+#[test]
+fn page_scroll_falls_back_when_lines_are_taller_than_the_viewport() {
+	let snapshot = crate::layout::LayoutEngine::new().layout(
+		&markview_commonmark::parse("First.  \nSecond.  \nThird."),
+		&crate::layout::LayoutOptions {
+			width: 400.0,
+			font_size: 160.0,
+			..Default::default()
+		},
+	);
+	let viewport = 80.0;
+	let max = snapshot.scroll_limit(viewport);
+	assert!(max > viewport * 0.9);
+	let forward = snapshot.page_scroll_offset(0.0, viewport, true);
+	assert!((forward - viewport * 0.9).abs() <= 0.01);
+	let backward = snapshot.page_scroll_offset(forward, viewport, false);
+	assert_eq!(backward, 0.0);
+}
+
+#[test]
+fn page_scroll_handles_document_bounds_and_short_remaining_tail() {
+	let source = format!("{}Last line.", "Scrolling line.  \n".repeat(120));
+	let snapshot = crate::layout::LayoutEngine::new().layout(
+		&markview_commonmark::parse(source.as_str()),
+		&crate::layout::LayoutOptions {
+			width: 360.0,
+			..Default::default()
+		},
+	);
+	let viewport = 400.0;
+	let max = snapshot.scroll_limit(viewport);
+	assert_eq!(snapshot.page_scroll_offset(max, viewport, true), max);
+	assert_eq!(snapshot.page_scroll_offset(0.0, viewport, false), 0.0);
+	assert_eq!(snapshot.page_scroll_offset(max - 5.0, viewport, true), max);
+	assert_eq!(snapshot.page_scroll_offset(5.0, viewport, false), 0.0);
+}
+
+#[test]
+fn page_queries_only_viewport_rows_in_a_long_code_block() {
+	let source = format!("```text\n{}```", "line\n".repeat(4000));
+	let snapshot = crate::layout::LayoutEngine::new().layout(
+		&markview_commonmark::parse(source),
+		&crate::layout::LayoutOptions {
+			width: 320.0,
+			..Default::default()
+		},
+	);
+	let block = &snapshot.blocks[0];
+	let node = block
+		.layout
+		.text
+		.iter()
+		.find(|node| node.codeblock.is_some())
+		.unwrap();
+	assert!(node.clusters.len() > 4000);
+	let mut visited = 0;
+	node.clusters
+		.visit_rows_in(1000.0, 1100.0, |_, _| visited += 1);
+	assert!(visited <= 8, "row query visited {visited} rows");
+	let lines = snapshot.visual_lines_in(1000.0, 1100.0);
+	assert!(
+		lines.len() <= 8,
+		"visual query collected {} lines",
+		lines.len()
+	);
+	let viewport = 240.0;
+	let max = snapshot.scroll_limit(viewport);
+	assert!(max > 2000.0);
+	let current = max * 0.5;
+	let next = snapshot.page_scroll_offset(current, viewport, true);
+	assert!(next > current && next <= current + viewport + 0.01);
+	let previous = snapshot.page_scroll_offset(next, viewport, false);
+	assert!(previous < next);
+}

@@ -53,7 +53,13 @@ search visibility, query and options, but does not restore search input focus.
 | `Ctrl+W` | Close the tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch tabs in recently-used order |
 | `Ctrl+A` / `Ctrl+C` | Select the document, or copy the selection |
-| Wheel, arrows, `Page Up`/`Page Down`, `Space`, `Home`/`End` | Scroll |
+| Wheel, arrows, `Home`/`End` | Scroll |
+| `Page Down` / `Space`, `Page Up` / `Shift+Space` | Page forward or backward by rendered lines |
+
+`Page Down` and `Space` page forward, keeping up to two complete lines of
+context and advancing at least half the viewport. `Page Up` and `Shift+Space`
+page backward the same way. Tall content with no suitable line boundary falls
+back to 90% of the viewport. Panels, overlays and previews keep their own keys.
 
 On macOS, **Open…** and `Command+O` select either a file or a folder in one
 native panel; there is no separate `Command+Shift+O` shortcut. The start page

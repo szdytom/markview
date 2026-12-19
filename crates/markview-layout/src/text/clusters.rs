@@ -200,6 +200,34 @@ impl ClusterBuffer {
 			Some(())
 		});
 		if packed.is_some() {
+			// Sorted rows let viewport queries binary-search the packed row index.
+			let ordered = rows.windows(2).all(|pair| {
+				let [a, b] = [pair[0], pair[1]];
+				a[0].total_cmp(&b[0])
+					.then_with(|| a[1].total_cmp(&b[1]))
+					.is_le()
+			});
+			if !ordered {
+				let mut order: Vec<u32> = (0..rows.len() as u32).collect();
+				order.sort_unstable_by(|&a, &b| {
+					let a = rows[a as usize];
+					let b = rows[b as usize];
+					a[0].total_cmp(&b[0]).then_with(|| a[1].total_cmp(&b[1]))
+				});
+				let mut remap = vec![0u32; rows.len()];
+				let sorted: Vec<[f32; 2]> = order
+					.into_iter()
+					.enumerate()
+					.map(|(new, old)| {
+						remap[old as usize] = new as u32;
+						rows[old as usize]
+					})
+					.collect();
+				for cluster in &mut clusters {
+					cluster.row = remap[cluster.row as usize];
+				}
+				rows = sorted;
+			}
 			let packed = PackedClusters {
 				clusters: records::Records::new(clusters, spacing.len()),
 				rows: rows.into_boxed_slice(),
@@ -222,6 +250,33 @@ impl ClusterBuffer {
 				&& v.len() != v.capacity()
 			{
 				v.shrink_to_fit();
+			}
+		}
+	}
+	/// Calls `visit` with each row box whose top lies in `start..=end`.
+	pub(crate) fn visit_rows_in(
+		&self,
+		start: f32,
+		end: f32,
+		mut visit: impl FnMut(f32, f32),
+	) {
+		match &self.storage {
+			Storage::Packed(p) => {
+				let first = p.rows.partition_point(|row| row[0] < start);
+				for &[y, h] in &p.rows[first..] {
+					if y > end {
+						break;
+					}
+					visit(y, y + h);
+				}
+			}
+			Storage::Building(v) => {
+				for cluster in v.iter() {
+					let y = cluster.rect.y;
+					if y >= start && y <= end {
+						visit(y, y + cluster.rect.h);
+					}
+				}
 			}
 		}
 	}
@@ -403,5 +458,67 @@ mod tests {
 			assert!(matches!(buffer.storage, Storage::Building(_)));
 			assert_eq!(bits(buffer.at(99)), bits(c));
 		}
+	}
+}
+
+#[cfg(test)]
+mod row_tests {
+	use super::*;
+
+	fn cluster(index: usize, y: f32, h: f32) -> TextCluster {
+		TextCluster {
+			range: index..index + 1,
+			command: index,
+			rect: Rect {
+				x: index as f32,
+				y,
+				w: 4.0,
+				h,
+			},
+			mixed_spacing: (0.0, 0.0),
+			rtl: false,
+			atomic: false,
+		}
+	}
+
+	#[test]
+	fn unsorted_rows_are_sorted_without_changing_cluster_geometry() {
+		let original = vec![
+			cluster(0, 30.0, 8.0),
+			cluster(1, 0.0, 10.0),
+			cluster(2, 20.0, 6.0),
+			cluster(3, 10.0, 4.0),
+			cluster(4, 0.0, 12.0),
+		];
+		let mut buffer: ClusterBuffer = original.clone().into();
+		buffer.seal();
+		let actual: Vec<_> = buffer
+			.iter()
+			.map(|c| (c.rect.x, c.rect.y, c.rect.h))
+			.collect();
+		let expected: Vec<_> = original
+			.iter()
+			.map(|c| (c.rect.x, c.rect.y, c.rect.h))
+			.collect();
+		assert_eq!(actual, expected);
+		let mut rows = Vec::new();
+		buffer.visit_rows_in(-10.0, 40.0, |top, bottom| {
+			rows.push((top, bottom));
+		});
+		assert_eq!(
+			rows,
+			vec![
+				(0.0, 10.0),
+				(0.0, 12.0),
+				(10.0, 14.0),
+				(20.0, 26.0),
+				(30.0, 38.0),
+			]
+		);
+		let mut middle = Vec::new();
+		buffer.visit_rows_in(10.0, 20.0, |top, bottom| {
+			middle.push((top, bottom));
+		});
+		assert_eq!(middle, vec![(10.0, 14.0), (20.0, 26.0)]);
 	}
 }

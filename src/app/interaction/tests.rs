@@ -4013,3 +4013,134 @@ fn codeblock_copy_tracks_scroll_disclosures_and_horizontal_overflow() {
 	app.toggle_details(id);
 	assert!(code_buttons(&mut app).is_empty());
 }
+
+#[test]
+fn page_keys_follow_rendered_lines_and_shift_space_goes_back() {
+	use winit::keyboard::{Key, NamedKey};
+	let (mut app, _) = reader(&"Body line.\n\n".repeat(200), 760.0);
+	let viewport = app.viewport();
+	let snapshot = app.readers.session.display.snapshot.clone();
+	let settle = |app: &mut App<StubProxy>| {
+		app.readers.session.advance_scroll(
+			Instant::now() + Duration::from_secs(1),
+			app.viewport(),
+		);
+	};
+	let start = app.readers.session.scrolling.offset;
+	let forward = snapshot.page_scroll_offset(start, viewport, true);
+	assert!(forward - start >= viewport * 0.5 - 0.01);
+	assert!(
+		(forward - viewport * 0.9).abs() >= 0.01,
+		"the page lands on an actual line rather than the fixed fallback"
+	);
+	assert!(app.key_pressed(&Key::Named(NamedKey::PageDown)));
+	assert_eq!(app.readers.session.scrolling.target, Some(forward));
+	settle(&mut app);
+	assert!((app.readers.session.scrolling.offset - forward).abs() < 0.01);
+
+	let before_space = app.readers.session.scrolling.offset;
+	let after_space = snapshot.page_scroll_offset(before_space, viewport, true);
+	assert!(app.key_pressed(&Key::Character(" ".into())));
+	assert_eq!(app.readers.session.scrolling.target, Some(after_space));
+	settle(&mut app);
+	assert!((app.readers.session.scrolling.offset - after_space).abs() < 0.01);
+
+	let before_up = app.readers.session.scrolling.offset;
+	let after_up = snapshot.page_scroll_offset(before_up, viewport, false);
+	assert!(app.key_pressed(&Key::Named(NamedKey::PageUp)));
+	assert_eq!(app.readers.session.scrolling.target, Some(after_up));
+	settle(&mut app);
+	assert!((app.readers.session.scrolling.offset - after_up).abs() < 0.01);
+
+	let before_shift = app.readers.session.scrolling.offset;
+	let after_shift =
+		snapshot.page_scroll_offset(before_shift, viewport, false);
+	app.interaction.pointer.set_modifiers(ModifiersState::SHIFT);
+	assert!(app.key_pressed(&Key::Character(" ".into())));
+	assert_eq!(app.readers.session.scrolling.target, Some(after_shift));
+	settle(&mut app);
+	assert!((app.readers.session.scrolling.offset - after_shift).abs() < 0.01);
+	assert!(after_shift < before_shift);
+}
+
+#[test]
+fn continuous_page_keys_cover_the_document_without_gaps_or_moving_at_bounds() {
+	use winit::keyboard::{Key, NamedKey};
+	let (mut app, _) = reader(&"Body line.\n\n".repeat(160), 760.0);
+	let viewport = app.viewport();
+	let max = app.readers.session.display.snapshot.scroll_limit(viewport);
+	assert!(max > viewport);
+	let settle = |app: &mut App<StubProxy>| {
+		app.readers.session.advance_scroll(
+			Instant::now() + Duration::from_secs(1),
+			app.viewport(),
+		);
+	};
+	let mut previous = 0.0;
+	for _ in 0..100 {
+		assert!(app.key_pressed(&Key::Named(NamedKey::PageDown)));
+		settle(&mut app);
+		let current = app.readers.session.scrolling.offset;
+		assert!(current >= previous - 0.01);
+		assert!(current <= previous + viewport + 0.01);
+		if (current - max).abs() < 0.01 {
+			previous = current;
+			break;
+		}
+		previous = current;
+	}
+	assert!((previous - max).abs() < 0.01);
+	assert!(app.key_pressed(&Key::Named(NamedKey::PageDown)));
+	assert!(!app.readers.session.scroll_animating());
+	assert_eq!(app.readers.session.scrolling.offset, max);
+
+	for _ in 0..100 {
+		assert!(app.key_pressed(&Key::Named(NamedKey::PageUp)));
+		settle(&mut app);
+		let current = app.readers.session.scrolling.offset;
+		assert!(current <= previous + 0.01);
+		assert!(current >= previous - viewport - 0.01);
+		if current <= 0.01 {
+			previous = current;
+			break;
+		}
+		previous = current;
+	}
+	assert_eq!(previous, 0.0);
+	assert!(app.key_pressed(&Key::Named(NamedKey::PageUp)));
+	assert!(!app.readers.session.scroll_animating());
+	assert_eq!(app.readers.session.scrolling.offset, 0.0);
+}
+
+#[test]
+fn page_keys_do_not_scroll_behind_a_panel_or_quick_open() {
+	use crate::state::{PanelPage, PanelTab};
+	use winit::keyboard::{Key, NamedKey};
+	let (mut app, _) = reader(&"Body line.\n\n".repeat(100), 760.0);
+	app.readers.session.scrolling.offset = 120.0;
+	app.show_panel(PanelPage::Settings(PanelTab::Generic));
+	for key in [
+		Key::Named(NamedKey::PageDown),
+		Key::Named(NamedKey::PageUp),
+		Key::Character(" ".into()),
+	] {
+		assert!(app.key_pressed(&key));
+		assert_eq!(app.readers.session.scrolling.offset, 120.0);
+		assert!(!app.readers.session.scroll_animating());
+	}
+	app.show_panel(PanelPage::Closed);
+	app.open_quick_open();
+	app.interaction
+		.pointer
+		.set_modifiers(ModifiersState::empty());
+	for key in [
+		Key::Named(NamedKey::PageDown),
+		Key::Named(NamedKey::PageUp),
+		Key::Character(" ".into()),
+	] {
+		assert!(app.key_pressed(&key));
+		assert_eq!(app.readers.session.scrolling.offset, 120.0);
+		assert!(!app.readers.session.scroll_animating());
+	}
+	app.close_quick_open();
+}
