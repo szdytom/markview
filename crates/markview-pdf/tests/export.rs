@@ -974,6 +974,52 @@ fn three_line_tables_repeat_header_rules_and_keep_the_final_rule() {
 }
 
 #[test]
+fn html_tables_repeat_merged_headers_and_links_with_booktabs_rules() {
+	let mut sheet = (*print()).clone();
+	sheet.merge(&Stylesheet::named_rules("booktabs").unwrap());
+	let mut source = String::from(
+		r#"<table><thead><tr><th colspan="2"><a href="https://example.org/report">Report</a></th></tr></thead><tbody>"#,
+	);
+	for row in 0..24 {
+		source.push_str(&format!(
+			"<tr><td>k{row:02}</td><td>v{row:02}</td></tr>"
+		));
+	}
+	source.push_str("</tbody></table>");
+	let geometry = PageGeometry {
+		width_pt: 340.0,
+		height_pt: 120.0,
+		margin_pt: [12.0; 4],
+	};
+	let exported = export_at(
+		&source,
+		Arc::new(sheet),
+		true,
+		Metadata::default(),
+		geometry,
+	);
+	assert!(exported.pages > 2);
+	let mut body = String::new();
+	for (page, id) in exported.pdf.get_pages() {
+		let text =
+			without_whitespace(&exported.pdf.extract_text(&[page]).unwrap());
+		assert_eq!(text.matches("Report").count(), 1, "page {page}");
+		assert_eq!(
+			exported.pdf.get_page_annotations(id).unwrap().len(),
+			1,
+			"page {page}"
+		);
+		let bytes = exported.pdf.get_page_content(id);
+		let levels = horizontal_rule_levels(&String::from_utf8_lossy(&bytes));
+		assert_eq!(levels.len(), 3, "page {page}: {levels:?}");
+		body.push_str(&text);
+	}
+	for row in 0..24 {
+		assert_eq!(body.matches(&format!("k{row:02}v{row:02}")).count(), 1);
+	}
+}
+
+#[test]
 fn a_theme_without_a_bottom_rule_gets_no_invented_fragment_bottom() {
 	for (extra, expected) in [
 		(
