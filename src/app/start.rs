@@ -1463,21 +1463,27 @@ mod tests {
 			);
 		}
 		state.record(dir.path().join("workspace-9"), "Workspace 9".into());
+		// The first visit to workspace 9 can also be the newest disk entry
+		// while the writer drains its queue. Wait for the complete final order.
+		let expected = [
+			"Workspace 9",
+			"Workspace 11",
+			"Workspace 10",
+			"Workspace 8",
+			"Workspace 7",
+			"Workspace 6",
+			"Workspace 5",
+			"Workspace 4",
+		];
 		let deadline = Instant::now() + Duration::from_secs(5);
 		loop {
 			let restored = State::load(Some(path.clone()));
-			if restored.recent.len() == RECENTS
-				&& restored.recent[0].name == "Workspace 9"
+			if restored
+				.recent
+				.iter()
+				.map(|entry| entry.name.as_str())
+				.eq(expected)
 			{
-				assert_eq!(restored.recent[1].name, "Workspace 11");
-				assert_eq!(
-					restored
-						.recent
-						.iter()
-						.filter(|r| r.name == "Workspace 9")
-						.count(),
-					1
-				);
 				break;
 			}
 			assert!(
