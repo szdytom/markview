@@ -24,8 +24,8 @@ use std::{
 pub use types::{
 	BorderCollapse, CaptionSource, CjkType, Color, ColorField, Condition,
 	ConditionSet, Decoration, Font, FontArchive, FontDefType, FontDefinition,
-	FontFamily, FontFile, FontSource, MAX_CHAIN, MarkerShape, MarkerShapes,
-	MermaidStyle, Padding, PageEdgeStyle, PageStyle, Rule,
+	FontFamily, FontFile, FontSource, LinkKind, MAX_CHAIN, MarkerShape,
+	MarkerShapes, MermaidStyle, Padding, PageEdgeStyle, PageStyle, Rule,
 	SYNTHETIC_ITALIC_ANGLE_DEG, SvgStyle, TextAlign, TextEdge, TextMetric,
 	Variant, chain_of, chain_push, chain_set, parse_paper_size,
 };
@@ -39,11 +39,21 @@ pub fn text_conditions(
 	style: &TextStyle,
 	linked: bool,
 ) -> impl Iterator<Item = Condition> {
+	ordered_conditions(style, linked, None)
+}
+
+/// The inline conditions plus the optional target kind, in cascade order.
+fn ordered_conditions(
+	style: &TextStyle,
+	linked: bool,
+	link_kind: Option<LinkKind>,
+) -> impl Iterator<Item = Condition> {
 	use self::Condition as C;
 	[
 		style.italic.then_some(C::Em),
 		style.bold.then_some(C::Strong),
 		linked.then_some(C::Link),
+		link_kind.map(LinkKind::condition),
 		style.strike.then_some(C::Del),
 		style.superscript.then_some(C::Sup),
 		style.subscript.then_some(C::Sub),
@@ -980,13 +990,51 @@ impl Stylesheet {
 		footnote_ref: bool,
 		linked: bool,
 	) -> TextAppearance {
+		self.inline_appearance(
+			parent,
+			s,
+			math_error,
+			footnote_ref,
+			linked,
+			None,
+		)
+	}
+
+	/// Resolves an inline link together with its target kind.
+	pub fn inline_run_link(
+		&self,
+		parent: &TextAppearance,
+		s: &TextStyle,
+		math_error: bool,
+		footnote_ref: bool,
+		link_kind: Option<LinkKind>,
+	) -> TextAppearance {
+		self.inline_appearance(
+			parent,
+			s,
+			math_error,
+			footnote_ref,
+			link_kind.is_some(),
+			link_kind,
+		)
+	}
+
+	fn inline_appearance(
+		&self,
+		parent: &TextAppearance,
+		s: &TextStyle,
+		math_error: bool,
+		footnote_ref: bool,
+		linked: bool,
+		link_kind: Option<LinkKind>,
+	) -> TextAppearance {
 		let mut out = parent.clone();
 		out.size = 1.;
 		out.background = None;
 		if math_error {
 			out = self.enter(&out, Condition::Math);
 		}
-		for condition in text_conditions(s, linked) {
+		for condition in ordered_conditions(s, linked, link_kind) {
 			out = self.enter(&out, condition);
 		}
 		if footnote_ref {

@@ -137,12 +137,14 @@ impl BlockContext<'_> {
 				}
 				InlineKind::LineBreak(_) => p.text.push('\n'),
 				InlineKind::Math { latex, display } => {
-					let formula = self.shaper.stylesheet.inline_run(
+					let formula = self.shaper.stylesheet.inline_run_link(
 						&self.shaper.appearance,
 						&style,
 						false,
 						false,
-						inline.link.is_some(),
+						inline.link.as_ref().map(|link| {
+							crate::style::LinkKind::classify(link.as_str())
+						}),
 					);
 					let fallback =
 						self.shaper.stylesheet.math_fallback(&formula);

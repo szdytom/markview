@@ -2083,3 +2083,76 @@ fn formula_punctuation_is_selectable_in_pdf() {
 		text.chars().filter(|&c| "〖〗①、。".contains(c)).collect();
 	assert_eq!(symbols, "〖〗①、。", "{text:?}");
 }
+
+#[test]
+fn dashed_link_underlines_export_the_layout_segments() {
+	let mut sheet = (*print()).clone();
+	sheet.merge(
+		&Stylesheet::parse(
+			"format_version=4\nversion=1\n[[rule]]\nwhen=['link']\ncolor='#FF0000'\ndecoration=['dashed-underline']",
+		)
+		.unwrap(),
+	);
+	let sheet = Arc::new(sheet);
+	let geometry = PageGeometry::from_style(sheet.page()).unwrap();
+	let inputs =
+		inputs("[abcdefghijklmnop](https://example.com)", sheet, geometry);
+	let mut expected: Vec<f32> = inputs.snapshot.blocks[0]
+		.layout
+		.draws
+		.iter()
+		.filter_map(|draw| match draw {
+			markview_layout::scene::Draw::Rect(rect, _) if rect.h == 1.0 => {
+				Some(rect.w * markview_layout::paginate::PT_PER_PX)
+			}
+			_ => None,
+		})
+		.collect();
+	assert!(expected.len() >= 4, "{expected:?}");
+	let bytes = render(&inputs, true, Metadata::default(), None);
+	let pdf = lopdf::Document::load_mem(&bytes).unwrap();
+	let page = *pdf.get_pages().values().next().unwrap();
+	let content =
+		String::from_utf8_lossy(&pdf.get_page_content(page)).into_owned();
+	let mut actual = Vec::new();
+	let mut points: Vec<(f32, f32)> = Vec::new();
+	let mut numbers = Vec::new();
+	for token in content.split_whitespace() {
+		if let Ok(number) = token.parse::<f32>() {
+			numbers.push(number);
+			continue;
+		}
+		match token {
+			"m" | "l" if numbers.len() >= 2 => {
+				let y = numbers.pop().unwrap();
+				let x = numbers.pop().unwrap();
+				points.push((x, y));
+			}
+			"f" => {
+				if points.len() == 4 {
+					let min_x =
+						points.iter().map(|p| p.0).reduce(f32::min).unwrap();
+					let max_x =
+						points.iter().map(|p| p.0).reduce(f32::max).unwrap();
+					let min_y =
+						points.iter().map(|p| p.1).reduce(f32::min).unwrap();
+					let max_y =
+						points.iter().map(|p| p.1).reduce(f32::max).unwrap();
+					if (max_y - min_y - 0.75).abs() < 0.01 {
+						actual.push(max_x - min_x);
+					}
+				}
+				points.clear();
+			}
+			"n" => points.clear(),
+			_ => {}
+		}
+		numbers.clear();
+	}
+	expected.sort_by(f32::total_cmp);
+	actual.sort_by(f32::total_cmp);
+	assert_eq!(actual.len(), expected.len(), "{actual:?} {expected:?}");
+	for (actual, expected) in actual.into_iter().zip(expected) {
+		assert!((actual - expected).abs() < 0.01, "{actual} {expected}");
+	}
+}

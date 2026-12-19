@@ -9,7 +9,7 @@ use crate::{
 		Overflow, Paint, Rect,
 	},
 	shaping::{Cluster, GlyphStorage},
-	style::{ColorField, Condition, Decoration, TextAppearance},
+	style::{ColorField, Condition, Decoration, LinkKind, TextAppearance},
 	text::TextCluster,
 };
 use std::ops::Range;
@@ -99,6 +99,7 @@ struct LinePainter<'a, 'p> {
 	link: Option<LinkRun>,
 	background: Option<BackgroundRun>,
 	underline: Option<UnderlineRun>,
+	dash_origin: Option<f32>,
 	appearance: Option<(Option<usize>, TextAppearance)>,
 	out: &'a mut BlockLayout,
 }
@@ -122,6 +123,7 @@ impl BlockContext<'_> {
 			link: None,
 			background: None,
 			underline: None,
+			dash_origin: None,
 			appearance: None,
 			out,
 		};
@@ -380,12 +382,14 @@ impl LinePainter<'_, '_> {
 			let appearance = span
 				.map(|index| {
 					let span = &p.spans[index];
-					context.shaper.stylesheet.inline_run(
+					context.shaper.stylesheet.inline_run_link(
 						&context.shaper.appearance,
 						&span.style,
 						span.math_error,
 						span.footnote_ref,
-						span.link.is_some(),
+						span.link
+							.as_ref()
+							.map(|link| LinkKind::classify(link.as_str())),
 					)
 				})
 				.unwrap_or_else(|| context.shaper.appearance.clone());
@@ -394,8 +398,11 @@ impl LinePainter<'_, '_> {
 		let appearance = &self.appearance.as_ref().unwrap().1;
 		let paint = appearance.paint;
 		let actual_size = size * appearance.size;
-		let has_underline =
+		let has_solid_underline =
 			appearance.decoration.contains(&Decoration::Underline);
+		let has_dashed_underline =
+			appearance.decoration.contains(&Decoration::DashedUnderline);
+		let has_underline = has_solid_underline || has_dashed_underline;
 		let has_strike = appearance.decoration.contains(&Decoration::Strike);
 		if let Some(paint) = appearance.background {
 			let rect = Rect {
@@ -456,14 +463,43 @@ impl LinePainter<'_, '_> {
 					decoration::skip_ink_gap(actual_size),
 				)
 			};
-			self.underline(
-				span,
-				row,
-				underline_y,
-				underline_h,
-				segments,
-				paint,
-			);
+			if has_dashed_underline {
+				let origin = match self.dash_origin {
+					Some(origin) => origin,
+					None => {
+						self.dash_origin = Some(cursor);
+						cursor
+					}
+				};
+				let dashed: Vec<_> = segments
+					.into_iter()
+					.flat_map(|segment| {
+						crate::dash::segments(
+							segment.start,
+							segment.end - segment.start,
+							origin,
+						)
+						.map(|(x, width)| x..x + width)
+					})
+					.collect();
+				self.underline(
+					span,
+					row,
+					underline_y,
+					underline_h,
+					dashed,
+					paint,
+				);
+			} else {
+				self.underline(
+					span,
+					row,
+					underline_y,
+					underline_h,
+					segments,
+					paint,
+				);
+			}
 		} else {
 			self.underline = None;
 		}

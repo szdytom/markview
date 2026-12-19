@@ -77,6 +77,7 @@ A condition is one fact about a rendered run: the blocks that contain it, the pa
 | Blocks | `body`, `p`, `h1`–`h6`, `blockquote`, `callout`, `callout_note`, `callout_tip`, `callout_success`, `callout_warning`, `callout_danger`, `callout_example`, `callout_quote`, `list`, `enum`, `list_item`, `footnote`, `details`, `front_matter`, `code_block`, `table`, `hr` |
 | Block parts | `label`, `cell`, `header`, `marker`, `task_marker`, `caption`, `placeholder`, `summary` |
 | Inline | `em`, `strong`, `link`, `del`, `sup`, `sub`, `footnote_ref`, `code`, `math` |
+| Link target | `link_local`, `link_web`, `link_anchor`, `link_email`, `link_other` |
 | State | `hover`, `error`, `preview` |
 | Surfaces and UI | `img`, `selection`, `search`, `search_current`, `scrollbar`, `ui`, `toolbar`, `statusbar`, `panel`, `tab_preview`, `button` |
 | Paper | `page`, `page_header`, `page_footer`, `page_number` |
@@ -131,6 +132,16 @@ Orientation follows the whole reader window, preview image, viewer canvas or exp
 Within a stylesheet, matching media rules overlay the unfiltered rule with the same `when`, field by field. When multiple media rules match the same `when`, the later declaration wins. Stylesheet layer priority still takes precedence: a higher layer's unfiltered rule can override a lower layer's media rule. Semantic specificity between different `when` sets remains unchanged. Unknown media names, repeated entries and empty arrays are rejected. `targets` still controls where an entire theme can be selected; `media` filters individual rules.
 
 Internally, `StylesheetSource` holds the parsed declarations. After merging theme layers, `StylesheetSource` and `MediaContext` produce a resolved `Stylesheet` containing only effective rules and their lookup index. Rendering uses that resolved table without checking media per element. A changed media context resolves the shared declarations again without reparsing TOML; runtime font and page overrides remain in effect.
+
+Every hyperlink carries `link` plus one target condition derived from its address: `link_web` for `http:` and `https:`, `link_local` for local paths and `file:`, `link_anchor` for a `#fragment` in the current document, `link_email` for `mailto:`, and `link_other` for other schemes. A rule can combine a target condition with `link`, or use the target condition alone when no other conditions are needed. For example, dashed underlines only for local files are:
+
+```toml
+[[rule]]
+when = ["link", "link_local"]
+decoration = ["dashed-underline"]
+```
+
+The `link_*` conditions are additive: omitting them leaves the previous `["link"]` appearance unchanged.
 
 Footnote links are clicks that move inside the document: a reference jumps to its note, and the note's number jumps back to the citation it was opened from. They carry `footnote_ref` instead of `link`, so a theme can mark them without recoloring every hyperlink; `["footnote_ref", "hover"]` styles the link under the pointer. Consecutive references share one bracket pair, as in `[1,2]`, and only their numbers stay click targets.
 
@@ -193,7 +204,7 @@ line_height = 1.5
 
 `tab_preview` is separate: the tab card displays an existing page layout without reflowing it. Its page content does not acquire the `preview` condition. Existing tab-card radius rules using `["ui", "preview"]` must be changed to `["ui", "tab_preview"]`.
 
-Text conditions accept `color`, `font`, `weight`, `size`, `decoration`, and `background`. `padding` on `code` insets its chip: the left and right sides widen the run and push its neighbours along, and the top and bottom sides make the chip taller without changing the line height, so code beside CJK or punctuation is not cramped. Block conditions additionally accept `line_height`, `space_before`, `space_after`, and the container fields `padding`, `border_color`, `border_width`, and `radius`. Parts that are not containers—`label`, `marker`, `caption`, `placeholder`, and `summary`—reject container geometry. A `task_marker` is a drawn box rather than a text part, so it also takes `background`, `accent`, `border_color`, `border_width`, and `radius`. `indent` styles `list` and `enum`; `align` places an image, positions a `marker` or `task_marker` in its column, and places an ordered list's numbers; `numbering` formats those numbers; `shape` picks a bullet's graphic; `source` belongs to image conditions; `show` belongs to `error`.
+Text conditions accept `color`, `font`, `weight`, `size`, `decoration`, and `background`. `decoration` takes `underline`, `dashed-underline`, and `line-through`; underlines are solid unless `dashed-underline` is selected, and a dashed underline keeps one continuous phase across the shaped pieces of an inline line in both the reader and PDF exports. `padding` on `code` insets its chip: the left and right sides widen the run and push its neighbours along, and the top and bottom sides make the chip taller without changing the line height, so code beside CJK or punctuation is not cramped. Block conditions additionally accept `line_height`, `space_before`, `space_after`, and the container fields `padding`, `border_color`, `border_width`, and `radius`. Parts that are not containers—`label`, `marker`, `caption`, `placeholder`, and `summary`—reject container geometry. A `task_marker` is a drawn box rather than a text part, so it also takes `background`, `accent`, `border_color`, `border_width`, and `radius`. `indent` styles `list` and `enum`; `align` places an image, positions a `marker` or `task_marker` in its column, and places an ordered list's numbers; `numbering` formats those numbers; `shape` picks a bullet's graphic; `source` belongs to image conditions; `show` belongs to `error`.
 
 A list marker reserves a column before its item text. `marker` covers bullets, `task_marker` covers checkboxes, and `enum` covers ordered numbers, so each kind can be placed on its own with `align = "left"`, `"center"`, or `"right"`; the bundled styles center all three. A number without an `enum` alignment follows the `marker` one. A bullet is drawn rather than typed—`shape` is `disc`, `square`, `triangle`, `diamond`, `plus`, or `minus`—so bullets and checkboxes are never part of copied text, while ordered numbers stay text, written and copied exactly as the numbering pattern spells them. A checkbox is a rounded box centered on its item's first line: `background` fills a pending box, `accent` fills a completed one, `border_color` and `border_width` draw its outline, `radius` rounds it, and `color` draws the check. Box and mark are both vector geometry, so no font can substitute a different shape or size.
 
@@ -267,7 +278,7 @@ Half-width parentheses and square brackets take the same quarter-em gap on their
 
 `baseline` shifts glyphs, their background and line decorations together and contributes to the text's layout edges. It is additive with superscript positioning and does not disable mixed-script spacing. A value of `-0.08` raises 16.2px text by 1.296px. Bundled reader and Print inline code use that offset, retain `size = 0.9`, and keep their existing padding.
 
-Underlines sit below the baseline with a thickness that scales with the text size and skips descending glyph outlines with a small clearance. CJK text keeps one continuous underline, and strikethrough remains an unbroken line across its run. Reader windows and PDF exports share the same rule geometry, with no new style property needed beyond `decoration`.
+Underlines sit below the baseline with a thickness that scales with the text size and skips descending glyph outlines with a small clearance. CJK text keeps one continuous underline, dashed underlines keep one phase across shaped pieces and skipped descenders, and strikethrough remains an unbroken line across its run. Reader windows and PDF exports share the same rule geometry, with no new style property needed beyond `decoration`.
 
 ```toml
 [[rule]]

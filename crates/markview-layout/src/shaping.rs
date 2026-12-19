@@ -743,12 +743,14 @@ impl TextShaper {
 		let appearances: Vec<_> = spans
 			.iter()
 			.map(|span| {
-				self.stylesheet.inline_run(
+				self.stylesheet.inline_run_link(
 					base,
 					&span.style,
 					span.math_error,
 					span.footnote_ref,
-					span.link.is_some(),
+					span.link.as_ref().map(|link| {
+						crate::style::LinkKind::classify(link.as_str())
+					}),
 				)
 			})
 			.collect();
@@ -1329,8 +1331,9 @@ impl TextShaper {
 		}
 		let shift = clusters.first().map_or(0., |c| c.baseline_shift);
 		let actual_size = size * appearance.size;
-		let has_underline =
-			decoration.contains(&crate::style::Decoration::Underline);
+		let has_underline = decoration
+			.contains(&crate::style::Decoration::Underline)
+			|| decoration.contains(&crate::style::Decoration::DashedUnderline);
 		let mut styles = crate::scene::GlyphStyles::default();
 		let mut ink = Vec::new();
 		for c in &clusters {
@@ -1368,21 +1371,42 @@ impl TextShaper {
 			}
 			let (y, h) =
 				decoration::underline_band(actual_size, baseline, shift);
-			for segment in markview_geometry::skip_ink(
+			let spans = markview_geometry::skip_ink(
 				x..cursor,
 				y..y + h,
 				ink.iter().copied(),
 				decoration::skip_ink_gap(actual_size),
-			) {
-				draws.push(Draw::Rect(
-					crate::scene::Rect {
-						x: segment.start,
-						y,
-						w: segment.end - segment.start,
-						h,
-					},
-					paint,
-				));
+			);
+			if d == crate::style::Decoration::DashedUnderline {
+				for span in spans {
+					for (left, width) in crate::dash::segments(
+						span.start,
+						span.end - span.start,
+						x,
+					) {
+						draws.push(Draw::Rect(
+							crate::scene::Rect {
+								x: left,
+								y,
+								w: width,
+								h,
+							},
+							paint,
+						));
+					}
+				}
+			} else {
+				for span in spans {
+					draws.push(Draw::Rect(
+						crate::scene::Rect {
+							x: span.start,
+							y,
+							w: span.end - span.start,
+							h,
+						},
+						paint,
+					));
+				}
 			}
 		}
 		(draws, ranges, cursor - x)

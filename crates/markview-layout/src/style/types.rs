@@ -67,6 +67,11 @@ pub enum Condition {
 	Em,
 	Strong,
 	Link,
+	LinkLocal,
+	LinkWeb,
+	LinkAnchor,
+	LinkEmail,
+	LinkOther,
 	Del,
 	Sup,
 	Sub,
@@ -137,6 +142,11 @@ impl Condition {
 		(Self::Em, "em"),
 		(Self::Strong, "strong"),
 		(Self::Link, "link"),
+		(Self::LinkLocal, "link_local"),
+		(Self::LinkWeb, "link_web"),
+		(Self::LinkAnchor, "link_anchor"),
+		(Self::LinkEmail, "link_email"),
+		(Self::LinkOther, "link_other"),
 		(Self::Del, "del"),
 		(Self::Sup, "sup"),
 		(Self::Sub, "sub"),
@@ -161,7 +171,7 @@ impl Condition {
 		Self::ALL.iter().find(|(_, n)| *n == name).map(|(r, _)| *r)
 	}
 	pub const COUNT: usize = Self::ALL.len();
-	pub const fn bit(self) -> u64 {
+	pub const fn bit(self) -> u128 {
 		1 << self as u32
 	}
 	/// The chain a single-condition paint resolves through, oldest first. A
@@ -209,6 +219,9 @@ impl Condition {
 			Math => chain_of(&[Body, Math]),
 			Em | Strong | Link | Del | Sup | Sub | FootnoteRef | Code
 			| Mark => chain_of(&[Body, self]),
+			LinkLocal | LinkWeb | LinkAnchor | LinkEmail | LinkOther => {
+				chain_of(&[Body, Link, self])
+			}
 			Error => chain_of(&[Body, Math, Error]),
 			Hover => chain_of(&[Body, Link, Hover]),
 			// Page furniture is set in the document's own fonts unless the
@@ -238,6 +251,11 @@ impl Condition {
 			Self::Em
 				| Self::Strong
 				| Self::Link
+				| Self::LinkLocal
+				| Self::LinkWeb
+				| Self::LinkAnchor
+				| Self::LinkEmail
+				| Self::LinkOther
 				| Self::Del
 				| Self::Sup
 				| Self::Sub
@@ -309,7 +327,7 @@ impl Condition {
 
 /// A set of conditions that hold together. The empty set is the root.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct ConditionSet(u64);
+pub struct ConditionSet(u128);
 impl ConditionSet {
 	pub const EMPTY: Self = Self(0);
 	pub const fn of(condition: Condition) -> Self {
@@ -338,9 +356,14 @@ impl ConditionSet {
 	}
 	/// Whether the set names any inline markup condition.
 	pub fn has_inline(self) -> bool {
-		const INLINE: u64 = Condition::Em.bit()
+		const INLINE: u128 = Condition::Em.bit()
 			| Condition::Strong.bit()
 			| Condition::Link.bit()
+			| Condition::LinkLocal.bit()
+			| Condition::LinkWeb.bit()
+			| Condition::LinkAnchor.bit()
+			| Condition::LinkEmail.bit()
+			| Condition::LinkOther.bit()
 			| Condition::Del.bit()
 			| Condition::Sup.bit()
 			| Condition::Sub.bit()
@@ -401,7 +424,7 @@ pub const MAX_CHAIN: usize = 128 / CHAIN_BITS as usize;
 
 const _: () = assert!(
 	Condition::COUNT < (1 << CHAIN_BITS)
-		&& Condition::COUNT <= u64::BITS as usize
+		&& Condition::COUNT <= u128::BITS as usize
 );
 
 /// Append a condition to an ordered chain. A repeated condition replaces its
@@ -693,6 +716,62 @@ pub enum Decoration {
 	Underline,
 	#[serde(rename = "line-through")]
 	Strike,
+	#[serde(rename = "dashed-underline")]
+	DashedUnderline,
+}
+
+/// The address category of a link, used to select link-specific rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LinkKind {
+	Local,
+	Web,
+	Anchor,
+	Email,
+	Other,
+}
+
+impl LinkKind {
+	/// Classifies a link address without resolving it against the filesystem.
+	pub fn classify(url: &str) -> Self {
+		let url = url.trim();
+		if url.starts_with('#') {
+			return Self::Anchor;
+		}
+		let scheme = url.split_once(':').and_then(|(scheme, _)| {
+			let mut characters = scheme.chars();
+			let starts_alpha = characters.next()?.is_ascii_alphabetic();
+			(starts_alpha
+				&& characters.all(|c| {
+					c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')
+				}))
+			.then_some(scheme)
+		});
+		if scheme.is_some_and(|scheme| scheme.len() == 1)
+			&& url
+				.as_bytes()
+				.get(2)
+				.is_some_and(|byte| matches!(byte, b'/' | b'\\'))
+		{
+			return Self::Local;
+		}
+		match scheme.map(str::to_ascii_lowercase).as_deref() {
+			Some("http" | "https") => Self::Web,
+			Some("mailto") => Self::Email,
+			Some("file") => Self::Local,
+			Some(_) => Self::Other,
+			None => Self::Local,
+		}
+	}
+
+	pub fn condition(self) -> Condition {
+		match self {
+			Self::Local => Condition::LinkLocal,
+			Self::Web => Condition::LinkWeb,
+			Self::Anchor => Condition::LinkAnchor,
+			Self::Email => Condition::LinkEmail,
+			Self::Other => Condition::LinkOther,
+		}
+	}
 }
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(untagged)]

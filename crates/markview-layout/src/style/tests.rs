@@ -1877,3 +1877,109 @@ fn every_condition_fits_a_packed_chain_without_corrupting_its_parent() {
 		);
 	}
 }
+
+#[test]
+fn link_kinds_classify_addresses_and_cascade_below_link() {
+	use crate::style::LinkKind;
+	for (url, kind) in [
+		("https://example.com/a", LinkKind::Web),
+		("HTTP://example.com", LinkKind::Web),
+		("notes.md", LinkKind::Local),
+		("/tmp/notes.md", LinkKind::Local),
+		("C:\\notes\\a.md", LinkKind::Local),
+		("file:///tmp/notes.md", LinkKind::Local),
+		("#section", LinkKind::Anchor),
+		("mailto:reader@example.com", LinkKind::Email),
+		("ftp://example.com/a", LinkKind::Other),
+	] {
+		assert_eq!(LinkKind::classify(url), kind, "{url}");
+	}
+	let mut sheet = (*Stylesheet::bundled(false)).clone();
+	let body = sheet.text(&TextAppearance::default(), Condition::Body);
+	let default_link = sheet.inline_run(
+		&body,
+		&crate::document::TextStyle::default(),
+		false,
+		false,
+		true,
+	);
+	for kind in [
+		LinkKind::Local,
+		LinkKind::Web,
+		LinkKind::Anchor,
+		LinkKind::Email,
+		LinkKind::Other,
+	] {
+		let kind_link = sheet.inline_run_link(
+			&body,
+			&crate::document::TextStyle::default(),
+			false,
+			false,
+			Some(kind),
+		);
+		assert_eq!(kind_link.decoration, default_link.decoration, "{kind:?}");
+		assert_eq!(kind_link.font, default_link.font, "{kind:?}");
+		assert_eq!(kind_link.weight, default_link.weight, "{kind:?}");
+		assert_eq!(kind_link.size, default_link.size, "{kind:?}");
+		assert_eq!(kind_link.line_height, default_link.line_height, "{kind:?}");
+		assert_eq!(
+			sheet.paint(kind_link.paint),
+			sheet.paint(default_link.paint)
+		);
+		assert_eq!(
+			sheet.paint(kind_link.background.unwrap()),
+			sheet.paint(default_link.background.unwrap())
+		);
+	}
+	sheet.merge(
+		&Stylesheet::parse(
+			"format_version=4\nversion=1\n\
+			 [[rule]]\nwhen=['link']\ncolor='#111111'\n\
+			 [[rule]]\nwhen=['link','link_local']\ndecoration=['dashed-underline']\n\
+			 [[rule]]\nwhen=['link_web']\ncolor='#222222'\n\
+			 [[rule]]\nwhen=['link','link_anchor']\ncolor='#333333'",
+		)
+		.unwrap(),
+	);
+	let web = sheet.inline_run_link(
+		&body,
+		&crate::document::TextStyle::default(),
+		false,
+		false,
+		Some(LinkKind::Web),
+	);
+	assert_eq!(web.decoration, []);
+	assert!(chain_set(web.chain).contains(Condition::LinkWeb));
+	let local = sheet.inline_run_link(
+		&body,
+		&crate::document::TextStyle::default(),
+		false,
+		false,
+		Some(LinkKind::Local),
+	);
+	assert_eq!(local.decoration, [Decoration::DashedUnderline]);
+	assert!(chain_set(local.chain).contains(Condition::LinkLocal));
+	let anchor = sheet.inline_run_link(
+		&body,
+		&crate::document::TextStyle::default(),
+		false,
+		false,
+		Some(LinkKind::Anchor),
+	);
+	assert!(chain_set(anchor.chain).contains(Condition::LinkAnchor));
+	assert_eq!(
+		sheet.paint(anchor.paint),
+		[
+			0x33 as f32 / 255.0,
+			0x33 as f32 / 255.0,
+			0x33 as f32 / 255.0,
+			1.0
+		]
+	);
+	assert!(
+		Stylesheet::parse(
+			"format_version=4\nversion=1\n[[rule]]\nwhen=['link']\ndecoration=['dash']"
+		)
+		.is_err()
+	);
+}
