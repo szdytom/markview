@@ -35,6 +35,7 @@ preferences. Use the command's `--help` for its exact options and defaults.
 | Interface language | Follow the system or select English, Simplified/Traditional Chinese or Japanese |
 | Reuse an existing desktop window | Enable Single instance; later opens select or add tabs |
 | Code-block copy buttons | Generic → Language & code → Code block copy button |
+| Code-block syntax colors | Generic → Language & code → Code block theme |
 
 The window border preference uses `window-border = "system"`, `"macos"`,
 `"windows"` or `"breeze"`. The legacy key `window-layout` and value `"linux"`
@@ -80,6 +81,27 @@ For a custom delay, set `preview-delay-ms` to a TOML integer from `50` to
 `5000` milliseconds. Values outside that range are rejected. The delay is set
 when each hover begins. When the value differs from all three presets, the
 settings panel leaves them unselected until you choose one.
+
+## Code block syntax colors
+
+**Settings → Generic → Language & code → Code block theme** chooses the
+syntax-highlighting theme for code blocks in the reading window without editing
+the selected MVSS theme. **Follow MVSS** is the default and uses the
+`code_block` rule's `theme` (for example `InspiredGitHub`, `base16-ocean.dark`
+or `none`). Choose **No syntax colors** to turn colors off only in the reader,
+or choose any bundled syntax theme from the list.
+
+The choice applies to open documents immediately, is saved as
+`codeblock-theme-override = "Nord"` in `settings.toml`, and is restored on the
+next launch. Selecting **Follow MVSS**, removing the key, or resetting defaults
+returns to the MVSS theme. The override only changes syntax token colors; the
+code-block surface, language label, wrapping, copy button and layout still come
+from MVSS.
+
+Exports and command-line rendering keep their own stylesheet boundary: in-app
+PDF/PNG exports and command-line exports use the stylesheet selected for that
+output and ignore the reader's `codeblock-theme-override`. Command-line options
+and MVSS defaults are otherwise unchanged.
 
 ## Markdown dialect
 

@@ -281,6 +281,7 @@ pub enum Setting {
 	ParagraphIndent,
 	CjkType,
 	Language,
+	CodeblockTheme,
 	CodeblockWrap,
 	CodeblockCopy,
 	/// The whole reading dialect: the flavor preset and extension toggles.

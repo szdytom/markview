@@ -68,6 +68,25 @@ proptest! {
 	}
 
 	#[test]
+	fn codeblock_theme_override_round_trips_and_reaches_layout(
+		theme in prop::option::of(prop::sample::select(vec!["Nord", "none", "base16-ocean.dark", "InspiredGitHub"])),
+	) {
+		let settings = ReaderSettings {
+			codeblock_theme_override: theme.map(str::to_owned),
+			..Default::default()
+		};
+		let encoded = toml_edit::ser::to_document(&store::Config::from_settings(&settings, ExportSettings::default())).unwrap().to_string();
+		let decoded: store::Config = toml_edit::de::from_str(&encoded).unwrap();
+		let restored = decoded.reader_settings();
+		prop_assert_eq!(restored.codeblock_theme_override.as_deref(), theme);
+		let options = restored.layout_options(900.0, true, &Default::default());
+		prop_assert_eq!(options.codeblock_theme_override.as_deref(), theme);
+		let mut copied = ReaderSettings::default();
+		copied.copy_field(&settings, Setting::CodeblockTheme);
+		prop_assert_eq!(copied.codeblock_theme_override.as_deref(), theme);
+	}
+
+	#[test]
 	fn persisted_preferences_preserve_values_and_produce_the_requested_layout_dialect(
 		width in 240u16..1601, size in 10u8..41, viewport in -40i16..1801, flags in prop::array::uniform8(any::<bool>()), cjk in 0usize..4,
 		grid_tables in any::<bool>(), math_dollars_block in any::<bool>(), copy in any::<bool>(), family in prop::collection::vec(any::<char>(), 0..24),

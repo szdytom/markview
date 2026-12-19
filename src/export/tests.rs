@@ -160,6 +160,33 @@ fn a_document_past_the_pixel_cap_is_refused() {
 }
 
 #[test]
+fn reader_codeblock_theme_override_stays_out_of_exports() {
+	let reader = ReaderSettings {
+		codeblock_theme_override: Some("Nord".into()),
+		..Default::default()
+	};
+	let options = Config::from_settings(
+		&settings(ExportFormat::Pdf),
+		crate::test_support::fonts(),
+		CjkType::Sc,
+		&[],
+	)
+	.with_dialect(reader.effective_dialect())
+	.prepare()
+	.unwrap()
+	.options;
+	assert_eq!(options.codeblock_theme_override, None);
+	assert_eq!(
+		options
+			.stylesheet
+			.rule(markview_layout::style::Condition::CodeBlock)
+			.theme
+			.as_deref(),
+		Some("InspiredGitHub")
+	);
+}
+
+#[test]
 fn a_panel_export_preserves_its_settings_in_the_pdf_request() {
 	let mut s = settings(ExportFormat::Pdf);
 	s.paper = "letter".into();

@@ -444,6 +444,10 @@ impl SettingsStore {
 			config.style.is_none().then_some("style"),
 			config.language.is_none().then_some("language"),
 			config
+				.codeblock_theme_override
+				.is_none()
+				.then_some("codeblock-theme-override"),
+			config
 				.fontdef_overrides
 				.is_empty()
 				.then_some("fontdef-override"),

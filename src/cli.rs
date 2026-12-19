@@ -1398,6 +1398,7 @@ mod tests {
 			]);
 			assert!(options.options.ofm);
 			assert!(options.options.highlight_marks);
+			assert_eq!(options.options.codeblock_theme_override, None);
 			assert_eq!(options.workspace.as_deref(), Some(Path::new("vault")));
 		}
 	}

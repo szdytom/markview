@@ -244,6 +244,83 @@ fn panel_toggles_the_footer_path() {
 }
 
 #[test]
+fn codeblock_theme_dropdown_follows_mvss_by_default_and_lists_embedded_themes()
+{
+	let mut shaper = crate::test_support::shaper();
+	let themes: Vec<_> = markview_layout::codeblock_themes().collect();
+	for lang in Lang::ALL {
+		for selected in [None, Some("none"), Some("Nord")] {
+			let settings = ReaderSettings {
+				lang: Some(*lang),
+				codeblock_theme_override: selected.map(str::to_owned),
+				..Default::default()
+			};
+			let index = match selected {
+				None => 0,
+				Some("none") => 1,
+				Some(name) => {
+					themes.iter().position(|theme| *theme == name).unwrap() + 2
+				}
+			};
+			let toggle = Command::Chrome(ChromeCommand::ToggleDropdown(
+				DropdownId::CodeblockTheme,
+				index,
+			));
+			let scroll = form(&mut shaper, &settings, 0.0, 1200.0, 800.0)
+				.reveal(toggle.widget_id());
+			let form = form(&mut shaper, &settings, scroll, 1200.0, 800.0);
+			let control = form
+				.buttons
+				.iter()
+				.find(|button| {
+					matches!(
+						button.action,
+						Command::Chrome(ChromeCommand::ToggleDropdown(
+							DropdownId::CodeblockTheme,
+							_
+						))
+					)
+				})
+				.expect("code block theme chooser");
+			assert_eq!(
+				control.label,
+				match selected {
+					None => lang.settings_codeblock_theme_follow(),
+					Some("none") => lang.settings_codeblock_theme_none(),
+					Some(name) => name,
+				}
+			);
+			let menu = form
+				.menu(
+					&mut crate::app::dropdown::Dropdown::new(
+						DropdownId::CodeblockTheme,
+						index,
+					),
+					(1200.0, 800.0),
+				)
+				.unwrap();
+			assert_eq!(menu.options, themes.len() + 2);
+			assert_eq!(
+				menu.chosen(),
+				Some(Command::Settings(SettingsCommand::CodeblockTheme(
+					selected
+				)))
+			);
+			for (slot, button) in menu.buttons.iter().enumerate() {
+				let expected = match menu.offset + slot {
+					0 => SettingsCommand::CodeblockTheme(None),
+					1 => SettingsCommand::CodeblockTheme(Some("none")),
+					index => {
+						SettingsCommand::CodeblockTheme(Some(themes[index - 2]))
+					}
+				};
+				assert_eq!(button.action, Command::Settings(expected));
+			}
+		}
+	}
+}
+
+#[test]
 fn panel_toggles_codeblock_wrapping() {
 	let mut shaper = crate::test_support::shaper();
 	let mut label = |wrap| {

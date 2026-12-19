@@ -1310,6 +1310,7 @@ fn expected_changes(field: Setting) -> Vec<&'static str> {
 		Setting::ParagraphIndent => vec!["paragraph_indent"],
 		Setting::CjkType => vec!["cjk_type"],
 		Setting::Language => vec!["lang"],
+		Setting::CodeblockTheme => vec!["codeblock_theme_override"],
 		Setting::CodeblockWrap => vec!["codeblock_wrap"],
 		Setting::CodeblockCopy => vec!["codeblock_copy"],
 		Setting::Dialect => {
@@ -1356,6 +1357,12 @@ fn assert_copied(from: &ReaderSettings, to: &ReaderSettings, field: Setting) {
 		}
 		Setting::CjkType => assert_eq!(to.cjk_type, from.cjk_type),
 		Setting::Language => assert_eq!(to.lang, from.lang),
+		Setting::CodeblockTheme => {
+			assert_eq!(
+				to.codeblock_theme_override,
+				from.codeblock_theme_override
+			);
+		}
 		Setting::CodeblockWrap => {
 			assert_eq!(to.codeblock_wrap, from.codeblock_wrap);
 		}
@@ -1391,7 +1398,7 @@ fn assert_copied(from: &ReaderSettings, to: &ReaderSettings, field: Setting) {
 
 #[test]
 fn setting_all_keeps_the_persisted_order_and_count() {
-	assert_eq!(Setting::COUNT, 20);
+	assert_eq!(Setting::COUNT, 21);
 	assert_eq!(
 		Setting::ALL,
 		[
@@ -1407,6 +1414,7 @@ fn setting_all_keeps_the_persisted_order_and_count() {
 			Setting::ParagraphIndent,
 			Setting::CjkType,
 			Setting::Language,
+			Setting::CodeblockTheme,
 			Setting::CodeblockWrap,
 			Setting::CodeblockCopy,
 			Setting::Dialect,
@@ -1466,6 +1474,10 @@ fn reader_settings_round_trip_through_config_for_non_option_fields() {
 	assert_eq!(back.justification, settings.justification);
 	assert_eq!(back.paragraph_indent, settings.paragraph_indent);
 	assert_eq!(back.cjk_type, settings.cjk_type);
+	assert_eq!(
+		back.codeblock_theme_override,
+		settings.codeblock_theme_override
+	);
 	assert_eq!(back.codeblock_wrap, settings.codeblock_wrap);
 	assert_eq!(back.codeblock_copy, settings.codeblock_copy);
 	assert_eq!(back.scroll_speed, settings.scroll_speed);
@@ -1541,6 +1553,53 @@ fn legacy_linux_window_border_loads_as_breeze() {
 	let (store, warning) = SettingsStore::load(Some(path));
 	assert!(warning.is_none());
 	assert_eq!(store.settings().window_border, WindowBorder::Breeze);
+}
+
+#[test]
+fn codeblock_theme_override_saves_restores_follows_mvss_and_resets() {
+	let dir = crate::test_support::TestDir::new();
+	let path = dir.path().join("settings.toml");
+	fs::write(&path, "# keep this note\nfont_size = 20.0\n").unwrap();
+	let (mut store, warning) = SettingsStore::load(Some(path.clone()));
+	assert!(warning.is_none());
+	assert_eq!(store.settings().codeblock_theme_override, None);
+	for theme in ["Nord", "none", "base16-ocean.dark"] {
+		let mut settings = store.settings();
+		settings.codeblock_theme_override = Some(theme.into());
+		store.changed(&settings, Some(Setting::CodeblockTheme));
+		store.flush().unwrap();
+		let contents = fs::read_to_string(&path).unwrap();
+		assert!(
+			contents
+				.contains(&format!("codeblock-theme-override = \"{theme}\""))
+		);
+		assert!(contents.contains("# keep this note"));
+		let (loaded, warning) = SettingsStore::load(Some(path.clone()));
+		assert!(warning.is_none());
+		assert_eq!(
+			loaded.settings().codeblock_theme_override.as_deref(),
+			Some(theme)
+		);
+	}
+	let mut settings = store.settings();
+	settings.codeblock_theme_override = None;
+	store.changed(&settings, Some(Setting::CodeblockTheme));
+	store.flush().unwrap();
+	let contents = fs::read_to_string(&path).unwrap();
+	assert!(!contents.contains("codeblock-theme-override"));
+	assert!(contents.contains("# keep this note"));
+	let (loaded, warning) = SettingsStore::load(Some(path.clone()));
+	assert!(warning.is_none());
+	assert_eq!(loaded.settings().codeblock_theme_override, None);
+
+	let mut settings = loaded.settings();
+	settings.codeblock_theme_override = Some("Nord".into());
+	store.changed(&settings, Some(Setting::CodeblockTheme));
+	store.changed(&ReaderSettings::default(), None);
+	store.flush().unwrap();
+	let (loaded, warning) = SettingsStore::load(Some(path));
+	assert!(warning.is_none());
+	assert_eq!(loaded.settings().codeblock_theme_override, None);
 }
 
 #[test]

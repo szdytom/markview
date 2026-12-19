@@ -2500,6 +2500,48 @@ fn code_line_colors(snapshot: &LayoutSnapshot) -> Vec<Vec<u32>> {
 }
 
 #[test]
+fn a_codeblock_theme_override_recolors_and_clearing_it_follows_mvss_again() {
+	let doc = markview_commonmark::parse(
+		"```rust\nfn main() { let value = 42; }\n```\n",
+	);
+	let base = LayoutOptions::default();
+	let mut engine = LayoutEngine::new();
+	let mut snapshot = engine.layout(&doc, &base);
+	if engine.wait_highlights() {
+		snapshot = engine.layout(&doc, &base);
+	}
+	let mvss = code_line_colors(&snapshot);
+	let ocean = LayoutOptions {
+		codeblock_theme_override: Some("base16-ocean.dark".into()),
+		..base.clone()
+	};
+	engine.layout(&doc, &ocean);
+	assert!(
+		engine.wait_highlights(),
+		"a theme change queues highlight work"
+	);
+	let overridden = engine.layout(&doc, &ocean);
+	assert_ne!(code_line_colors(&overridden), mvss);
+
+	let none = LayoutOptions {
+		codeblock_theme_override: Some("none".into()),
+		..base.clone()
+	};
+	engine.layout(&doc, &none);
+	assert!(engine.wait_highlights());
+	let uncolored = engine.layout(&doc, &none);
+	assert_ne!(code_line_colors(&uncolored), mvss);
+
+	engine.layout(&doc, &base);
+	assert!(
+		engine.wait_highlights(),
+		"following MVSS again queues highlight work"
+	);
+	let restored = engine.layout(&doc, &base);
+	assert_eq!(code_line_colors(&restored), mvss);
+}
+
+#[test]
 fn a_code_comment_does_not_color_the_lines_after_it() {
 	// `syntect` pops a comment scope at the line terminator, so handing it a
 	// bare line leaks that comment into every following line of the block.

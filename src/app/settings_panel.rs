@@ -57,6 +57,7 @@ pub(super) enum Message {
 	Hyphens,
 	CodeWrap,
 	CodeCopy,
+	CodeblockTheme(Option<&'static str>),
 	MarkdownFlavor(MarkdownFlavor),
 	HardBreaks,
 	HighlightMarks,
@@ -95,6 +96,9 @@ impl Message {
 			Command::Settings(SettingsCommand::Hyphens) => Self::Hyphens,
 			Command::Settings(SettingsCommand::CodeWrap) => Self::CodeWrap,
 			Command::Settings(SettingsCommand::CodeCopy) => Self::CodeCopy,
+			Command::Settings(SettingsCommand::CodeblockTheme(theme)) => {
+				Self::CodeblockTheme(theme)
+			}
 			Command::Settings(SettingsCommand::MarkdownFlavor(value)) => {
 				Self::MarkdownFlavor(value)
 			}
@@ -219,6 +223,10 @@ impl Component for Model {
 				self.values.codeblock_copy = !self.values.codeblock_copy;
 				Setting::CodeblockCopy
 			}
+			Message::CodeblockTheme(theme) => {
+				self.values.codeblock_theme_override = theme.map(str::to_owned);
+				Setting::CodeblockTheme
+			}
 			Message::PreviewSize(kind, size) => {
 				self.values.set_preview_size(kind, size);
 				Setting::PreviewSize(kind)
@@ -337,6 +345,26 @@ impl Component for Model {
 mod tests {
 	use super::*;
 	use markview_ui_core::Component;
+
+	#[test]
+	fn codeblock_theme_commands_persist_and_reflow_the_reader() {
+		let mut model = Model::default();
+		for theme in [Some("Nord"), Some("none"), None] {
+			let command =
+				Command::Settings(SettingsCommand::CodeblockTheme(theme));
+			let update = model.update(Message::from_command(command).unwrap());
+			assert_eq!(model.values.codeblock_theme_override.as_deref(), theme);
+			assert!(update.effects.iter().any(|effect| {
+				matches!(effect, Effect::Persist(Some(Setting::CodeblockTheme)))
+			}));
+			assert!(
+				update
+					.effects
+					.iter()
+					.any(|effect| matches!(effect, Effect::Reflow))
+			);
+		}
+	}
 
 	#[test]
 	fn preview_size_commands_persist_without_reflowing_the_reader() {

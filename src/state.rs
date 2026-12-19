@@ -161,6 +161,8 @@ pub(crate) enum DropdownId {
 	WindowBorder,
 	/// The Markdown dialect preset (GFM or Obsidian).
 	MarkdownFlavor,
+	/// The reader's code-block syntax-theme override.
+	CodeblockTheme,
 	/// One font role's family chooser.
 	Font(crate::settings::FontRole),
 }

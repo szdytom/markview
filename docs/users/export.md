@@ -7,6 +7,9 @@ viewer. **Export and Watch** updates that same destination when the source chang
 Export has its own paper, margins, font size, paragraph indent, PNG scale and
 stylesheet selection, saved under `[export]`. Changing these does not alter the
 reading view. Both formats use paper styles; see the [theme gallery](themes.md).
+The reader's code-block theme override (`codeblock-theme-override`) does not
+apply to exports: exported code colors come from the selected export
+stylesheet's `code_block` `theme`.
 
 ## Command line
 

@@ -55,6 +55,30 @@ fn language_options(t: Lang, settings: &ReaderSettings) -> Vec<Action> {
 	entries
 }
 
+fn codeblock_theme_options(t: Lang, settings: &ReaderSettings) -> Vec<Action> {
+	let selected = settings.codeblock_theme_override.as_deref();
+	let mut entries = vec![
+		action(
+			t.settings_codeblock_theme_follow(),
+			selected.is_none(),
+			Command::Settings(SettingsCommand::CodeblockTheme(None)),
+		),
+		action(
+			t.settings_codeblock_theme_none(),
+			selected == Some("none"),
+			Command::Settings(SettingsCommand::CodeblockTheme(Some("none"))),
+		),
+	];
+	entries.extend(markview_layout::codeblock_themes().map(|theme| {
+		action(
+			theme,
+			selected == Some(theme),
+			Command::Settings(SettingsCommand::CodeblockTheme(Some(theme))),
+		)
+	}));
+	entries
+}
+
 fn rows(settings: &ReaderSettings, phone: bool) -> Vec<Row> {
 	// Choosing a stylesheet is the Styles tab's own job, and choosing a family
 	// for a role the Fonts tab's, so this page offers neither.
@@ -385,6 +409,10 @@ fn rows(settings: &ReaderSettings, phone: bool) -> Vec<Row> {
 				settings.codeblock_copy,
 				Command::Settings(SettingsCommand::CodeCopy),
 			)],
+		),
+		Row::new(t.settings_codeblock_theme(), vec![]).menu(
+			DropdownId::CodeblockTheme,
+			codeblock_theme_options(t, settings),
 		),
 		Row::new(t.settings_markdown_dialect(), vec![]).menu(
 			DropdownId::MarkdownFlavor,

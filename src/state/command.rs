@@ -56,6 +56,8 @@ pub(crate) enum SettingsCommand {
 	Hyphens,
 	CodeWrap,
 	CodeCopy,
+	/// Override the reader's code-block syntax theme; `None` follows MVSS.
+	CodeblockTheme(Option<&'static str>),
 	MarkdownFlavor(crate::settings::MarkdownFlavor),
 	HardBreaks,
 	HighlightMarks,

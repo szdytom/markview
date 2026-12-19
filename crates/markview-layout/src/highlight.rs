@@ -14,6 +14,16 @@ fn theme_set() -> &'static ThemeSet {
 	SET.get_or_init(|| ThemeSet::from(&two_face::theme::extra()))
 }
 
+/// The bundled syntax-highlighting themes a reader may choose by name.
+///
+/// This is every theme in the embedded [`ThemeSet`], in `two_face`'s order.
+/// The special value `"none"` disables syntax colors and is not in this list.
+pub fn codeblock_themes() -> impl Iterator<Item = &'static str> {
+	two_face::theme::EmbeddedLazyThemeSet::theme_names()
+		.iter()
+		.map(|name| name.as_name())
+}
+
 pub(crate) struct Highlighter {
 	inner: Option<HighlightLines<'static>>,
 }
@@ -105,6 +115,25 @@ pub fn prewarm_highlight() {
 
 #[cfg(test)]
 mod tests {
+	#[test]
+	fn offered_themes_cover_the_embedded_theme_set() {
+		let themes: Vec<_> = super::codeblock_themes().collect();
+		let set = super::theme_set();
+		assert_eq!(themes.len(), set.themes.len());
+		assert_eq!(
+			themes
+				.iter()
+				.copied()
+				.collect::<std::collections::HashSet<_>>()
+				.len(),
+			themes.len()
+		);
+		assert!(themes.contains(&"InspiredGitHub"));
+		for name in themes {
+			assert!(set.themes.contains_key(name), "missing theme {name}");
+		}
+	}
+
 	#[test]
 	fn disabling_syntax_colors_preserves_code_text() {
 		let line = "let ink = 42; // black and white";

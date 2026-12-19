@@ -193,6 +193,7 @@ mod tests {
 			Command::Settings(SettingsCommand::Align),
 			Command::Settings(SettingsCommand::Hyphens),
 			Command::Settings(SettingsCommand::CodeWrap),
+			Command::Settings(SettingsCommand::CodeblockTheme(Some("Nord"))),
 			Command::Settings(SettingsCommand::SingleInstance),
 			Command::Settings(SettingsCommand::RestoreSession),
 			Command::Settings(SettingsCommand::FooterPath),
@@ -265,7 +266,7 @@ mod tests {
 	#[test]
 	fn every_flat_command_has_a_unique_scope() {
 		let commands = every_command();
-		assert_eq!(commands.len(), 79);
+		assert_eq!(commands.len(), 80);
 		let mut scopes = std::collections::HashSet::new();
 		for command in &commands {
 			assert!(

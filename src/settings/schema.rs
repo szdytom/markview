@@ -82,11 +82,11 @@ macro_rules! settings_schema {
 	) => {
 		impl Setting {
 			/// Every persisted setting, in the order the settings page resets.
-			pub const ALL: [Self; 24] =
+			pub const ALL: [Self; 25] =
 				[ $( Setting::$variant $(($arg))? ),* ];
 			/// The number of `Setting` variants.
 			#[allow(dead_code, reason = "The settings tests assert this count.")]
-			pub const COUNT: usize = 20;
+			pub const COUNT: usize = 21;
 		}
 		impl ReaderSettings {
 			pub fn copy_field(&mut self, other: &Self, field: Setting) {
@@ -159,6 +159,7 @@ settings_schema! {
 		ParagraphIndent => paragraph_indent : paragraph_indent, copy;
 		CjkType => cjk_type : cjk_type, copy, special: copy_cjk_type;
 		Language => lang : language, copy;
+		CodeblockTheme => codeblock_theme_override : codeblock_theme_override, clone;
 		CodeblockWrap => codeblock_wrap : codeblock_wrap, copy;
 		CodeblockCopy => codeblock_copy : codeblock_copy, copy;
 		Dialect => markdown_flavor : markdown_flavor, copy, special: copy_dialect;
@@ -186,7 +187,6 @@ settings_schema! {
 		user_agent, clone;
 		accept_language, clone;
 		justification, copy;
-		codeblock_theme_override, clone;
 	}
 }
 

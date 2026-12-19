@@ -293,6 +293,29 @@ fn changing_the_dialect_marks_the_open_document_as_new_content() {
 }
 
 #[test]
+fn changing_the_codeblock_theme_reflows_with_the_new_override_without_reparsing()
+ {
+	let (mut app, _) = reader("```rust\nfn main() {}\n```\n", 760.0);
+	app.readers.session.path = Some(PathBuf::from("/tmp/theme.md"));
+	let before = app.readers.session.content_version;
+	for theme in [Some("Nord"), Some("none"), None] {
+		app.action(Command::Settings(SettingsCommand::CodeblockTheme(theme)));
+		assert_eq!(
+			app.preferences.values.codeblock_theme_override.as_deref(),
+			theme
+		);
+		let options = app
+			.readers
+			.session
+			.requested_options
+			.as_ref()
+			.expect("a theme change asks for a relayout");
+		assert_eq!(options.codeblock_theme_override.as_deref(), theme);
+		assert_eq!(app.readers.session.content_version, before);
+	}
+}
+
+#[test]
 fn applying_a_dialect_change_from_disk_invalidates_search_too() {
 	let (mut app, document) = reader("==marked==\n", 760.0);
 	app.preferences.values.markdown_flavor =

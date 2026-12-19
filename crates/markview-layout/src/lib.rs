@@ -4,6 +4,7 @@ mod decoration;
 pub use markview_document as document;
 pub mod fonts;
 mod highlight;
+pub use highlight::codeblock_themes;
 #[cfg(feature = "fuzz")]
 pub use highlight::prewarm_highlight;
 pub mod image;
