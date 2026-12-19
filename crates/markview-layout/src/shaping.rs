@@ -4,6 +4,7 @@ mod metrics;
 use crate::fonts::FontConfig;
 use crate::style::{Condition, Font, Stylesheet, TextAppearance, Variant};
 use crate::{
+	decoration,
 	document::TextStyle,
 	scene::{Draw, GlyphPosition, Paint},
 };
@@ -175,7 +176,7 @@ pub struct TextShaper {
 	/// text. Coverage belongs to the collection, so every font set shares one
 	/// memo.
 	fallbacks: HashMap<(u8, u16), HashMap<String, Option<Face>>>,
-	bounds: HashMap<metrics::BoundsKey, Option<(f32, f32)>>,
+	bounds: HashMap<metrics::BoundsKey, Option<metrics::GlyphBounds>>,
 }
 impl Default for TextShaper {
 	fn default() -> Self {
@@ -1327,9 +1328,23 @@ impl TextShaper {
 			));
 		}
 		let shift = clusters.first().map_or(0., |c| c.baseline_shift);
+		let actual_size = size * appearance.size;
+		let has_underline =
+			decoration.contains(&crate::style::Decoration::Underline);
 		let mut styles = crate::scene::GlyphStyles::default();
+		let mut ink = Vec::new();
 		for c in &clusters {
+			let skips = has_underline
+				&& !decoration::continuous_ink(
+					text.get(c.metrics.range.clone()).unwrap_or(""),
+				);
 			for mut g in clusters.glyphs.iter(c.glyphs.clone()) {
+				if skips
+					&& let Some(rect) =
+						decoration::glyph_ink(self, &g, cursor, baseline)
+				{
+					ink.push(rect);
+				}
 				g.x += cursor;
 				g.y += baseline;
 				styles.repaint(&mut g, paint);
@@ -1339,19 +1354,36 @@ impl TextShaper {
 			cursor += c.metrics.width;
 		}
 		for d in decoration {
-			draws.push(Draw::Rect(
-				crate::scene::Rect {
-					x,
-					y: if d == crate::style::Decoration::Strike {
-						baseline + shift - size * appearance.size * 0.3
-					} else {
-						baseline + shift + size * appearance.size * 0.12
+			if d == crate::style::Decoration::Strike {
+				draws.push(Draw::Rect(
+					crate::scene::Rect {
+						x,
+						y: baseline + shift - actual_size * 0.3,
+						w: cursor - x,
+						h: 1.,
 					},
-					w: cursor - x,
-					h: 1.,
-				},
-				paint,
-			));
+					paint,
+				));
+				continue;
+			}
+			let (y, h) =
+				decoration::underline_band(actual_size, baseline, shift);
+			for segment in markview_geometry::skip_ink(
+				x..cursor,
+				y..y + h,
+				ink.iter().copied(),
+				decoration::skip_ink_gap(actual_size),
+			) {
+				draws.push(Draw::Rect(
+					crate::scene::Rect {
+						x: segment.start,
+						y,
+						w: segment.end - segment.start,
+						h,
+					},
+					paint,
+				));
+			}
 		}
 		(draws, ranges, cursor - x)
 	}

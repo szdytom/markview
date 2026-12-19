@@ -81,3 +81,54 @@ fn geometric_categories() {
 		assert_eq!(a.intersect(b), expected);
 	}
 }
+
+fn skip_rect(v: (i16, i16, u8, u8)) -> Rect {
+	Rect {
+		x: v.0 as f32,
+		y: v.1 as f32,
+		w: v.2 as f32,
+		h: v.3 as f32,
+	}
+}
+proptest! {
+	#[test]
+	fn skip_ink_returns_only_uncovered_sorted_span_parts(
+		x0 in -100i16..100,
+		length in 1u8..120,
+		band_y in -100i16..100,
+		band_h in 1u8..20,
+		gap in 0u8..8,
+		ink in proptest::collection::vec((-120i16..120, -120i16..120, 0u8..40, 0u8..40), 0..12),
+	) {
+		let span = x0 as f32..x0 as f32 + length as f32;
+		let band = band_y as f32..band_y as f32 + band_h as f32;
+		let ink: Vec<_> = ink.into_iter().map(skip_rect).collect();
+		let parts = skip_ink(span.clone(), band.clone(), ink.clone(), gap as f32);
+		let mut cursor = span.start;
+		for part in &parts {
+			prop_assert!(part.start >= cursor && part.start < part.end && part.end <= span.end);
+			prop_assert!(part.start >= span.start && part.end <= span.end);
+			cursor = part.end;
+			for rect in &ink {
+				if rect.w <= 0. || rect.h <= 0. || rect.y + rect.h <= band.start || rect.y >= band.end {
+					continue;
+				}
+				let blocked = (rect.x - gap as f32).max(span.start)..(rect.x + rect.w + gap as f32).min(span.end);
+				prop_assert!(
+					part.end <= blocked.start || part.start >= blocked.end,
+					"part {:?} overlaps blocked {:?}", part, blocked
+				);
+			}
+		}
+		// A centered probe inside each uncovered stretch is not blocked.
+		let probes = parts.iter().map(|p| (p.start + p.end) / 2.0);
+		for probe in probes {
+			for rect in &ink {
+				let overlaps_band = rect.w > 0. && rect.h > 0.
+					&& rect.y + rect.h > band.start && rect.y < band.end;
+				let inside = probe >= rect.x - gap as f32 && probe <= rect.x + rect.w + gap as f32;
+				prop_assert!(!(overlaps_band && inside));
+			}
+		}
+	}
+}

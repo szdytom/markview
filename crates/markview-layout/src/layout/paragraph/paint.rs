@@ -1,5 +1,6 @@
 use super::{BlockContext, LineGeometry, ParagraphLayout, ShapedLine};
 use crate::{
+	decoration,
 	document::{AnchorId, FootnoteReference},
 	image::ImageSpec,
 	interval, microtype,
@@ -82,6 +83,13 @@ impl BackgroundRun {
 	}
 }
 
+struct UnderlineRun {
+	command: usize,
+	rect: Rect,
+	paint: Paint,
+	span: Option<usize>,
+}
+
 struct LinePainter<'a, 'p> {
 	glyphs: &'a GlyphStorage,
 	paragraph: &'a ParagraphLayout<'p>,
@@ -90,6 +98,7 @@ struct LinePainter<'a, 'p> {
 	cursor: f32,
 	link: Option<LinkRun>,
 	background: Option<BackgroundRun>,
+	underline: Option<UnderlineRun>,
 	appearance: Option<(Option<usize>, TextAppearance)>,
 	out: &'a mut BlockLayout,
 }
@@ -112,6 +121,7 @@ impl BlockContext<'_> {
 			geometry,
 			link: None,
 			background: None,
+			underline: None,
 			appearance: None,
 			out,
 		};
@@ -382,6 +392,11 @@ impl LinePainter<'_, '_> {
 			self.appearance = Some((span, appearance));
 		}
 		let appearance = &self.appearance.as_ref().unwrap().1;
+		let paint = appearance.paint;
+		let actual_size = size * appearance.size;
+		let has_underline =
+			appearance.decoration.contains(&Decoration::Underline);
+		let has_strike = appearance.decoration.contains(&Decoration::Strike);
 		if let Some(paint) = appearance.background {
 			let rect = Rect {
 				x: cursor,
@@ -404,9 +419,7 @@ impl LinePainter<'_, '_> {
 		if let Some(math) = p.math.get(&c.range.start) {
 			out.draws.push(Draw::Math {
 				math: math.clone(),
-				paint: appearance
-					.paint
-					.cascade(Condition::Math, ColorField::Color),
+				paint: paint.cascade(Condition::Math, ColorField::Color),
 				x: cursor,
 				y: baseline - math.ascent,
 			});
@@ -417,25 +430,109 @@ impl LinePainter<'_, '_> {
 				out.draws.push(Draw::Glyph(g));
 			}
 		}
-		for decoration in &appearance.decoration {
-			out.inline_decorations
-				.push((out.draws.len(), y_cursor..y_cursor + height));
-			out.draws.push(Draw::Rect(
-				Rect {
-					x: cursor,
-					y: if *decoration == Decoration::Strike {
-						baseline + c.baseline_shift
-							- size * appearance.size * 0.3
-					} else {
-						baseline
-							+ c.baseline_shift
-							+ size * appearance.size * 0.12
-					},
-					w: advance,
-					h: 1.0,
-				},
-				appearance.paint,
-			));
+		if has_underline {
+			let (underline_y, underline_h) = decoration::underline_band(
+				actual_size,
+				baseline,
+				c.baseline_shift,
+			);
+			let segments = if decoration::continuous_ink(
+				p.text.get(c.range.clone()).unwrap_or(""),
+			) || c.glyphs.is_empty()
+			{
+				vec![cursor..cursor + advance]
+			} else {
+				markview_geometry::skip_ink(
+					cursor..cursor + advance,
+					underline_y..underline_y + underline_h,
+					self.glyphs.iter(c.glyphs.clone()).filter_map(|g| {
+						decoration::glyph_ink(
+							context.shaper,
+							&g,
+							cursor - pulled,
+							baseline,
+						)
+					}),
+					decoration::skip_ink_gap(actual_size),
+				)
+			};
+			self.underline(
+				span,
+				row,
+				underline_y,
+				underline_h,
+				segments,
+				paint,
+			);
+		} else {
+			self.underline = None;
+		}
+		if has_strike {
+			let rect = Rect {
+				x: cursor,
+				y: baseline + c.baseline_shift - actual_size * 0.3,
+				w: advance,
+				h: 1.0,
+			};
+			let command = self.out.draws.len();
+			self.out
+				.inline_decorations
+				.push((command, y_cursor..y_cursor + height));
+			self.out.draws.push(Draw::Rect(rect, paint));
+		}
+	}
+
+	fn underline(
+		&mut self,
+		span: Option<usize>,
+		row: Rect,
+		y: f32,
+		thickness: f32,
+		segments: impl IntoIterator<Item = std::ops::Range<f32>>,
+		paint: Paint,
+	) {
+		let mut emitted = false;
+		for segment in segments {
+			if !(segment.start.is_finite()
+				&& segment.end.is_finite()
+				&& segment.start < segment.end)
+			{
+				continue;
+			}
+			let rect = Rect {
+				x: segment.start,
+				y,
+				w: segment.end - segment.start,
+				h: thickness,
+			};
+			if let Some(run) = self.underline.as_mut()
+				&& run.span == span
+				&& run.paint == paint
+				&& (run.rect.y - y).abs() <= 0.01
+				&& (run.rect.h - thickness).abs() <= 0.01
+				&& (rect.x - (run.rect.x + run.rect.w)).abs() <= 0.01
+			{
+				run.rect.w = rect.x + rect.w - run.rect.x;
+				*self.out.draws.get_mut(run.command).unwrap() =
+					Draw::Rect(run.rect, paint);
+				emitted = true;
+				continue;
+			}
+			let command = self.out.draws.len();
+			self.out
+				.inline_decorations
+				.push((command, row.y..row.y + row.h));
+			self.out.draws.push(Draw::Rect(rect, paint));
+			self.underline = Some(UnderlineRun {
+				command,
+				rect,
+				paint,
+				span,
+			});
+			emitted = true;
+		}
+		if !emitted {
+			self.underline = None;
 		}
 	}
 

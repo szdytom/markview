@@ -898,6 +898,102 @@ fn inline_background_padding_keeps_text_and_decorations_on_their_page() {
 }
 
 #[test]
+fn underline_skip_geometry_matches_pdf_fills() {
+	let geometry = PageGeometry {
+		width_pt: 300.0,
+		height_pt: 120.0,
+		margin_pt: [10.0; 4],
+	};
+	let mut sheet = (*print()).clone();
+	sheet.set_cjk_type(CjkType::Sc);
+	sheet.page.footer_center = Some(String::new());
+	sheet.merge(&Stylesheet::parse(
+		"format_version=4\nversion=1\n[[rule]]\nwhen=['body']\ndecoration=['underline']",
+	).unwrap());
+	let inputs = inputs("Agyp 中文中文中文中文", Arc::new(sheet), geometry);
+	let bytes = render(&inputs, false, Metadata::default(), None);
+	let pdf = lopdf::Document::load_mem(&bytes).unwrap();
+	let page = pdf.get_pages()[&1];
+	let raw = pdf.get_page_content(page);
+	let content = String::from_utf8_lossy(&raw);
+	let mut fills = thin_fills(&content);
+	let item = &inputs.pagination.pages[0][0];
+	let factor = item.scale * PT_PER_PX;
+	let left = geometry.margin_pt[3];
+	let top = geometry.margin_pt[0];
+	let mut expected = Vec::new();
+	for draw in inputs.snapshot.blocks[item.block].layout.draws.iter() {
+		if let markview_layout::scene::Draw::Rect(rect, _) = draw {
+			let x = left + rect.x * factor;
+			let y = top + item.y * PT_PER_PX + (rect.y - item.top) * factor;
+			expected.push((x, y, x + rect.w * factor, y + rect.h * factor));
+		}
+	}
+	assert!(expected.len() > 1, "{expected:?}");
+	fills.sort_by(|a, b| a.partial_cmp(b).unwrap());
+	expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
+	assert_eq!(fills.len(), expected.len(), "{fills:?} versus {expected:?}");
+	for (actual, expected) in fills.into_iter().zip(expected) {
+		let actual = [actual.0, actual.1, actual.2, actual.3];
+		let expected = [expected.0, expected.1, expected.2, expected.3];
+		for (a, b) in actual.into_iter().zip(expected) {
+			assert!((a - b).abs() < 0.01, "{a} versus {b}");
+		}
+	}
+}
+
+/// Every thin filled path in a page content stream, in page points.
+fn thin_fills(content: &str) -> Vec<Fill> {
+	let mut fills = Vec::new();
+	let mut numbers = Vec::new();
+	let mut points = Vec::new();
+	for token in content.split_whitespace() {
+		if let Ok(number) = token.parse::<f32>() {
+			numbers.push(number);
+			continue;
+		}
+		match token {
+			"m" | "l" if numbers.len() >= 2 => {
+				let y = numbers.pop().unwrap();
+				let x = numbers.pop().unwrap();
+				points.push((x, y));
+			}
+			"f" => {
+				if !points.is_empty() {
+					let min_x = points
+						.iter()
+						.map(|p| p.0)
+						.fold(f32::INFINITY, f32::min);
+					let max_x = points
+						.iter()
+						.map(|p| p.0)
+						.fold(f32::NEG_INFINITY, f32::max);
+					let min_y = points
+						.iter()
+						.map(|p| p.1)
+						.fold(f32::INFINITY, f32::min);
+					let max_y = points
+						.iter()
+						.map(|p| p.1)
+						.fold(f32::NEG_INFINITY, f32::max);
+					if max_y - min_y <= 2.0
+						&& max_x - min_x > 0.01
+						&& points.len() >= 4
+					{
+						fills.push((min_x, min_y, max_x, max_y));
+					}
+				}
+				points.clear();
+			}
+			"n" => points.clear(),
+			_ => {}
+		}
+		numbers.clear();
+	}
+	fills
+}
+
+#[test]
 fn inline_code_edges_and_baseline_keep_selectable_pdf_text() {
 	let source = "A `中文API gyp` [link](https://example.com)";
 	let render = |baseline| {

@@ -10,6 +10,14 @@ use std::sync::Arc;
 
 pub(super) type BoundsKey = (u64, u32, Arc<[i16]>, u16);
 
+#[derive(Clone, Copy)]
+pub(super) struct GlyphBounds {
+	pub x_min: f32,
+	pub x_max: f32,
+	pub y_min: f32,
+	pub y_max: f32,
+}
+
 pub(super) fn blank(text: &str) -> bool {
 	use icu_properties::{
 		CodePointSetDataBorrowed, props::DefaultIgnorableCodePoint,
@@ -128,6 +136,29 @@ impl TextShaper {
 		coords: &Arc<[i16]>,
 		id: u16,
 	) -> Option<(f32, f32)> {
+		self.glyph_box(font, coords, id)
+			.map(|bounds| (bounds.y_min, bounds.y_max))
+	}
+
+	/// The full ink box in em units, with the same metrics cache as layout
+	/// edges so underline skipping adds no second outline lookup.
+	pub(crate) fn glyph_ink(
+		&mut self,
+		font: &FontData,
+		coords: &Arc<[i16]>,
+		id: u16,
+	) -> Option<(f32, f32, f32, f32)> {
+		self.glyph_box(font, coords, id).map(|bounds| {
+			(bounds.x_min, bounds.x_max, bounds.y_min, bounds.y_max)
+		})
+	}
+
+	fn glyph_box(
+		&mut self,
+		font: &FontData,
+		coords: &Arc<[i16]>,
+		id: u16,
+	) -> Option<GlyphBounds> {
 		let key = (font.data.id(), font.index, coords.clone(), id);
 		if let Some(bounds) = self.bounds.get(&key) {
 			return *bounds;
@@ -145,8 +176,12 @@ impl TextShaper {
 				let bounds = font
 					.glyph_metrics(Size::unscaled(), &location[..])
 					.bounds(GlyphId::new(u32::from(id)))?;
-				(bounds.y_max > bounds.y_min)
-					.then_some((bounds.y_min / upem, bounds.y_max / upem))
+				(bounds.y_max > bounds.y_min).then_some(GlyphBounds {
+					x_min: bounds.x_min / upem,
+					x_max: bounds.x_max / upem,
+					y_min: bounds.y_min / upem,
+					y_max: bounds.y_max / upem,
+				})
 			});
 		if self.bounds.len() < 4096 {
 			self.bounds.insert(key, bounds);

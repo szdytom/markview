@@ -265,6 +265,8 @@ CJK prose keeps the same quarter-em gap outside an adjacent inline code backgrou
 
 `baseline` shifts glyphs, their background and line decorations together and contributes to the text's layout edges. It is additive with superscript positioning and does not disable mixed-script spacing. A value of `-0.08` raises 16.2px text by 1.296px. Bundled reader and Print inline code use that offset, retain `size = 0.9`, and keep their existing padding.
 
+Underlines sit below the baseline with a thickness that scales with the text size and skips descending glyph outlines with a small clearance. CJK text keeps one continuous underline, and strikethrough remains an unbroken line across its run. Reader windows and PDF exports share the same rule geometry, with no new style property needed beyond `decoration`.
+
 ```toml
 [[rule]]
 when = ["body"]

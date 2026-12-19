@@ -28,6 +28,7 @@ at the same level, without `[brackets]`.
 
 ### Changed
 
+- Draw underlines below the baseline with a size-scaled thickness, skipping descending glyph outlines while keeping CJK text and strikethrough continuous in reader and PDF output.
 - Equation tags now use text mode. Write math inside a tag as `\tag{$x^2$}` instead of `\tag{x^2}`. Use `$$…$$` for display math or `\(…\)` for inline math so the inner dollar signs stay inside the formula. Nested tags are no longer supported.
 
 ### Fixed

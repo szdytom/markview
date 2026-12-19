@@ -1,5 +1,6 @@
 //! Window-independent document layout and reading geometry.
 pub mod background;
+mod decoration;
 pub use markview_document as document;
 pub mod fonts;
 mod highlight;
