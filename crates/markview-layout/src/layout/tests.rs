@@ -2507,39 +2507,28 @@ fn a_codeblock_theme_override_recolors_and_clearing_it_follows_mvss_again() {
 	);
 	let base = LayoutOptions::default();
 	let mut engine = LayoutEngine::new();
-	let mut snapshot = engine.layout(&doc, &base);
-	if engine.wait_highlights() {
-		snapshot = engine.layout(&doc, &base);
-	}
-	let mvss = code_line_colors(&snapshot);
-	let ocean = LayoutOptions {
+	// A fast worker can finish before the layout pass polls for colors.
+	let mut colors = |options: &LayoutOptions| {
+		let mut snapshot = engine.layout(&doc, options);
+		if engine.wait_highlights() {
+			snapshot = engine.layout(&doc, options);
+		}
+		code_line_colors(&snapshot)
+	};
+	let mvss = colors(&base);
+	let ocean = colors(&LayoutOptions {
 		codeblock_theme_override: Some("base16-ocean.dark".into()),
 		..base.clone()
-	};
-	engine.layout(&doc, &ocean);
-	assert!(
-		engine.wait_highlights(),
-		"a theme change queues highlight work"
-	);
-	let overridden = engine.layout(&doc, &ocean);
-	assert_ne!(code_line_colors(&overridden), mvss);
-
-	let none = LayoutOptions {
+	});
+	let plain = colors(&LayoutOptions {
 		codeblock_theme_override: Some("none".into()),
 		..base.clone()
-	};
-	engine.layout(&doc, &none);
-	assert!(engine.wait_highlights());
-	let uncolored = engine.layout(&doc, &none);
-	assert_ne!(code_line_colors(&uncolored), mvss);
-
-	engine.layout(&doc, &base);
-	assert!(
-		engine.wait_highlights(),
-		"following MVSS again queues highlight work"
-	);
-	let restored = engine.layout(&doc, &base);
-	assert_eq!(code_line_colors(&restored), mvss);
+	});
+	assert!(mvss[0].len() > 1);
+	assert!(ocean[0].len() > 1);
+	assert_ne!(ocean, mvss);
+	assert!(plain.iter().all(|line| line.len() <= 1));
+	assert_eq!(colors(&base), mvss);
 }
 
 #[test]
