@@ -26,6 +26,8 @@ struct PlanRow {
 }
 
 pub(super) struct TablePlan {
+	/// Gap between the final row or caption and the next block.
+	trailing: f32,
 	rows: Vec<PlanRow>,
 	/// Leading header rows: source span and bands to redraw on continuations.
 	header: Option<HeaderPlan>,
@@ -122,7 +124,12 @@ pub(super) fn plan(
 			bands: rows[0].bands.start..end,
 		}
 	});
-	Some(TablePlan { rows, header })
+	let trailing = (layout.height - rows.last().unwrap().bottom).max(0.0);
+	Some(TablePlan {
+		rows,
+		header,
+		trailing,
+	})
 }
 
 struct Output<'a> {
@@ -367,6 +374,7 @@ pub(super) fn paginate_table(
 			out.extend(row.top, row.bottom, row.bands.clone());
 		}
 	}
+	*out.used += plan.trailing * scale;
 }
 
 #[cfg(test)]
@@ -376,6 +384,7 @@ mod tests {
 	#[test]
 	fn tall_row_skips_repeated_header_when_only_the_unpadded_band_fits() {
 		let plan = TablePlan {
+			trailing: 7.,
 			rows: vec![
 				PlanRow {
 					top: 0.,
@@ -434,6 +443,6 @@ mod tests {
 		assert_eq!(pages[0][0].bands, 0..2);
 		assert_eq!(current.len(), 1);
 		assert_eq!(current[0].bands, 2..3);
-		assert_eq!(used, 85.);
+		assert_eq!(used, 85. + plan.trailing);
 	}
 }
