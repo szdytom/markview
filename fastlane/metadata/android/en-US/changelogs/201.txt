@@ -1,0 +1,1 @@
+Markdown documents now support HTML tables with merged cells. Equations are numbered across math blocks, and you can tap a reference to jump to its equation. You can also choose a separate color theme for code blocks. PDF exports repeat table headers across pages and can place footnotes at the bottom of the page.
