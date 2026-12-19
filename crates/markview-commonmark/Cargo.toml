@@ -7,9 +7,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
+markview-html = { path = "../markview-html" }
 markview-document = { path = "../markview-document" }
 comrak.workspace = true
-html-escape = "0.2"
 percent-encoding = "2"
 
 [lints]

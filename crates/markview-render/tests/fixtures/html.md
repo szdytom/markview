@@ -64,7 +64,7 @@ Address text.
 
 </address>
 
-Unsupported inline <span>markup</span> keeps its source.
+Inline <span>markup</span> keeps its <mark>content</mark>. Water is H<sub>2</sub>O.
 
 <pre>literal *stars* and <b>tags</b></pre>
 

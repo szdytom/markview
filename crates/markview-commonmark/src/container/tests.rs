@@ -14,12 +14,19 @@ impl ContainerHost for Host {
 		&mut self,
 		text: &str,
 		_range: Range<usize>,
-		_opaque_until: usize,
-	) -> Option<Block> {
+		_depth: usize,
+	) -> Vec<Block> {
 		self.leaves.push(text.to_owned());
-		None
+		vec![]
 	}
 
+	fn literal(&mut self, text: &str, _range: Range<usize>) -> Block {
+		self.leaves.push(text.to_owned());
+		markview_document::DocumentBuilder::new(
+			markview_document::DocumentRevision::new(1),
+		)
+		.block(vec![], BlockKind::Rule)
+	}
 	fn make(&mut self, made: Made) -> Block {
 		markview_document::DocumentBuilder::new(
 			markview_document::DocumentRevision::new(1),
@@ -56,12 +63,11 @@ fn consume(source: &str) -> (ContainerStack, Host) {
 	let mut stack = ContainerStack::default();
 	let mut host = Host::default();
 	let mut out = Vec::new();
-	let events = html::block_events(source);
+	let events = html::block_events(source, false);
 	stack.consume(
 		&events,
 		source,
 		|range| range,
-		0,
 		0,
 		usize::MAX,
 		"",
@@ -130,7 +136,10 @@ fn raw_text_elements_are_opaque_to_container_matching() {
 	for name in ["script", "style", "textarea"] {
 		let source = format!("<{name}></div></{name}>");
 		assert_eq!(opaque_len(&source), Some(source.len()), "{name}");
-		assert!(no_container_events(&html::block_events(&source)), "{name}");
+		assert!(
+			no_container_events(&html::block_events(&source, false)),
+			"{name}"
+		);
 		assert_eq!(consume(&source).0.len(), 0, "{name}");
 	}
 }
@@ -139,7 +148,10 @@ fn raw_text_elements_are_opaque_to_container_matching() {
 fn pre_and_foreign_content_stay_opaque() {
 	for source in ["<pre><div>x</div></pre>", "<svg><div></div></svg>"] {
 		assert_eq!(opaque_len(source), Some(source.len()), "{source}");
-		assert!(no_container_events(&html::block_events(source)), "{source}");
+		assert!(
+			no_container_events(&html::block_events(source, false)),
+			"{source}"
+		);
 	}
 }
 
@@ -162,4 +174,43 @@ fn grouping_tags_are_transparent_containers() {
 	let mut out = Vec::new();
 	assert!(stack.close("div", 40, "", &mut out, &mut host));
 	assert_eq!(stack.len(), 0);
+}
+
+thread_local! {
+	pub(super) static PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[test]
+fn stray_closes_cannot_rescan_every_overflow_opener() {
+	let mut counts = vec![];
+	for n in [1024, 2048] {
+		let src = format!("{}{}", "<div>".repeat(n), "</section>".repeat(n));
+		let events = html::block_events(&src, false);
+		assert_eq!(events.len(), 2 * n);
+		PROBES.set(0);
+		let bounded =
+			ContainerStack::default().limit_depth(events, src.len(), 256);
+		assert!(
+			matches!(bounded.as_slice(), [BlockEvent::Literal { range }] if range == &(0..src.len()))
+		);
+		counts.push(PROBES.get());
+	}
+	assert!(
+		counts[0] <= 1024 * 256 && counts[1] <= 2048 * 256,
+		"{counts:?}"
+	);
+}
+
+#[test]
+fn reopening_a_tag_cannot_reset_the_overflow_search_budget() {
+	let src = format!(
+		"{}{}",
+		"<div>".repeat(1024),
+		"</details><details></details>".repeat(1024)
+	);
+	let events = html::block_events(&src, false);
+	assert_eq!(events.len(), 4096);
+	PROBES.set(0);
+	ContainerStack::default().limit_depth(events, src.len(), 256);
+	assert!(PROBES.get() <= 4096, "{}", PROBES.get());
 }

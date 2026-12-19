@@ -20,7 +20,7 @@ impl Default for Limits {
 		Self {
 			inline_depth: 256,
 			block_depth: 256,
-			html_scopes: 8_192,
+			html_scopes: markview_html::MAX_INLINE_SCOPES,
 		}
 	}
 }

@@ -1,4 +1,4 @@
-//! Semantic Markdown; raw HTML is limited to a small supported subset.
+//! Semantic Markdown with embedded HTML5 fragments.
 use crate::{
 	container::{ContainerHost, ContainerStack, clamp_range, opaque_len},
 	html,
@@ -45,8 +45,7 @@ pub struct Dialect {
 	pub grid_tables: bool,
 	/// Parse standalone `$$` fences as literal display math blocks.
 	pub math_dollars_block: bool,
-	/// Obsidian callouts, hidden comments, block IDs and embeds, plus the inline HTML
-	/// tags `<sub>`, `<mark>`, `<u>`, `<ins>` and `<small>`.
+	/// Obsidian callouts, hidden comments, block IDs and embeds.
 	pub ofm: bool,
 }
 
@@ -68,6 +67,59 @@ enum InlineStep {
 	Skip,
 }
 
+/// Opaque content and inline visibility scopes can cross Markdown inline
+/// boundaries.
+#[derive(Default)]
+struct InlineHtml {
+	opaque_until: usize,
+	hidden_until: usize,
+	hidden_tags: Vec<String>,
+}
+
+impl InlineHtml {
+	fn hidden(&self) -> bool {
+		!self.hidden_tags.is_empty()
+	}
+
+	/// Whether an opening tag needs a matching end tag to leave hidden state.
+	fn opens_hidden_scope(tag: &markview_html::HtmlTag) -> bool {
+		!tag.is_void()
+			&& !(tag.self_closing() && matches!(tag.name(), "svg" | "math"))
+	}
+
+	/// Track nested tags inside a hidden inline element so its matching close
+	/// restores visibility.
+	fn track_hidden(&mut self, tag: &markview_html::HtmlTag) {
+		if let Some(raw) = self.hidden_tags.last().filter(|name| {
+			matches!(
+				name.as_str(),
+				"script"
+					| "style"
+					| "textarea"
+					| "title"
+					| "xmp"
+					| "iframe"
+					| "noembed"
+					| "noframes"
+			)
+		}) {
+			if tag.closing() && tag.name().eq_ignore_ascii_case(raw) {
+				self.hidden_tags.pop();
+			}
+			return;
+		}
+		if tag.closing() {
+			if let Some(index) =
+				self.hidden_tags.iter().rposition(|name| name == tag.name())
+			{
+				self.hidden_tags.truncate(index);
+			}
+		} else if Self::opens_hidden_scope(tag) {
+			self.hidden_tags.push(tag.name().to_owned());
+		}
+	}
+}
+
 /// Style scopes and comment spacing belong to one sibling sequence.
 struct InlineFrame {
 	style: TextStyle,
@@ -86,40 +138,69 @@ impl InlineFrame {
 
 	fn html(
 		&mut self,
+		tag: &markview_html::HtmlTag,
 		text: &str,
 		at: usize,
-		ofm: bool,
 		limit: usize,
-		mut style: TextStyle,
 	) -> InlineStep {
-		let kind = match html::inline(text, ofm) {
-			html::Inline::Image(image) => InlineKind::Image(Box::new(image)),
-			html::Inline::Ignore => return InlineStep::Skip,
-			html::Inline::Break => {
-				InlineKind::LineBreak(super::LineBreak::Forced)
+		let name = tag.name();
+		if tag.closing() {
+			if let Some(i) =
+				self.scopes.iter().rposition(|(open, _)| open == name)
+			{
+				self.style = self.scopes[i].1.clone();
+				self.scopes.truncate(i);
 			}
-			html::Inline::Open { name, patch } => {
-				if self.scopes.len() < limit {
-					self.scopes.push((name, self.style.clone()));
-					apply_patch(&patch, &mut self.style, at);
+			return InlineStep::Skip;
+		}
+		let mut style = self.style.clone();
+		let kind = match name {
+			"br" => InlineKind::LineBreak(super::LineBreak::Forced),
+			"img" => {
+				let dimension = |attr| {
+					tag.attr(attr)
+						.and_then(|v| v.parse::<u32>().ok())
+						.filter(|n| *n > 0)
+				};
+				InlineKind::Image(Box::new(crate::image::ImageSpec {
+					source: crate::image::ImageSource::Resource(
+						crate::image::ResourceRef::document(
+							tag.attr("src")
+								.or_else(|| tag.attr("data-src"))
+								.unwrap_or_default()
+								.to_owned(),
+						),
+					),
+					alt: tag.attr("alt").unwrap_or_default().into(),
+					title: tag.attr("title").unwrap_or_default().into(),
+					width: dimension("width"),
+					height: dimension("height"),
+				}))
+			}
+			_ => {
+				if name != "a"
+					&& !markview_html::apply_style(name, &mut style.visual)
+				{
 					return InlineStep::Skip;
 				}
-				// Past the scope budget, tags stay visible source.
-				style.code = true;
-				InlineKind::Text(text.to_string())
-			}
-			html::Inline::Close { name } => {
-				if let Some(i) =
-					self.scopes.iter().rposition(|(open, _)| *open == name)
-				{
-					self.style = self.scopes[i].1.clone();
-					self.scopes.truncate(i);
+				if self.scopes.len() < limit {
+					if name == "a"
+						&& let Some(url) = tag
+							.attr("href")
+							.map(str::trim)
+							.filter(|url| !url.is_empty())
+					{
+						style.link = Some(source_link(url, at));
+					}
+					self.scopes.push((
+						name.to_owned(),
+						std::mem::replace(&mut self.style, style),
+					));
+					return InlineStep::Skip;
 				}
-				return InlineStep::Skip;
-			}
-			html::Inline::Literal => {
+				style = self.style.clone();
 				style.code = true;
-				InlineKind::Text(text.to_string())
+				InlineKind::Text(text.to_owned())
 			}
 		};
 		InlineStep::Emit(kind, style)
@@ -226,7 +307,7 @@ impl Reader<'_> {
 			};
 			let open = at + open;
 			let rest = &self.source[open..];
-			if let Some(len) = html::non_element_len(rest) {
+			if let Some(len) = html::body_non_element_len(rest) {
 				at = open + len;
 				continue;
 			}
@@ -269,13 +350,13 @@ impl Reader<'_> {
 		out: &mut SpannedText,
 		depth: usize,
 		mut from: usize,
-		opaque_until: &mut usize,
+		html_state: &mut InlineHtml,
 	) {
 		// Comrak builds the AST iteratively but produces recursion as deep as
 		// the input demands; past the budget the remaining text is kept flat
 		// instead of descending.
 		if depth >= self.limits.inline_depth {
-			let text = self.flattened_from(node, from);
+			let text = self.flattened_from(node, from, html_state);
 			if !text.is_empty() {
 				out.push(
 					InlineKind::Text(text),
@@ -289,27 +370,27 @@ impl Reader<'_> {
 		let end = self.range(node).end;
 		for child in node.children() {
 			let source = self.range(child);
+			// A Markdown wrapper can straddle the end of hidden raw text.
+			from = from.max(html_state.hidden_until);
 			if from > 0 && source.end <= from {
 				continue;
 			}
-			if let Some(end) = self.inline_svg(
-				child,
-				&source,
-				end,
-				&frame.style,
-				out,
-				*opaque_until,
-			) {
+			if !html_state.hidden()
+				&& let Some(end) = self.inline_svg(
+					child,
+					&source,
+					end,
+					&frame.style,
+					out,
+					html_state.opaque_until,
+				) {
 				from = end;
 				continue;
 			}
-			self.inline_anchors(
-				child,
-				&source,
-				&frame.style,
-				out,
-				opaque_until,
-			);
+			if let NodeValue::HtmlInline(t) = &child.data.borrow().value {
+				self.inline_html(t, source, &mut frame, html_state, out);
+				continue;
+			}
 			match self.inline_step(
 				child,
 				source.clone(),
@@ -317,24 +398,96 @@ impl Reader<'_> {
 				depth,
 				from,
 			) {
-				InlineStep::Emit(kind, style) => frame.emit(
-					kind,
-					style,
-					source.start.max(from)..source.end,
-					out,
-				),
+				InlineStep::Emit(kind, style) => {
+					if !html_state.hidden() {
+						frame.emit(
+							kind,
+							style,
+							source.start.max(from)..source.end,
+							out,
+						);
+					}
+				}
 				InlineStep::Descend(style) => self.inlines(
 					child,
 					&style,
 					out,
 					depth + 1,
 					from,
-					opaque_until,
+					html_state,
 				),
 				InlineStep::Skip => {}
 			}
 		}
 		frame.finish(depth, out);
+	}
+
+	#[cfg_attr(
+		any(),
+		markview::allow_complexity(
+			reason = "Keep inline HTML tag handling and hidden/opaque state transitions in one dispatch."
+		)
+	)]
+	fn inline_html(
+		&self,
+		t: &str,
+		source: Range<usize>,
+		frame: &mut InlineFrame,
+		html_state: &mut InlineHtml,
+		out: &mut SpannedText,
+	) {
+		if let Some(tag) = markview_html::tokenize_tag(t) {
+			if html_state.hidden() {
+				html_state.track_hidden(&tag);
+				return;
+			}
+			if !tag.closing() && tag.aria_hidden() {
+				if InlineHtml::opens_hidden_scope(&tag) {
+					html_state.hidden_tags.push(tag.name().to_owned());
+				}
+				return;
+			}
+			if !tag.closing()
+				&& markview_html::is_skipped_inline(tag.name())
+				&& !crate::container::OPAQUE_ELEMENTS.contains(&tag.name())
+			{
+				if InlineHtml::opens_hidden_scope(&tag) {
+					html_state.hidden_tags.push(tag.name().to_owned());
+				}
+				return;
+			}
+			if html_state.opaque_until == usize::MAX
+				&& crate::container::OPAQUE_ELEMENTS.contains(&tag.name())
+			{
+				frame.emit(
+					InlineKind::Text(t.to_owned()),
+					frame.style.clone(),
+					source,
+					out,
+				);
+				return;
+			}
+			if source.start >= html_state.opaque_until {
+				for anchor in html::tag_anchors(&tag) {
+					out.push(
+						InlineKind::Anchor(anchor),
+						frame.style.clone(),
+						source.clone(),
+					);
+				}
+				if let Some(end) = self.open_opaque(source.start, t.len()) {
+					html_state.opaque_until = end;
+					if crate::container::RAW_ELEMENTS.contains(&tag.name()) {
+						html_state.hidden_until = end;
+					}
+				}
+			}
+			if let InlineStep::Emit(kind, style) =
+				frame.html(&tag, t, source.start, self.limits.html_scopes)
+			{
+				frame.emit(kind, style, source, out);
+			}
+		}
 	}
 
 	/// An inline SVG consumes source that can overlap several AST siblings.
@@ -355,6 +508,14 @@ impl Reader<'_> {
 		if end > parent_end {
 			return None;
 		}
+		let first = html::tag_len(&self.source[source.start..])?;
+		if markview_html::tokenize_tag(
+			&self.source[source.start..source.start + first],
+		)
+		.is_some_and(|tag| tag.aria_hidden())
+		{
+			return Some(end);
+		}
 		let markers = container_markers(child);
 		let raw = HtmlSource::new(&self.source[source.start..end], &markers);
 		let (_, image) = html::svg(&raw.text).unwrap();
@@ -370,32 +531,6 @@ impl Reader<'_> {
 			source.start..end,
 		);
 		Some(end)
-	}
-
-	fn inline_anchors<'a>(
-		&self,
-		child: &'a AstNode<'a>,
-		source: &Range<usize>,
-		style: &TextStyle,
-		out: &mut SpannedText,
-		opaque_until: &mut usize,
-	) {
-		if source.start >= *opaque_until
-			&& let NodeValue::HtmlInline(t) = &child.data.borrow().value
-		{
-			for anchor in html::anchors(t) {
-				out.push(
-					InlineKind::Anchor(anchor),
-					style.clone(),
-					source.clone(),
-				);
-			}
-			if let Some(tag_len) = html::tag_len(t)
-				&& let Some(end) = self.open_opaque(source.start, tag_len)
-			{
-				*opaque_until = end;
-			}
-		}
 	}
 
 	#[cfg_attr(
@@ -445,15 +580,7 @@ impl Reader<'_> {
 				source.clone(),
 				from,
 			))),
-			NodeValue::HtmlInline(t) => {
-				return frame.html(
-					t,
-					source.start,
-					self.dialect.ofm,
-					self.limits.html_scopes,
-					child_style,
-				);
-			}
+			NodeValue::HtmlInline(_) => unreachable!(),
 			NodeValue::Math(m) => Some(InlineKind::Math {
 				latex: self.text_after(&m.literal, source.clone(), from),
 				display: m.display_math,
@@ -556,14 +683,17 @@ impl Reader<'_> {
 		from: usize,
 	) -> String {
 		let mut alt = SpannedText::new();
-		let mut opaque_until = usize::MAX;
+		let mut html_state = InlineHtml {
+			opaque_until: usize::MAX,
+			..Default::default()
+		};
 		self.inlines(
 			node,
 			&TextStyle::default(),
 			&mut alt,
 			depth,
 			from,
-			&mut opaque_until,
+			&mut html_state,
 		);
 		plain_text(&alt.inlines)
 	}
@@ -635,14 +765,47 @@ impl Reader<'_> {
 	}
 
 	/// The readable text after `from`, collected without recursion.
-	fn flattened_from<'a>(&self, node: &'a AstNode<'a>, from: usize) -> String {
+	#[cfg_attr(
+		any(),
+		markview::allow_complexity(
+			reason = "Keep depth-fallback text collection and hidden/raw state tracking in one linear walk."
+		)
+	)]
+	fn flattened_from<'a>(
+		&self,
+		node: &'a AstNode<'a>,
+		from: usize,
+		html_state: &mut InlineHtml,
+	) -> String {
 		let mut text = String::new();
 		for descendant in node.descendants() {
 			let source = self.range(descendant);
 			if from > 0 && source.end <= from {
 				continue;
 			}
-			match &descendant.data.borrow().value {
+			let value = descendant.data.borrow();
+			if let NodeValue::HtmlInline(t) = &value.value {
+				if let Some(tag) = markview_html::tokenize_tag(t) {
+					if html_state.hidden() {
+						html_state.track_hidden(&tag);
+					} else if !tag.closing()
+						&& (tag.aria_hidden()
+							|| markview_html::is_skipped_inline(tag.name())
+								&& !crate::container::OPAQUE_ELEMENTS
+									.contains(&tag.name())
+							|| crate::container::RAW_ELEMENTS
+								.contains(&tag.name()))
+						&& InlineHtml::opens_hidden_scope(&tag)
+					{
+						html_state.hidden_tags.push(tag.name().to_owned());
+					}
+				}
+				continue;
+			}
+			if html_state.hidden() {
+				continue;
+			}
+			match &value.value {
 				NodeValue::Text(t) => {
 					text.push_str(&self.text_after(t, source, from))
 				}
@@ -669,14 +832,17 @@ impl Reader<'_> {
 
 	fn rich<'a>(&self, node: &'a AstNode<'a>) -> SpannedText {
 		let mut text = SpannedText::new();
-		let mut opaque_until = self.opaque_until(self.range(node).start);
+		let mut html_state = InlineHtml {
+			opaque_until: self.opaque_until(self.range(node).start),
+			..Default::default()
+		};
 		self.inlines(
 			node,
 			&TextStyle::default(),
 			&mut text,
 			0,
 			0,
-			&mut opaque_until,
+			&mut html_state,
 		);
 		let text = if block_ids::has_marker(node) {
 			text.without_marker_gap(self.source)
@@ -766,15 +932,18 @@ impl Reader<'_> {
 		self.block_opaque(child_range.clone());
 		let markers = container_markers(child);
 		let original = HtmlSource::new(&source[child_range.clone()], &markers);
-		let events = html::block_events(&original.text);
-		let opaque_until = self.opaque_until(child_range.start);
+		let events = html::block_events(&original.text, stack.in_paragraph());
 		let block_depth = self.limits.block_depth;
+		let events = stack.limit_depth(
+			events,
+			original.text.len(),
+			block_depth.saturating_sub(depth),
+		);
 		let map = |range| map_source(&original, &child_range, range);
 		stack.consume(
 			&events,
 			&original.text,
 			map,
-			opaque_until,
 			depth,
 			block_depth,
 			source,
@@ -1153,18 +1322,6 @@ impl Reader<'_> {
 						},
 						style: markview_document::TextStyle::default(),
 					}]);
-					let fields = own_spans(&kind, &source);
-					(kind, fields.clone(), fields)
-				}
-				NodeValue::HtmlBlock(h) => {
-					let Some(kind) = html_block_kind(
-						&h.literal,
-						self.limits.html_scopes,
-						&source,
-						self.dialect.ofm,
-					) else {
-						return Child::Skip;
-					};
 					let fields = own_spans(&kind, &source);
 					(kind, fields.clone(), fields)
 				}
@@ -1557,45 +1714,43 @@ impl Reader<'_> {
 		self.footnote_blocks = reader.footnote_blocks;
 		blocks
 	}
+}
 
-	/// The summary's rich text. GFM keeps raw HTML inside `<summary>` and
-	/// does not parse Markdown, so `**Bold**` stays literal.
-	fn summary_rich(&self, text: &str, source: &Range<usize>) -> SpannedText {
-		if text.trim().is_empty() {
-			return SpannedText::new();
-		}
-		let opaque_until = self.opaque_until(source.start);
-		let anchor_from = if opaque_until > source.start {
-			source_offsets(text, self.source, source.clone())
-				.partition_point(|&at| at < opaque_until)
-		} else {
-			0
-		};
-		let mut out = match html::block_from(
-			text,
-			self.limits.html_scopes,
-			anchor_from,
-			source.start,
-			self.dialect.ofm,
-		) {
-			html::Block::Paragraph(spans) => html_rich(spans, source),
-			_ => SpannedText::new(),
-		};
-		if out.is_empty() {
-			for anchor in html::block_anchors_from(text, anchor_from) {
-				out.push(
-					InlineKind::Anchor(anchor),
-					TextStyle::default(),
-					source.clone(),
-				);
-			}
-			out.push(
-				InlineKind::Text(text.trim().to_string()),
-				TextStyle::default(),
-				source.clone(),
-			);
-		}
-		out.merged()
+/// Link origins follow tokenizer order, independent of DOM reordering.
+struct Fragment<'a> {
+	producer: &'a mut Producer,
+	source: Range<usize>,
+	link_offsets: Vec<usize>,
+	inside_opaque: bool,
+}
+impl markview_html::Host for Fragment<'_> {
+	fn accepts_anchors(&self) -> bool {
+		!self.inside_opaque
+	}
+	fn block(&mut self, anchors: Vec<String>, kind: BlockKind) -> Block {
+		let fields = own_spans(&kind, &self.source);
+		self.producer.block(Made {
+			anchors,
+			kind,
+			source: self.source.clone(),
+			covers: fields.clone(),
+			fields,
+		})
+	}
+	fn link(&mut self, url: Arc<str>) -> markview_document::Link {
+		source_link(url, self.source.start)
+	}
+	fn link_at(
+		&mut self,
+		url: Arc<str>,
+		origin: usize,
+	) -> markview_document::Link {
+		let at = self
+			.link_offsets
+			.get(origin)
+			.copied()
+			.unwrap_or(self.source.start);
+		source_link(url, at)
 	}
 }
 
@@ -1615,31 +1770,158 @@ impl ContainerHost for Reader<'_> {
 		&mut self,
 		text: &str,
 		range: Range<usize>,
-		opaque_until: usize,
-	) -> Option<Block> {
-		let made = html_leaf_block(
-			self.source,
+		depth: usize,
+	) -> Vec<Block> {
+		if text
+			.trim_matches(|c: char| c.is_ascii_whitespace())
+			.is_empty()
+		{
+			return vec![];
+		}
+		let range = clamp_range(self.source, range);
+		let trimmed = text.trim_start();
+		if html::svg_opener(trimmed).is_some()
+			&& html::svg_len(trimmed).is_none()
+		{
+			return vec![self.literal(text, range)];
+		}
+		let contiguous = self.source[range.clone()] == *text;
+		// A tag inside an earlier opaque scope cannot swallow the suffix.
+		let end = self.opaque_until(range.start);
+		if end > range.start && end < range.end {
+			let split = if contiguous {
+				end - range.start
+			} else {
+				source_offsets(text, self.source, range.clone())
+					.partition_point(|at| *at < end)
+					.min(text.len())
+			};
+			let mut blocks = self.leaf(&text[..split], range.start..end, depth);
+			blocks.extend(self.leaf(&text[split..], end..range.end, depth));
+			return blocks;
+		}
+		let mut offsets = None;
+		let link_offsets = html::link_origins(text)
+			.into_iter()
+			.map(|at| {
+				if contiguous {
+					range.start + at
+				} else {
+					offsets.get_or_insert_with(|| {
+						source_offsets(text, self.source, range.clone())
+					})[at]
+				}
+			})
+			.collect();
+		let result = markview_html::parse_fragment(
 			text,
+			&mut Fragment {
+				producer: &mut self.producer.borrow_mut(),
+				source: range.clone(),
+				link_offsets,
+				inside_opaque: end > range.start,
+			},
+			depth,
+		);
+		result.unwrap_or_else(|_| vec![self.literal(text, range)])
+	}
+	fn literal(&mut self, text: &str, range: Range<usize>) -> Block {
+		let range = clamp_range(self.source, range);
+		let kind = BlockKind::Code {
+			language: "HTML source".into(),
+			text: text.to_owned(),
+		};
+		let fields = own_spans(&kind, &range);
+		self.make(
+			html::block_anchors(text),
+			kind,
 			range,
-			self.limits.html_scopes,
-			opaque_until,
-			self.dialect.ofm,
-		)?;
-		Some(self.make(
-			made.anchors,
-			made.kind,
-			made.source,
-			made.fields,
-			made.covers,
-		))
+			fields.clone(),
+			fields,
+		)
 	}
-
 	fn summary(&mut self, text: &str, source: &Range<usize>) -> SpannedText {
-		Reader::summary_rich(self, text, source)
+		let mut out = SpannedText::new();
+		for block in self.leaf(text, source.clone(), 0) {
+			markview_document::visit_blocks(&block, &mut |block| {
+				for id in block.anchors() {
+					out.push(
+						InlineKind::Anchor(id.clone()),
+						TextStyle::default(),
+						source.clone(),
+					);
+				}
+			});
+			markview_document::visit_fields(
+				&block,
+				&mut Vec::new(),
+				&|| false,
+				&mut |_, _, field, _| {
+					let non_empty = match field {
+						markview_document::FieldText::Rich(rich) => {
+							rich.iter().any(|inline| match &inline.kind {
+								InlineKind::Text(text) => !text.is_empty(),
+								_ => true,
+							})
+						}
+						markview_document::FieldText::Code(code) => {
+							!code.is_empty()
+						}
+					};
+					if !non_empty {
+						return;
+					}
+					push_summary_separator(&mut out, source);
+					match field {
+						markview_document::FieldText::Rich(rich) => {
+							for inline in rich {
+								out.push_inline(inline.clone(), source.clone());
+							}
+						}
+						markview_document::FieldText::Code(code) => {
+							let style = TextStyle {
+								visual: markview_document::TextStyle {
+									code: true,
+									..Default::default()
+								},
+								link: None,
+							};
+							out.push(
+								InlineKind::Text(code.to_owned()),
+								style,
+								source.clone(),
+							);
+						}
+					}
+				},
+			);
+		}
+		out.merged()
 	}
-
 	fn opaque_until(&self, at: usize) -> usize {
 		Reader::opaque_until(self, at)
+	}
+}
+
+/// Separate summary flow fields without introducing a visible break when the
+/// previous field already ends with whitespace.
+fn push_summary_separator(out: &mut SpannedText, source: &Range<usize>) {
+	let previous = out
+		.inlines
+		.iter()
+		.rev()
+		.find(|inline| !matches!(inline.kind, InlineKind::Anchor(_)));
+	let needs_space = previous.is_some_and(|inline| match &inline.kind {
+		InlineKind::Text(text) => !text.ends_with(char::is_whitespace),
+		InlineKind::LineBreak(_) => false,
+		_ => true,
+	});
+	if needs_space {
+		out.push(
+			InlineKind::Text(" ".into()),
+			TextStyle::default(),
+			source.clone(),
+		);
 	}
 }
 
@@ -1650,82 +1932,6 @@ fn map_source(
 ) -> Range<usize> {
 	let mapped = original.range(range);
 	child.start + mapped.start..child.start + mapped.end
-}
-
-fn html_leaf_block(
-	source: &str,
-	text: &str,
-	range: Range<usize>,
-	scope_limit: usize,
-	opaque_until: usize,
-	ofm: bool,
-) -> Option<Made> {
-	let range = clamp_range(source, range);
-	let anchor_from = if opaque_until > range.start {
-		source_offsets(text, source, range.clone())
-			.partition_point(|&at| at < opaque_until)
-	} else {
-		0
-	};
-	let (kind, fields, covers) = match html::block_from(
-		text,
-		scope_limit,
-		anchor_from,
-		range.start,
-		ofm,
-	) {
-		html::Block::Unsupported => {
-			let code = text.to_string();
-			(
-				BlockKind::Code {
-					language: "HTML source".into(),
-					text: code.clone(),
-				},
-				vec![vec![SourceSpan {
-					semantic: 0..code.len(),
-					source: range.clone(),
-					exact: false,
-				}]],
-				vec![vec![SourceSpan {
-					semantic: 0..code.len(),
-					source: range.clone(),
-					exact: false,
-				}]],
-			)
-		}
-		html::Block::Empty => return None,
-		html::Block::Rule => (BlockKind::Rule, Vec::new(), Vec::new()),
-		html::Block::Heading { level, text } => {
-			let (inlines, spans, covers) =
-				html_rich(text, &range).into_parts(source);
-			(
-				BlockKind::Heading {
-					level,
-					text: inlines,
-					anchor: String::new(),
-				},
-				vec![spans],
-				vec![covers],
-			)
-		}
-		html::Block::Paragraph(text) => {
-			let (inlines, spans, covers) =
-				html_rich(text, &range).into_parts(source);
-			(BlockKind::Paragraph(inlines), vec![spans], vec![covers])
-		}
-	};
-	let anchors = if matches!(kind, BlockKind::Code { .. } | BlockKind::Rule) {
-		html::block_anchors_from(text, anchor_from)
-	} else {
-		Vec::new()
-	};
-	Some(Made {
-		kind,
-		anchors,
-		source: range,
-		fields,
-		covers,
-	})
 }
 
 /// What one AST child contributes to its parent's block list.
@@ -2312,22 +2518,6 @@ fn wikilink_has_label(source: &str, in_table: bool) -> bool {
 	false
 }
 
-fn apply_patch(patch: &html::Patch, style: &mut TextStyle, origin: usize) {
-	match patch {
-		html::Patch::Bold => style.bold = true,
-		html::Patch::Italic => style.italic = true,
-		html::Patch::Strike => style.strike = true,
-		html::Patch::Code => style.code = true,
-		html::Patch::Superscript => style.superscript = true,
-		html::Patch::Subscript => style.subscript = true,
-		html::Patch::Mark => style.mark = true,
-		html::Patch::Link(url) => {
-			style.link = Some(source_link(url.as_str(), origin));
-		}
-		html::Patch::None => {}
-	}
-}
-
 /// Map snippet bytes to original lines, allowing removed quote prefixes and synthetic breaks.
 fn source_offsets(
 	text: &str,
@@ -2362,16 +2552,10 @@ fn source_offsets(
 	offsets
 }
 
-fn html_rich(spans: Vec<html::Span>, source: &Range<usize>) -> SpannedText {
-	SpannedText::from_html_spans(spans, source)
-}
-
 fn plain_rich(text: String, source: Range<usize>) -> SpannedText {
 	SpannedText::plain(text, source)
 }
 
-/// The field spans a block's own rich text contributes, with the whole block
-/// source as its approximate coverage.
 /// Maps a code block's literal body onto its source range.
 fn code_spans(
 	source_text: &str,
@@ -2474,6 +2658,23 @@ fn own_spans(kind: &BlockKind, source: &Range<usize>) -> Vec<Vec<SourceSpan>> {
 		BlockKind::Paragraph(text) | BlockKind::Heading { text, .. } => {
 			vec![uniform_spans(text, source.clone())]
 		}
+		BlockKind::Table(table) => table
+			.caption
+			.iter()
+			.map(|text| uniform_spans(text, source.clone()))
+			.collect(),
+		BlockKind::Figure { caption, .. } => caption
+			.iter()
+			.map(|text| uniform_spans(text, source.clone()))
+			.collect(),
+		BlockKind::DefinitionList(items) => items
+			.iter()
+			.flat_map(|item| &item.terms)
+			.map(|text| uniform_spans(text, source.clone()))
+			.collect(),
+		BlockKind::Details { summary, .. } => {
+			vec![uniform_spans(summary, source.clone())]
+		}
 		BlockKind::Code { text, .. } => vec![vec![SourceSpan {
 			semantic: 0..text.len(),
 			source: source.clone(),
@@ -2523,28 +2724,4 @@ fn code_block_kind(
 			text: c.literal.clone(),
 		}
 	}
-}
-
-fn html_block_kind(
-	literal: &str,
-	scopes: usize,
-	source: &Range<usize>,
-	ofm: bool,
-) -> Option<BlockKind> {
-	Some(match html::block(literal, scopes, source.start, ofm) {
-		html::Block::Unsupported => BlockKind::Code {
-			language: "HTML source".into(),
-			text: literal.to_owned(),
-		},
-		html::Block::Empty => return None,
-		html::Block::Rule => BlockKind::Rule,
-		html::Block::Heading { level, text } => BlockKind::Heading {
-			level,
-			text: html_rich(text, source).inlines,
-			anchor: String::new(),
-		},
-		html::Block::Paragraph(text) => {
-			BlockKind::Paragraph(html_rich(text, source).inlines)
-		}
-	})
 }

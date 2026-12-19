@@ -68,7 +68,7 @@ fn html_blocks_become_rule_heading_and_paragraph() {
 	);
 }
 #[test]
-fn unsupported_html_keeps_the_source() {
+fn unknown_inline_tags_keep_their_contents() {
 	let doc = parse("<div class=\"x\">\n\nspan <span>s</span>\n");
 	assert!(matches!(
 		doc.blocks()[0].kind(),
@@ -78,7 +78,7 @@ fn unsupported_html_keeps_the_source() {
 	let BlockKind::Paragraph(p) = doc.blocks()[1].kind() else {
 		panic!()
 	};
-	assert!(plain_text(p).contains("<span>s</span>"));
+	assert_eq!(plain_text(p), "span s");
 }
 
 #[test]
@@ -2159,9 +2159,7 @@ fn an_edit_inside_front_matter_keeps_it_metadata() {
 
 #[test]
 fn an_attribute_after_a_stray_slash_does_not_split_a_character() {
-	// A fuzz finding: `<details /\u{a0}open>` reaches `has_attribute` and
-	// `<p><img /\u{a0}src=x>` reaches `attribute`; both split the two-byte
-	// space the stripped `/` exposed.
+	// A non-breaking space belongs to the attribute name in HTML5.
 	assert!(parse("<details /\u{a0}open>\n").blocks().iter().all(|b| {
 		match &b.kind() {
 			BlockKind::Paragraph(text) => text.iter().all(
@@ -2175,10 +2173,11 @@ fn an_attribute_after_a_stray_slash_does_not_split_a_character() {
 	for block in doc.blocks() {
 		block.images(&mut images);
 	}
-	let [image] = images.as_slice() else {
-		panic!("expected the image the raw block declares")
-	};
-	assert_eq!(image.address(), "x");
+	assert_eq!(images[0].address(), "");
+	let valid = parse("<p><img / src=x></p>");
+	let mut images = Vec::new();
+	valid.blocks()[0].images(&mut images);
+	assert_eq!(images[0].address(), "x");
 }
 
 #[test]
@@ -2919,7 +2918,7 @@ fn escaped_or_styled_callout_markers_stay_quotes() {
 }
 
 #[test]
-fn obsidian_html_tags_style_only_in_the_dialect() {
+fn html_styles_are_shared_across_dialects() {
 	fn paragraph(doc: &Document) -> &RichText {
 		let BlockKind::Paragraph(rich) = doc.blocks()[0].kind() else {
 			panic!("not a paragraph: {:?}", doc.blocks()[0].kind());
@@ -2937,12 +2936,8 @@ fn obsidian_html_tags_style_only_in_the_dialect() {
 		text.iter().any(|i| i.style.mark
 			&& matches!(&i.kind, InlineKind::Text(t) if t == "hi"))
 	);
-	// GFM keeps them as literal source, as before.
 	let gfm = parse(source);
-	let text = paragraph(&gfm);
-	assert!(plain_text(text).contains("<sub>"));
-	assert!(plain_text(text).contains("<mark>"));
-	assert!(text.iter().all(|i| !i.style.subscript && !i.style.mark));
+	assert_eq!(paragraph(&gfm), text);
 	// A raw HTML block reads the same tags.
 	let doc = parse_with("<p><mark>m</mark> H<sub>2</sub></p>\n", ofm());
 	let text = paragraph(&doc);

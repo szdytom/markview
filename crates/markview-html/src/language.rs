@@ -1,4 +1,4 @@
-use dom_smoothie::dom_query::{Document, NodeRef};
+use dom_query::{Document, NodeRef};
 use std::rc::Rc;
 
 /// Resolves language inheritance before Readability removes wrappers and classes.
@@ -65,10 +65,13 @@ fn declared(node: &NodeRef<'_>) -> Option<String> {
 }
 
 fn normalize(value: &str) -> Option<String> {
-	let value = value.trim().to_ascii_lowercase();
-	if value.is_empty() {
+	// One hint can be inherited by every code block in a document.
+	const MAX_HINT_BYTES: usize = 128;
+	let value = value.trim();
+	if value.is_empty() || value.len() > MAX_HINT_BYTES {
 		return None;
 	}
+	let value = value.to_ascii_lowercase();
 	Some(
 		match value.as_str() {
 			"none" | "plain" | "plaintext" | "txt" => "text",

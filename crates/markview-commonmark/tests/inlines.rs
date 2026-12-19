@@ -69,20 +69,15 @@ fn opaque_boundaries_cross_markdown_recursion_and_filter_svg_anchors() {
 	let parsed = parse(source);
 	let rich = paragraph(&parsed);
 	assert_eq!(anchors(rich), ["shown-svg", "shown"]);
-	assert_eq!(
-		rich.iter()
-			.filter(|inline| matches!(inline.kind, InlineKind::Image(_)))
-			.count(),
-		2
-	);
+	assert!(!plain_text(rich).contains("inside"));
 	let tail = rich.iter().find(|inline| matches!(&inline.kind, InlineKind::Text(text) if text.contains("tail"))).unwrap();
 	assert!(!tail.style.italic);
 	let images: Vec<_> = rich
 		.iter()
 		.filter(|inline| matches!(inline.kind, InlineKind::Image(_)))
 		.collect();
-	assert!(images[0].style.italic);
-	assert!(!images[1].style.italic);
+	assert_eq!(images.len(), 1);
+	assert!(!images[0].style.italic);
 	for image in images {
 		let raw =
 			&source[parsed.inline_source(&parsed.blocks()[0], image).unwrap()];

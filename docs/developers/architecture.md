@@ -26,7 +26,8 @@ is read-only; editing is a Web host capability.
 | --- | --- | --- |
 | `markview-document` | Semantic content, identities and document traversal | Parsing, fonts, I/O and geometry |
 | `markview-commonmark` | Markdown dialects, parsing, source mapping and incremental reparsing | Window state and resource authorization |
-| `markview-webpage` | Article extraction and HTML lowering | Markdown round trips and HTTP transport |
+| `markview-html` | HTML5 tokenization, fragment parsing and DOM conversion to semantic blocks | Article selection, document identity and resource loading |
+| `markview-webpage` | Article extraction, metadata and web URL resolution | Markdown round trips and HTTP transport |
 | `markview-layout` | Shaping, line breaking, reading text, geometry, selection mapping and pagination | Windows, GPU objects and application settings |
 | `markview-render` | GPU resources, rasterization and painting snapshots | Reinterpreting document syntax or deciding line breaks |
 | `markview-pdf` | Vector PDF output from paper layout | Window/GPU dependencies |

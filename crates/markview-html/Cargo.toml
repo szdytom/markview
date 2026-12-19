@@ -1,0 +1,19 @@
+[package]
+name = "markview-html"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+markview-document = { path = "../markview-document" }
+dom_query.workspace = true
+html5ever.workspace = true
+percent-encoding = "2"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

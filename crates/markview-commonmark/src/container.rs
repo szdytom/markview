@@ -1,10 +1,10 @@
 //! HTML container-stack semantics.
 //!
-//! `html.rs` is the tag lexer: it turns bytes into tags and into
+//! `html.rs` identifies Markdown container boundaries and emits
 //! [`html::BlockEvent`]s. This module owns what those events mean: which
 //! elements open a container, how an end tag pairs with the nearest open one,
 //! which element contents are opaque, and how a closed frame becomes blocks.
-//! `parse.rs` keeps the source coordinates and the reader cursor; it maps an
+//! `parse.rs` tracks source coordinates and the reader cursor. It maps an
 //! event's range back to the original text and implements [`ContainerHost`]
 //! for leaf rendering and summary text.
 
@@ -16,12 +16,13 @@ use super::{Block, BlockKind};
 use crate::{make::Made, rich::SpannedText};
 
 /// Elements whose content is not markup for the reader: raw text, RCDATA,
-/// foreign content, and `<pre>`, which the reader shows as literal source.
-const OPAQUE_ELEMENTS: &[&str] =
+/// foreign content, and `<pre>`, which preserves whitespace.
+pub(crate) const OPAQUE_ELEMENTS: &[&str] =
 	&["math", "pre", "script", "style", "svg", "textarea", "title"];
 
 /// Opaque elements whose content ends at the first matching close tag.
-const RAW_ELEMENTS: &[&str] = &["script", "style", "textarea", "title"];
+pub(crate) const RAW_ELEMENTS: &[&str] =
+	&["script", "style", "textarea", "title"];
 
 /// The offset just past the opaque element `name` whose opening tag ends at
 /// `start`, when `name` is opaque. An unclosed element is skipped to the end
@@ -45,6 +46,9 @@ pub(crate) fn opaque_end(
 /// The offset just past the first `</name>` at or after `start`, or the end
 /// of `source` when the element never closes.
 fn raw_end(source: &str, start: usize, name: &str) -> usize {
+	if name == "script" {
+		return html::script_element_end(source, start);
+	}
 	let mut at = start;
 	while let Some(found) = source[at..].find("</") {
 		let found = at + found;
@@ -65,7 +69,10 @@ fn raw_end(source: &str, start: usize, name: &str) -> usize {
 pub(crate) fn opaque_len(source: &str) -> Option<usize> {
 	let len = html::tag_len(source)?;
 	let (name, attrs, closing) = html::tag_parts(&source[..len])?;
-	if closing || attrs.trim_end().ends_with('/') {
+	if closing
+		|| attrs.trim_end().ends_with('/')
+			&& matches!(name.as_str(), "svg" | "math")
+	{
 		return None;
 	}
 	opaque_end(source, len, &name)
@@ -80,6 +87,7 @@ struct Frame {
 	raw: String,
 	/// Source offset where the opener begins.
 	start: usize,
+	hidden: bool,
 }
 
 impl Frame {
@@ -109,8 +117,9 @@ pub(crate) trait ContainerHost {
 		&mut self,
 		text: &str,
 		range: Range<usize>,
-		opaque_until: usize,
-	) -> Option<Block>;
+		depth: usize,
+	) -> Vec<Block>;
+	fn literal(&mut self, text: &str, range: Range<usize>) -> Block;
 	/// Build one block from semantic input.
 	fn make(&mut self, made: Made) -> Block;
 	/// Render one `<summary>` body.
@@ -126,6 +135,10 @@ pub(crate) struct ContainerStack {
 }
 
 impl ContainerStack {
+	pub(crate) fn in_paragraph(&self) -> bool {
+		self.frames.last().is_some_and(|frame| frame.matches("p"))
+	}
+
 	pub(crate) fn len(&self) -> usize {
 		self.frames.len()
 	}
@@ -169,12 +182,15 @@ impl ContainerStack {
 				name: name.to_owned(),
 			}
 		};
+		let hidden = markview_html::tokenize_tag(&raw)
+			.is_some_and(|tag| tag.aria_hidden());
 		self.frames.push(Frame {
 			anchors,
 			kind,
 			blocks: Vec::new(),
 			raw,
 			start,
+			hidden,
 		});
 	}
 
@@ -212,6 +228,9 @@ impl ContainerStack {
 		out: &mut Vec<Block>,
 		host: &mut H,
 	) {
+		if frame.hidden {
+			return;
+		}
 		match frame.kind {
 			FrameKind::Transparent { .. } => {
 				let anchors = frame.anchors;
@@ -257,6 +276,82 @@ impl ContainerStack {
 		}
 	}
 
+	/// Limit each new subtree independently. A previous block's frames
+	/// still own their closing tags on either side of a literal fallback.
+	pub(crate) fn limit_depth(
+		&self,
+		events: Vec<html::BlockEvent>,
+		end: usize,
+		limit: usize,
+	) -> Vec<html::BlockEvent> {
+		if self.len() + events.len() <= limit {
+			return events;
+		}
+		let mut retained = self.len();
+		let mut open = Vec::new();
+		let mut counts = std::collections::HashMap::new();
+		let mut start = 0;
+		let mut checkpoint = 0;
+		let mut overflow = false;
+		let mut out = Vec::new();
+		for event in events {
+			match &event {
+				html::BlockEvent::Open { name, range, .. } => {
+					if open.is_empty() {
+						start = range.start;
+						checkpoint = out.len();
+					}
+					*counts.entry(name.clone()).or_insert(0usize) += 1;
+					open.push(name.clone());
+					overflow |= retained + open.len() > limit;
+				}
+				html::BlockEvent::Close { name, range } => {
+					// Never scan the overflow stack for an unmatched close.
+					if counts.get(name).copied().unwrap_or_default() > 0 {
+						while let Some(tag) = open.pop() {
+							*counts.get_mut(&tag).unwrap() -= 1;
+							#[cfg(test)]
+							tests::PROBES.set(tests::PROBES.get() + 1);
+							if tag == *name {
+								break;
+							}
+						}
+						if overflow && open.is_empty() {
+							out.push(html::BlockEvent::Literal {
+								range: start..range.end,
+							});
+							overflow = false;
+							continue;
+						}
+					} else if let Some(index) = self.frames[..retained]
+						.iter()
+						.rposition(|frame| frame.matches(name))
+					{
+						if overflow {
+							out.push(html::BlockEvent::Literal {
+								range: start..range.start,
+							});
+							overflow = false;
+						}
+						retained = index;
+						counts.clear();
+						open.clear();
+					}
+				}
+				_ => {}
+			}
+			if overflow {
+				out.truncate(checkpoint);
+			} else {
+				out.push(event);
+			}
+		}
+		if overflow {
+			out.push(html::BlockEvent::Literal { range: start..end });
+		}
+		out
+	}
+
 	/// Feed one raw HTML block's container events into the open frames.
 	#[expect(clippy::too_many_arguments, reason = "one HTML block's inputs")]
 	pub(crate) fn consume<H: ContainerHost>(
@@ -264,7 +359,6 @@ impl ContainerStack {
 		events: &[html::BlockEvent],
 		text: &str,
 		map: impl Fn(Range<usize>) -> Range<usize>,
-		opaque_until: usize,
 		depth: usize,
 		block_depth: usize,
 		source: &str,
@@ -273,30 +367,38 @@ impl ContainerStack {
 	) {
 		for event in events {
 			match event {
-				html::BlockEvent::Text { text: leaf, range } => {
+				html::BlockEvent::Literal { range } => {
+					self.push_block(
+						out,
+						host.literal(&text[range.clone()], map(range.clone())),
+					);
+				}
+				html::BlockEvent::Text { range } => {
+					let leaf = &text[range.clone()];
 					let at = map(range.clone());
-					if let Some(block) = host.leaf(leaf, at, opaque_until) {
-						self.push_block(out, block);
-					}
+					self.extend_blocks(
+						out,
+						host.leaf(leaf, at, depth + self.len()),
+					);
 				}
 				html::BlockEvent::Summary { text: body, range } => {
 					if !self.attach_summary(text, &map, body, range, host) {
 						let html = &text[range.clone()];
 						let at = map(range.clone());
-						if let Some(block) = host.leaf(html, at, opaque_until) {
-							self.push_block(out, block);
-						}
+						self.extend_blocks(
+							out,
+							host.leaf(html, at, depth + self.len()),
+						);
 					}
 				}
 				html::BlockEvent::Open { name, open, range } => {
 					let at = map(range.clone());
 					if depth + self.len() >= block_depth {
 						// Too deep: keep the tag as source instead of nesting.
-						if let Some(block) =
-							host.leaf(&text[range.clone()], at, opaque_until)
-						{
-							self.push_block(out, block);
-						}
+						self.push_block(
+							out,
+							host.literal(&text[range.clone()], at),
+						);
 						continue;
 					}
 					let anchors = if host.opaque_until(at.start) == 0 {
@@ -314,13 +416,15 @@ impl ContainerStack {
 				}
 				html::BlockEvent::Close { name, range } => {
 					let at = map(range.clone());
-					if !self.close(name, at.end, source, out, host) {
+					if !self.close(name, at.end, source, out, host)
+						&& name != "p"
+						&& !text[range.clone()].is_empty()
+					{
 						// A stray close keeps only its own fragment as source.
-						if let Some(block) =
-							host.leaf(&text[range.clone()], at, opaque_until)
-						{
-							self.push_block(out, block);
-						}
+						self.push_block(
+							out,
+							host.literal(&text[range.clone()], at),
+						);
 					}
 				}
 			}
@@ -366,16 +470,21 @@ impl ContainerStack {
 		out: &mut Vec<Block>,
 		host: &mut H,
 	) {
+		let hidden_from = self.frames.iter().position(|frame| frame.hidden);
 		while let Some(frame) = self.frames.pop() {
-			let mut blocks = Vec::new();
-			let opaque_until = host.opaque_until(frame.start);
-			if let Some(block) = host.leaf(
+			let index = self.frames.len();
+			if hidden_from.is_some_and(|start| index >= start) {
+				continue;
+			}
+			// Paragraph end tags are optional in HTML.
+			if frame.matches("p") {
+				self.finish(frame, 0, "", out, host);
+				continue;
+			}
+			let mut blocks = vec![host.literal(
 				&frame.raw,
 				frame.start..frame.start.saturating_add(frame.raw.len()),
-				opaque_until,
-			) {
-				blocks.push(block);
-			}
+			)];
 			blocks.extend(frame.blocks);
 			self.extend_blocks(out, blocks);
 		}

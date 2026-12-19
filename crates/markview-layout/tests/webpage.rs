@@ -79,3 +79,25 @@ fn webpage_status_and_timestamp_keep_natural_spacing() {
 		}
 	}
 }
+
+proptest::proptest! {
+	#[test]
+	fn html_table_semantics_match_across_front_ends(
+		label in "[a-zA-Z中]{1,16}",
+		span in 1..5usize,
+	) {
+		let extra = "<td>extra</td>".repeat(span - 1);
+		let html = format!(
+			"<table><thead><tr><th colspan='{span}'>Header</th></tr></thead>\
+			 <tbody><tr><td align='right'><strong>{label}</strong> &amp; text</td>\
+			 {extra}</tr></tbody></table>"
+		);
+		let markdown = markview_commonmark::parse(html.as_str());
+		let prose = "A readable paragraph with several words, numbers and punctuation. ".repeat(12);
+		let page = format!("<article><p>{prose}</p>{html}</article>");
+		let web = markview_webpage::extract(&page, "https://example.org/article").unwrap();
+		let table = web.document.blocks().iter()
+			.find(|b| matches!(b.kind(), BlockKind::Table(_))).unwrap();
+		proptest::prop_assert_eq!(markdown.blocks()[0].kind(), table.kind());
+	}
+}

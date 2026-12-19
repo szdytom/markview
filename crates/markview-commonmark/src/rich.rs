@@ -51,41 +51,6 @@ impl SpannedText {
 		out
 	}
 
-	pub(crate) fn from_html_spans(
-		spans: Vec<crate::html::Span>,
-		source: &Range<usize>,
-	) -> Self {
-		let mut out = Self::new();
-		for span in spans {
-			let kind = if let Some(anchor) = span.anchor {
-				InlineKind::Anchor(anchor)
-			} else {
-				span.image.map_or_else(
-					|| InlineKind::Text(span.text),
-					|image| InlineKind::Image(Box::new(image)),
-				)
-			};
-			out.push(
-				kind,
-				RunStyle {
-					visual: TextStyle {
-						bold: span.style.bold,
-						italic: span.style.italic,
-						strike: span.style.strike,
-						code: span.style.code,
-						superscript: span.style.superscript,
-						subscript: span.style.subscript,
-						mark: span.style.mark,
-						..TextStyle::default()
-					},
-					link: span.style.link,
-				},
-				source.clone(),
-			);
-		}
-		out
-	}
-
 	/// Merges neighboring runs that share a style, keeping their sources.
 	pub(crate) fn merged(self) -> Self {
 		let mut out = SpannedText::new();

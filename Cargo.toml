@@ -32,6 +32,7 @@ eula = false
 [workspace]
 members = [
 	"crates/markview-commonmark",
+	"crates/markview-html",
 	"crates/markview-document",
 	"crates/markview-font-archive",
 	"crates/markview-geometry",
@@ -114,9 +115,9 @@ ratex-font = { git = "https://github.com/szdytom/RaTeX", rev = "c3c86e2fdb921e76
 ratex-unicode-font = { git = "https://github.com/szdytom/RaTeX", rev = "c3c86e2fdb921e76648486d0cd9dcac9e8911ba8" }
 ratex-katex-fonts = { git = "https://github.com/szdytom/RaTeX", rev = "c3c86e2fdb921e76648486d0cd9dcac9e8911ba8" }
 ratex-svg = { git = "https://github.com/szdytom/RaTeX", rev = "c3c86e2fdb921e76648486d0cd9dcac9e8911ba8", features = ["embed-fonts"] }
-# The pinned fork adds the non-serializing `Readability::extract` entry point
-# and re-exports `dom_query`, so both the webpage front end and the benchmark
-# use one versioned DOM API.
+# Keep the DOM and tokenizer versions aligned with the Readability fork.
+dom_query = "0.29"
+html5ever = "0.40"
 dom_smoothie = "0.19"
 rfd = "0.16"
 sys-locale = "0.3"

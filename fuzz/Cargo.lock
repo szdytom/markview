@@ -1527,8 +1527,8 @@ name = "markview-commonmark"
 version = "0.7.0"
 dependencies = [
  "comrak",
- "html-escape",
  "markview-document",
+ "markview-html",
  "percent-encoding",
 ]
 
@@ -1576,6 +1576,16 @@ dependencies = [
 [[package]]
 name = "markview-geometry"
 version = "0.7.0"
+
+[[package]]
+name = "markview-html"
+version = "0.7.0"
+dependencies = [
+ "dom_query",
+ "html5ever",
+ "markview-document",
+ "percent-encoding",
+]
 
 [[package]]
 name = "markview-image"
@@ -1676,7 +1686,7 @@ version = "0.7.0"
 dependencies = [
  "dom_smoothie",
  "markview-document",
- "percent-encoding",
+ "markview-html",
  "url",
 ]
 

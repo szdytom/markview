@@ -168,7 +168,7 @@ impl LoadedDocument {
 	pub fn frontend_version(&self) -> u64 {
 		match self {
 			Self::Markdown(parse) | Self::Composed { parse, .. } => {
-				2 + u64::from(parse.dialect.hard_breaks)
+				34 + u64::from(parse.dialect.hard_breaks)
 					+ (u64::from(parse.dialect.highlight_marks) << 1)
 					+ (u64::from(parse.dialect.ofm) << 2)
 					+ (u64::from(parse.dialect.grid_tables) << 3)

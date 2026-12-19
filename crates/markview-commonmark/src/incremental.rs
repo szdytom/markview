@@ -801,7 +801,20 @@ pub(super) fn relabel_headings(blocks: &mut [Block]) {
 				BlockKind::Quote { blocks, .. }
 				| BlockKind::Footnote { blocks, .. }
 				| BlockKind::Details { blocks, .. }
+				| BlockKind::Figure { blocks, .. }
 				| BlockKind::FrontMatter { blocks, .. } => walk(blocks, anchors),
+				BlockKind::Table(table) => {
+					for block in table.cell_blocks_mut() {
+						walk(std::slice::from_mut(block), anchors);
+					}
+				}
+				BlockKind::DefinitionList(items) => {
+					for blocks in
+						items.iter_mut().flat_map(|i| &mut i.definitions)
+					{
+						walk(blocks, anchors);
+					}
+				}
 				BlockKind::List { items, .. } => {
 					for item in items {
 						walk(&mut item.blocks, anchors);
@@ -811,5 +824,13 @@ pub(super) fn relabel_headings(blocks: &mut [Block]) {
 			}
 		}
 	}
-	walk(blocks, &mut Anchors::default());
+	let mut anchors = Anchors::default();
+	for block in blocks.iter() {
+		visit_blocks(block, &mut |block| {
+			for anchor in block.anchors() {
+				anchors.reserve(anchor.clone());
+			}
+		});
+	}
+	walk(blocks, &mut anchors);
 }

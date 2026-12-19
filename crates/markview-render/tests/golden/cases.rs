@@ -168,10 +168,11 @@ pub fn cases() -> Vec<Case> {
 		("combinations", 1100.),
 		("math-delimiters", 720.),
 		("diagnostics", 800.),
-		("html", 1800.),
+		("html", 1040.),
 		("code-forms", 1200.),
 		("list-forms", 1500.),
 		("table-forms", 900.),
+		("html-invoice", 510.),
 		("grid-tables", 1000.),
 		("grid-tables-math-footnotes", 1000.),
 		("typography-en", 960.),
@@ -180,6 +181,9 @@ pub fn cases() -> Vec<Case> {
 	] {
 		for theme in ["light", "dark"] {
 			let mut case = Case::new(fixture, height);
+			if fixture == "html-invoice" {
+				case.width = 1240.;
+			}
 			case.name = format!("{fixture}-{theme}");
 			case.theme = theme;
 			cases.push(case);

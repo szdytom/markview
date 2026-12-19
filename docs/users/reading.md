@@ -130,6 +130,17 @@ natively without a browser or external process. Animated images show a static
 frame. Unsupported browser behavior, scripts and arbitrary HTML/CSS are outside
 the reader's scope. The [examples](../../examples) show representative content.
 
+### HTML inside Markdown
+
+Markview displays HTML tables with merged cells, captions and row groups.
+It also recognizes lists, quotations, figures and formatted code. Keep a table
+in one HTML block. A blank line can end the block and resume Markdown parsing.
+Use `<br>` for an explicit line break inside a cell.
+
+Inline tags can surround Markdown, as in `<mark>**important**</mark>`.
+Unknown formatting tags keep their text. Markview uses the reader theme and
+ignores page styles. Put HTML examples in a fenced code block to show the tags.
+
 ### Equation references
 
 Numbered environments such as `equation`, `align` and `gather` share a counter

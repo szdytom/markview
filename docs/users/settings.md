@@ -134,6 +134,9 @@ available. The choice also applies to exports.
 Settings store this preset as `markdown-flavor = "obsidian"`; the former
 `"ofm-lite"` value is still accepted. An explicit `"gfm"` choice is preserved.
 
+Both presets support [embedded HTML](reading.md#html-inside-markdown),
+including tables with merged cells and inline `sub`, `sup` and `mark` styles.
+
 ### What Obsidian reads
 
 | Supported | Not supported |
@@ -143,7 +146,6 @@ Settings store this preset as `markdown-flavor = "obsidian"`; the former
 | Standalone section and block embeds `![[note#Heading]]` and `![[note#^id]]` in the native reader and exports | Whole-note embeds `![[note]]` and other attachment embeds |
 | `==highlight==` marks (forced on) | `#tags` |
 | Trailing block IDs `text ^id`, standalone list IDs, and links `[[#^id]]`, `[[note#^id]]`, `[label](#^id)` | Standalone `^id` lines after other structured blocks |
-| Inline HTML `sub` and `mark` styling, and `u`, `ins`, `small` read as plain text, besides the usual `sup`, `b`, `i`, `code`, … | Other OFM-only syntax |
 | Hidden `%%inline comments%%` and line-start `%%` block comments | Callout title formatting (titles stay plain text) |
 
 Wikilinks such as `[[note|label]]` and heading targets are supported by the core

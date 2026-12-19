@@ -23,6 +23,7 @@ at the same level, without `[brackets]`.
 
 ### Added
 
+- Read HTML tables with merged cells, lists, figures and formatted code inside Markdown documents (#112).
 - Add the bundled `booktabs` utility style for three-line tables with heavy top and bottom rules, a thin rule below the header, and no vertical lines, ordinary row separators or cell shading in the reader and PDF/PNG exports.
 - Number equations continuously across math blocks, skipping manually tagged rows. Follow standalone `$\ref{…}$` and `$\eqref{…}$` links to labeled equations.
 - Choose a code-block syntax-highlighting theme independently in Settings, defaulting to Follow MVSS and saving `codeblock-theme-override` in `settings.toml`; exports and command-line output keep their own stylesheet theme.
@@ -30,6 +31,7 @@ at the same level, without `[brackets]`.
 
 ### Changed
 
+- Both Markdown presets now style inline `<mark>` and `<sub>` tags and show the contents of unknown formatting tags without the surrounding markup.
 - Keep PDF table rows whole where they fit, repeat header rows on continuation pages, and keep each table fragment's theme-defined top and bottom rules complete, including for oversized rows and three-line tables; links and selectable text are preserved.
 - Page through documents by rendered lines, keeping up to two complete lines of context and at least half a viewport; Shift+Space now pages backward. Tall content falls back to 90% of the viewport.
 - Draw underlines below the baseline with a size-scaled thickness, skipping descending glyph outlines while keeping CJK text and strikethrough continuous in reader and PDF output.

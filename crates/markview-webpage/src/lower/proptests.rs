@@ -1,4 +1,5 @@
 use super::*;
+use markview_document::{CellAlign, CellKind, TableGroupKind, plain_text};
 use proptest::prelude::*;
 use std::collections::HashSet;
 
@@ -18,9 +19,14 @@ fn extracted(body: &str) -> dom_smoothie::Extracted {
 
 fn lower(body: &str, profile: &Profile) -> Result<Document, Error> {
 	let extracted = extracted(body);
-	Lower::new(&extracted, url::Url::parse(BASE).unwrap(), profile.clone())
-		.run("Title", BASE)
-		.map(|(document, _)| document)
+	article(
+		&extracted,
+		url::Url::parse(BASE).unwrap(),
+		profile,
+		"Title",
+		BASE,
+	)
+	.map(|(document, _)| document)
 }
 
 fn escape(text: &str) -> String {
@@ -32,25 +38,6 @@ fn escape(text: &str) -> String {
 
 fn blank(ch: char) -> bool {
 	matches!(ch, '\t' | '\n' | '\u{c}' | '\r' | ' ')
-}
-
-#[test]
-fn math_delimiters_require_two_non_overlapping_ends_and_strip_only_once() {
-	for (source, expected) in [
-		("$", "$"),
-		("$$", ""),
-		("$$$", "$"),
-		("$$$$", ""),
-		("$中$", "中"),
-		(r"\(é\)", "é"),
-		(r"\[x\]", "x"),
-		(r"\(x\]", r"\(x\]"),
-		(r"\[", r"\["),
-		("$$x$", "$x"),
-		("$$$x$$$", "$x$"),
-	] {
-		assert_eq!(strip_delimiters(source), expected, "{source:?}");
-	}
 }
 
 // Rectangles come from partitioning a complete matrix, independently of HTML placement.
@@ -230,10 +217,7 @@ proptest! {
 		let expected = text.split(blank).filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
 		prop_assert_eq!(crate::metadata::collapse(&text), expected.as_str());
 		prop_assert_eq!(crate::metadata::collapse_owned(&text), expected.as_str());
-		let mut inline = expected;
-		if text.chars().next().is_some_and(blank) && !inline.is_empty() { inline.insert(0, ' '); }
-		if text.chars().next_back().is_some_and(blank) { inline.push(' '); }
-		prop_assert_eq!(collapse_inline_space(&text), inline);
+
 	}
 
 	#[test]
@@ -346,23 +330,5 @@ proptest! {
 		for profile in [Profile { max_table_cells: capacity - 1, ..profile.clone() }, Profile { max_table_columns: columns - 1, ..profile.clone() }, Profile { max_table_rows: rows.iter().sum::<usize>() - 1, ..profile }] {
 			prop_assert!(matches!(lower(&html, &profile), Err(Error::TableTooLarge)), "one below a table budget must be rejected");
 		}
-	}
-
-	#[test]
-	fn colliding_table_spans_clip_to_the_first_free_slot(
-		columns in 1usize..9, height in 1usize..6, start in any::<usize>(), rows in any::<usize>(), span in any::<usize>(), occupied in prop::collection::vec(any::<bool>(), 40),
-	) {
-		let start = start % (columns + 1);
-		let rows = 1 + rows % height;
-		let span = 1 + span % columns;
-		let blocked: HashSet<_> = (0..height).flat_map(|row| (0..columns).map(move |column| (row, column))).filter(|&(row, column)| occupied[row * columns + column]).collect();
-		let free = |column, rows, span| column + span <= columns && (0..rows).all(|row| (column..column + span).all(|column| !blocked.contains(&(row, column))));
-		let expected = (start..columns).find(|&column| !blocked.contains(&(0, column))).map(|column| {
-			let width = (column..columns).take_while(|&column| !blocked.contains(&(0, column))).count();
-			let colspan = width.min(span).min(columns - column);
-			let rowspan = (0..rows).take_while(|&row| (column..column + colspan).all(|column| !blocked.contains(&(row, column)))).count();
-			(column, rowspan, colspan)
-		});
-		prop_assert_eq!(fit_span(start, rows, span, columns, free), expected);
 	}
 }

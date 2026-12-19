@@ -553,14 +553,15 @@ fn standalone_and_additional_summaries_keep_their_element_targets() {
 		};
 		let layout = LayoutEngine::new().layout(&doc, &options);
 		assert!(layout.anchor_y("target").is_some(), "{source}");
-		let mut code = Vec::new();
-		for block in doc.blocks() {
-			block.code_blocks(&mut code);
-		}
+		let visible = layout.extract_text(layout.select_all(1).unwrap(), 1);
+		let expected = if source.starts_with("<details") {
+			"Second"
+		} else {
+			"Summary"
+		};
 		assert!(
-			code.iter()
-				.any(|(_, text)| text.contains("<summary id='target'>")),
-			"{source}"
+			visible.contains(expected) && !visible.contains("<summary"),
+			"{source}: {visible}"
 		);
 		let pages = paginate(
 			&doc,
@@ -1104,11 +1105,12 @@ fn non_element_html_regions_do_not_open_opaque_scopes() {
 
 #[test]
 fn raw_html_comments_after_text_do_not_register_targets() {
-	for region in [
-		"<!-- <a id='false'></a> -->",
-		"<!-- user's <a id='false'></a> -->",
-		"<![CDATA[ <a id='false'></a> ]]>",
-		"<?xml <a id='false'></a>?>",
+	// Outside foreign content, HTML5 bogus comments end at the first `>`.
+	for (region, expected) in [
+		("<!-- <a id='false'></a> -->", "before after"),
+		("<!-- user's <a id='false'></a> -->", "before after"),
+		("<![CDATA[ <a id='false'></a> ]]>", "before ]]> after"),
+		("<?xml <a id='false'></a>?>", "before ?> after"),
 	] {
 		let source = format!("<p>before {region} <a id='after'></a>after</p>");
 		let layout = LayoutEngine::new()
@@ -1117,7 +1119,7 @@ fn raw_html_comments_after_text_do_not_register_targets() {
 		assert!(layout.anchor_y("after").is_some(), "{region}");
 		assert_eq!(
 			layout.extract_text(layout.select_all(1).unwrap(), 1),
-			"before after",
+			expected,
 			"{region}"
 		);
 	}
@@ -1247,4 +1249,14 @@ fn summary_opaque_offsets_use_the_original_body_range() {
 			}
 		}
 	}
+}
+
+#[test]
+fn collapsed_summary_heading_exposes_its_target() {
+	let doc = markview_commonmark::parse(
+		"<details><summary><h3 id='target'>Title</h3></summary>Body</details>",
+	);
+	let layout = LayoutEngine::new().layout(&doc, &test_options());
+	assert!(layout.anchor_y("target").is_some());
+	assert!(doc.details_enclosing("target").is_empty());
 }

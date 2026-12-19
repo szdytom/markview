@@ -3,7 +3,7 @@
 //! The DOM is lowered directly into [`markview_document::Document`]; no
 //! intermediate HTML, Markdown or plain-text serialization is produced for the
 //! article body.
-mod language;
+
 mod lower;
 mod metadata;
 use markview_document::Document;
@@ -35,19 +35,19 @@ pub struct Profile {
 }
 
 /// Version of the extraction profile and lowering semantics.
-pub const PROFILE_VERSION: u64 = 2;
+pub const PROFILE_VERSION: u64 = 3;
 
 /// The settings this reader's HTML whitespace, tables and formulas assume.
 pub static PROFILE_V1: Profile = Profile {
-	max_input_bytes: 32 * 1024 * 1024,
-	max_elements: 100_000,
-	max_dom_nodes: 400_000,
-	max_semantic_depth: 256,
-	max_text_bytes: 32 * 1024 * 1024,
-	max_table_rows: 16_384,
-	max_table_columns: 256,
-	max_table_cells: 131_072,
-	max_blocks: 100_000,
+	max_input_bytes: markview_html::DEFAULT_LIMITS.max_input_bytes,
+	max_elements: markview_html::DEFAULT_LIMITS.max_elements,
+	max_dom_nodes: markview_html::DEFAULT_LIMITS.max_dom_nodes,
+	max_semantic_depth: markview_html::DEFAULT_LIMITS.max_semantic_depth,
+	max_text_bytes: markview_html::DEFAULT_LIMITS.max_text_bytes,
+	max_table_rows: markview_html::DEFAULT_LIMITS.max_table_rows,
+	max_table_columns: markview_html::DEFAULT_LIMITS.max_table_columns,
+	max_table_cells: markview_html::DEFAULT_LIMITS.max_table_cells,
+	max_blocks: markview_html::DEFAULT_LIMITS.max_blocks,
 	preserved_classes: &[
 		"math", "inline", "display", "katex", "MathJax", "mathjax",
 	],
@@ -165,27 +165,29 @@ pub fn extract_with(
 		text_mode: dom_smoothie::TextMode::Raw,
 	};
 	let document = dom_smoothie::dom_query::Document::from(html);
-	check_element_budget(&document, profile.max_elements)?;
+	markview_html::prepare(&document, &profile.limits())?;
 	let canonical = declared_canonical(&document, &base);
-	// The semantic pre-passes walk every node, so the total-node budget must
-	// be checked before them rather than only after extraction.
-	check_dom_node_budget(&document, profile.max_dom_nodes)?;
-	clear_internal_attributes(&document);
 	mark_title_headings(&document);
-	language::preserve(&document);
-	preserve_semantics(&document);
 	let extracted = dom_smoothie::Readability::with_document(
 		document,
 		Some(url),
 		Some(config),
 	)?
 	.extract()?;
-	check_dom_node_budget(&extracted.document, profile.max_dom_nodes)?;
+	markview_html::check_dom_node_budget(
+		&extracted.document,
+		profile.max_dom_nodes,
+	)?;
 	let metadata =
 		ArticleMetadata::from_extracted(&extracted, &base, canonical);
-	let lower = lower::Lower::new(&extracted, base, profile.clone());
-	let (document, diagnostics) =
-		lower.run(&metadata.title, &metadata.final_url)?;
+
+	let (document, diagnostics) = lower::article(
+		&extracted,
+		base,
+		profile,
+		&metadata.title,
+		&metadata.final_url,
+	)?;
 	Ok(WebArticle {
 		document,
 		metadata: metadata.with_diagnostics(diagnostics),
@@ -205,58 +207,6 @@ fn declared_canonical(
 	base.join(href.trim()).ok().map(|url| url.to_string())
 }
 
-/// Rejects a document above `limit` total DOM nodes before any pre-pass scans
-/// it, and again after extraction when cleanup may have changed the count.
-fn check_dom_node_budget(
-	document: &dom_smoothie::dom_query::Document,
-	limit: usize,
-) -> Result<(), Error> {
-	let nodes = document.tree.len();
-	if nodes > limit {
-		return Err(Error::TooManyDomNodes { nodes, limit });
-	}
-	Ok(())
-}
-
-/// Rejects a document above `limit` elements before any pre-pass scans it.
-///
-/// Readability checks the same limit, but only after the pre-passes have
-/// already walked the whole DOM, so an oversized page must fail first.
-fn check_element_budget(
-	document: &dom_smoothie::dom_query::Document,
-	limit: usize,
-) -> Result<(), Error> {
-	if limit == 0 {
-		return Ok(());
-	}
-	let elements = document
-		.root()
-		.descendants_it()
-		.filter(|node| node.is_element())
-		.count();
-	if elements > limit {
-		return Err(Error::TooManyElements { elements, limit });
-	}
-	Ok(())
-}
-
-/// Removes attributes from the input that would otherwise be trusted as
-/// internal markers read back after extraction.
-fn clear_internal_attributes(document: &dom_smoothie::dom_query::Document) {
-	for name in [
-		"data-mv-title",
-		"data-mv-align",
-		"data-mv-checked",
-		"data-mv-math",
-		"data-mv-display",
-		"data-mv-latex",
-		"data-mv-language",
-	] {
-		let selector = format!("*[{name}]");
-		document.select(&selector).remove_attr(name);
-	}
-}
-
 /// Marks every top-level heading as an article title candidate.
 ///
 /// Readability may rename or nest the title heading it keeps, so lowering
@@ -273,123 +223,42 @@ fn mark_title_headings(document: &dom_smoothie::dom_query::Document) {
 	}
 }
 
-/// Keeps a cell's alignment under an attribute Readability preserves.
-fn preserve_cell_align(
-	node: &dom_smoothie::dom_query::NodeRef<'_>,
-	name: &str,
-) {
-	if (name == "td" || name == "th")
-		&& let Some(align) = node.attr("align")
-	{
-		node.set_attr("data-mv-align", &align);
+impl Profile {
+	fn limits(&self) -> markview_html::Limits {
+		markview_html::Limits {
+			max_input_bytes: self.max_input_bytes,
+			max_elements: self.max_elements,
+			max_dom_nodes: self.max_dom_nodes,
+			max_semantic_depth: self.max_semantic_depth,
+			max_text_bytes: self.max_text_bytes,
+			max_table_rows: self.max_table_rows,
+			max_table_columns: self.max_table_columns,
+			max_table_cells: self.max_table_cells,
+			max_blocks: self.max_blocks,
+		}
 	}
 }
-
-/// Keeps the checklist state of a checkbox's owning list item.
-///
-/// Readability removes `input` elements, so the lowering cannot read the
-/// checkbox afterwards. One walk over the checkboxes marks every owning item,
-/// so nested lists cost their depth instead of a scan per list item.
-fn preserve_checkbox(checkbox: &dom_smoothie::dom_query::NodeRef<'_>) {
-	if !checkbox
-		.attr("type")
-		.is_some_and(|kind| kind.eq_ignore_ascii_case("checkbox"))
-	{
-		return;
-	}
-	let owner = checkbox.ancestors_it(None).find(|ancestor| {
-		ancestor
-			.node_name()
-			.is_some_and(|name| name.eq_ignore_ascii_case("li"))
-	});
-	let Some(owner) = owner else {
-		return;
-	};
-	// The first checkbox of an item is the one the reader sees.
-	if owner.attr("data-mv-checked").is_some() {
-		return;
-	}
-	let checked = if checkbox.attr("checked").is_some() {
-		"1"
-	} else {
-		"0"
-	};
-	owner.set_attr("data-mv-checked", checked);
-}
-
-/// Copies class-driven meaning that Readability otherwise drops.
-fn preserve_classes(
-	node: &dom_smoothie::dom_query::NodeRef<'_>,
-	name: &str,
-	classes: &str,
-) {
-	let math = classes.split_whitespace().any(|class| class == "math");
-	if math {
-		node.set_attr("data-mv-math", "1");
-	}
-	if math
-		&& classes
-			.split_whitespace()
-			.any(|class| class == "display" || class == "block")
-	{
-		node.set_attr("data-mv-display", "1");
-	}
-	// Readability rewrites bare `div`s into paragraphs and drops their
-	// attributes, so keep block formulas in a preserved container until
-	// lowering.
-	if math && name == "div" {
-		node.rename("pre");
-	}
-}
-
-/// Copies semantic information into attributes Readability keeps.
-fn preserve_semantics(document: &dom_smoothie::dom_query::Document) {
-	// Preserve code line breaks before Readability rewrites consecutive `br`s.
-	for br in document.select("pre br").nodes() {
-		br.replace_with(&document.tree.new_text("\n"));
-	}
-	for node in document.root().descendants() {
-		if !node.is_element() {
-			continue;
-		}
-		let name = node
-			.node_name()
-			.map(|name| name.to_ascii_lowercase())
-			.unwrap_or_default();
-		if let Some(classes) = node.attr("class") {
-			preserve_classes(&node, &name, &classes);
-		}
-		preserve_cell_align(&node, &name);
-		if name == "input" {
-			preserve_checkbox(&node);
-		}
-		if name == "math" {
-			let latex = node.descendants().into_iter().find(|child| {
-				child.is_element()
-					&& child.node_name().is_some_and(|name| {
-						name.eq_ignore_ascii_case("annotation")
-					})
-					&& child.attr("encoding").is_some_and(|encoding| {
-						encoding
-							.to_ascii_lowercase()
-							.contains("application/x-tex")
-					})
-			});
-			if let Some(latex) = latex {
-				node.set_attr("data-mv-latex", &latex.text());
+impl From<markview_html::Error> for Error {
+	fn from(value: markview_html::Error) -> Self {
+		use markview_html::Error as Html;
+		match value {
+			Html::InputTooLarge { bytes, limit } => {
+				Self::InputTooLarge { bytes, limit }
 			}
-		}
-		if name == "script"
-			&& let Some(kind) = node.attr("type")
-			&& kind.to_ascii_lowercase().starts_with("math/tex")
-		{
-			let latex = node.text().to_string();
-			node.rename("span");
-			node.set_attr("data-mv-math", "1");
-			node.set_attr("data-mv-latex", &latex);
-			if kind.to_ascii_lowercase().contains("mode=display") {
-				node.set_attr("data-mv-display", "1");
+			Html::TooManyElements { elements, limit } => {
+				Self::TooManyElements { elements, limit }
 			}
+			Html::TooManyDomNodes { nodes, limit } => {
+				Self::TooManyDomNodes { nodes, limit }
+			}
+			Html::TooManyBlocks { blocks, limit } => {
+				Self::TooManyBlocks { blocks, limit }
+			}
+			Html::TooManyText { bytes, limit } => {
+				Self::TooManyText { bytes, limit }
+			}
+			Html::TableTooLarge => Self::TableTooLarge,
+			Html::DepthExceeded => Self::DepthExceeded,
 		}
 	}
 }

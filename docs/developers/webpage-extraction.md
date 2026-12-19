@@ -1,9 +1,26 @@
 # Web page extraction
 
 `markview-webpage` converts an HTTP response into the same semantic document
-used by the Markdown reader. It owns the DOM traversal, article metadata and
-extraction limits; it does not depend on CommonMark, layout, the application,
-`reqwest` or `tokio`.
+used by the Markdown reader. It owns article selection, metadata, URL resolution and extraction
+policy. The shared `markview-html` crate prepares the DOM and converts its
+elements to semantic blocks.
+
+## Markdown fragments and web articles
+
+Both front ends use the same HTML5 tree builder and semantic conversion.
+Web pages pass through Readability between DOM preparation and conversion.
+Markdown passes each raw HTML block to `parse_fragment` in a body context.
+A fragment can emit multiple blocks. It carries no artificial title, source
+line or base URL. An over-budget fragment falls back to visible HTML source
+without discarding its neighbors.
+
+The host allocates blocks and links in the enclosing document. Markdown
+maps DOM fields to their enclosing source fragment with approximate coverage.
+It retains original byte offsets for inline tags and disclosure boundaries.
+Inline HTML interleaved with Markdown uses the HTML5 tokenizer and a stack
+of style scopes. Comrak still parses the Markdown between those tags.
+Blank lines retain their CommonMark meaning. The Markdown container stack
+handles disclosures and grouping elements that span multiple blocks.
 
 ## Entry points
 
@@ -30,7 +47,8 @@ Change the profile, its tests and the fixture expectations together.
 The exact limits and preserved classes live in `PROFILE_V1` in
 [the extraction entry point](../../crates/markview-webpage/src/lib.rs).
 The profile bounds input, DOM growth, semantic depth, text, blocks and table
-occupancy. Tests must check failures before excessive allocation. Changing a
+occupancy. The shared default limits recursive DOM conversion to 128 levels
+to leave stack space for nested lists and tables. Tests must check failures before excessive allocation. Changing a
 limit or preservation rule requires updating fixtures and the front-end version
 when persisted semantics change.
 
@@ -39,7 +57,8 @@ when persisted semantics change.
 Language declarations are resolved before Readability removes containers. The
 nearest declaration wins; `code` overrides `pre`, which overrides its ancestors.
 On the same element, `nohighlight`/`no-highlight` wins, followed by
-`data-language`, `data-lang`, and language classes. Empty declarations are ignored.
+`data-language`, `data-lang`, and language classes. Empty declarations and hints
+longer than 128 bytes are ignored to bound inherited metadata.
 
 Representative source formats covered by extraction tests:
 
@@ -117,9 +136,8 @@ Tables build an occupancy grid: `thead`/`tbody`/`tfoot` become row groups, and
 every body, then the foot, which is the order HTML renders them in. `rowspan=0`
 means the remaining rows of the current group. Invalid spans become one, spans
 are clipped to the group and column count, and exceeding any table budget
-returns a clear error rather than allocating an unbounded grid. A cell whose
-declared span collides with an earlier cell is placed as a plain cell in the
-next free slot instead of being dropped. A cell's `align` becomes its own
+returns a clear error rather than allocating an unbounded grid. A cell that collides with an earlier span starts at the next free slot.
+Its span is clipped to the available rectangle. A cell's `align` becomes its own
 alignment and, when every cell of a column agrees, the column's alignment too.
 
 ## Empty bodies
