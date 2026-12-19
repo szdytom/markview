@@ -606,6 +606,10 @@ impl LayoutSnapshot {
 				&& top < current - PAGE_EPSILON
 		};
 		let raw = full[1].bottom - viewport;
+		// Preserve the leading margin when both context lines fit on page one.
+		if raw <= PAGE_EPSILON {
+			return Some(0.0);
+		}
 		let index = lines.partition_point(|line| line.top < raw - PAGE_EPSILON);
 		if let Some(line) = lines.get(index)
 			&& valid(line.top)

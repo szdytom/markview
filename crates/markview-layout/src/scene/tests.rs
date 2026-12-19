@@ -362,6 +362,23 @@ fn page_scroll_keeps_two_lines_and_reverses_on_interior_pages() {
 }
 
 #[test]
+fn page_up_restores_the_space_above_the_first_heading() {
+	let source = format!("# Heading\n\n{}", "Body line.\n\n".repeat(80));
+	let snapshot = crate::layout::LayoutEngine::new().layout(
+		&markview_commonmark::parse(source),
+		&crate::layout::LayoutOptions {
+			width: 360.,
+			..Default::default()
+		},
+	);
+	for viewport in [400., 688., 768.] {
+		let next = snapshot.page_scroll_offset(0., viewport, true);
+		assert!(next >= viewport * 0.5);
+		assert_eq!(snapshot.page_scroll_offset(next, viewport, false), 0.);
+	}
+}
+
+#[test]
 fn page_scroll_falls_back_when_lines_are_taller_than_the_viewport() {
 	let snapshot = crate::layout::LayoutEngine::new().layout(
 		&markview_commonmark::parse("First.  \nSecond.  \nThird."),
