@@ -344,19 +344,3 @@ impl std::ops::DerefMut for RunStyle {
 		&mut self.visual
 	}
 }
-
-/// Source coordinates belong to the CommonMark producer.
-pub(crate) fn source_occurrence(
-	offset: usize,
-) -> markview_document::LinkOccurrenceId {
-	markview_document::LinkOccurrenceId::new(
-		u32::try_from(offset.checked_add(1).unwrap()).unwrap(),
-	)
-	.unwrap()
-}
-pub(crate) fn source_link(
-	url: impl Into<std::sync::Arc<str>>,
-	offset: usize,
-) -> Link {
-	Link::new(url, source_occurrence(offset))
-}

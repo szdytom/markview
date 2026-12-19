@@ -18,10 +18,6 @@ pub trait Host {
 	}
 	fn block(&mut self, anchors: Vec<String>, kind: BlockKind) -> Block;
 	fn link(&mut self, url: Arc<str>) -> Link;
-	/// Assign one link to a source token, when the front end has token ids.
-	fn link_at(&mut self, url: Arc<str>, _origin: usize) -> Link {
-		self.link(url)
-	}
 }
 
 pub struct Output {
@@ -112,19 +108,18 @@ impl<'a> Lower<'a, '_> {
 					}
 				}
 			}
-			// Assign Markdown source occurrences before reordering table groups.
+			// Reconstructed copies of a single HTML tag share the same link.
 			if self.context.is_fragment()
 				&& is_name(&node, "a")
 				&& let Some(url) =
 					node.attr("href").and_then(|href| self.link_url(&href))
 			{
 				let link = if let Some(origin) = node.attr(crate::tag::ORIGIN) {
-					let ordinal = origin.parse::<usize>().ok();
 					let origin = origin.to_string();
 					node.remove_attr(crate::tag::ORIGIN);
 					origins
 						.entry(origin)
-						.or_insert_with(|| self.link_at(url, ordinal))
+						.or_insert_with(|| self.link(url))
 						.clone()
 				} else {
 					self.link(url)
@@ -520,10 +515,6 @@ impl<'a> Lower<'a, '_> {
 
 	// HTML5 can reconstruct the same formatting element many times.
 	fn link(&mut self, url: String) -> Link {
-		self.link_at(url, None)
-	}
-
-	fn link_at(&mut self, url: String, origin: Option<usize>) -> Link {
 		let address = if let Some(address) = self.addresses.get(url.as_str()) {
 			address.clone()
 		} else {
@@ -531,10 +522,7 @@ impl<'a> Lower<'a, '_> {
 			self.addresses.insert(address.clone());
 			address
 		};
-		match origin {
-			Some(origin) => self.host.link_at(address, origin),
-			None => self.host.link(address),
-		}
+		self.host.link(address)
 	}
 
 	fn is_block(&self, node: &NodeRef<'_>, name: &str) -> bool {

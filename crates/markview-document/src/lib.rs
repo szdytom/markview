@@ -651,6 +651,16 @@ pub struct Document {
 }
 
 impl Document {
+	/// Largest block identity in the tree, including nested blocks.
+	pub fn max_block_id(&self) -> Option<BlockId> {
+		self.index.paths.keys().copied().max()
+	}
+
+	/// Links and footnote references share one document-local identity space.
+	pub fn max_link_occurrence(&self) -> Option<LinkOccurrenceId> {
+		self.index.max_occurrence
+	}
+
 	pub fn has_note_embeds(&self) -> bool {
 		self.index.has_embeds
 	}

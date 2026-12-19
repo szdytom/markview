@@ -52,7 +52,7 @@ fn invoice_fragment_keeps_all_rows_without_article_extraction() {
 }
 
 #[test]
-fn fragments_share_block_ids_anchors_and_link_locations_with_markdown() {
+fn fragments_share_block_ids_anchors_and_link_identities_with_markdown() {
 	let src = "# A\n\n> <h2 id='custom'>A</h2><p><a name='old' href='./x'>One</a></p>\n> <table><caption>Caption</caption><tr><td><p><a href='./x'>Two</a></p><ul><li>Item</li></ul></td></tr></table>\n> <dl><dt>Term</dt><dd>Definition</dd></dl><figure><img src='local.png'><figcaption>Caption</figcaption></figure>\n\n# A";
 	let doc = parse(src);
 	assert_eq!(doc.map.validate(src, &doc.document), Ok(()));
@@ -69,17 +69,13 @@ fn fragments_share_block_ids_anchors_and_link_locations_with_markdown() {
 			assert!(src.get(doc.block_source(block).unwrap()).is_some());
 			if let BlockKind::Paragraph(rich) = block.kind() {
 				for link in rich.iter().filter_map(|i| i.link.as_ref()) {
-					links.push(link.occurrence().get() as usize - 1);
+					links.push(link.occurrence());
 				}
 			}
 		});
 	}
-	assert_eq!(
-		links,
-		src.match_indices("<a ")
-			.map(|(at, _)| at)
-			.collect::<Vec<_>>()
-	);
+	assert_eq!(links.len(), 2);
+	assert_ne!(links[0], links[1]);
 	assert_eq!(images[0].address(), "local.png");
 	let BlockKind::Quote { blocks, .. } = doc.blocks()[1].kind() else {
 		panic!()
@@ -307,7 +303,7 @@ fn reordered_table_links_keep_source_occurrences() {
 	let BlockKind::Table(table) = doc.blocks()[0].kind() else {
 		panic!()
 	};
-	let (labels, offsets): (Vec<_>, Vec<_>) = table
+	let (labels, ids): (Vec<_>, Vec<_>) = table
 		.cell_blocks()
 		.map(|b| {
 			let BlockKind::Paragraph(rich) = b.kind() else {
@@ -315,15 +311,12 @@ fn reordered_table_links_keep_source_occurrences() {
 			};
 			(
 				plain_text(rich),
-				rich[0].link.as_ref().unwrap().occurrence().get() as usize - 1,
+				rich[0].link.as_ref().unwrap().occurrence(),
 			)
 		})
 		.unzip();
 	assert_eq!(labels, ["Body", "Foot"]);
-	assert_eq!(
-		offsets,
-		[src.rfind("<a ").unwrap(), src.find("<a ").unwrap()]
-	);
+	assert_ne!(ids[0], ids[1]);
 }
 
 #[test]
@@ -425,10 +418,8 @@ fn opaque_links_do_not_take_the_next_visible_occurrence() {
 		.unwrap();
 	assert!(svg.contains("<a href="), "{svg}");
 	assert!(matches!(&text[1].kind, InlineKind::Text(t) if t=="Visible"));
-	assert_eq!(
-		text[1].link.as_ref().unwrap().occurrence().get() as usize - 1,
-		src.rfind("<a ").unwrap()
-	);
+	assert!(text[0].link.is_none());
+	assert_eq!(text[1].link_url(), Some("x"));
 }
 #[test]
 fn deep_suffix_does_not_discard_a_disclosure_close() {
@@ -811,24 +802,20 @@ fn reconstructed_links_keep_one_occurrence_per_source_tag() {
 	let BlockKind::Table(table) = doc.blocks()[0].kind() else {
 		panic!()
 	};
-	let (words, positions): (Vec<_>, Vec<_>) = table
+	let (words, ids): (Vec<_>, Vec<_>) = table
 		.cell_blocks()
 		.map(|b| {
 			let BlockKind::Paragraph(t) = b.kind() else {
 				panic!()
 			};
-			(
-				plain_text(t),
-				t[0].link.as_ref().unwrap().occurrence().get() as usize - 1,
-			)
+			(plain_text(t), t[0].link.as_ref().unwrap().occurrence())
 		})
 		.unzip();
 	assert_eq!(words, ["X", "Y", "Z", "Later", "Last"]);
-	let offsets: Vec<_> = src.match_indices("<a ").map(|(at, _)| at).collect();
-	assert_eq!(
-		positions,
-		[offsets[0], offsets[0], offsets[0], offsets[1], offsets[2]]
-	);
+	assert_eq!(ids[..3], [ids[0]; 3]);
+	assert_ne!(ids[0], ids[3]);
+	assert_ne!(ids[0], ids[4]);
+	assert_ne!(ids[3], ids[4]);
 }
 
 #[test]
@@ -975,33 +962,13 @@ fn summary_separates_multiple_blocks() {
 #[test]
 fn template_links_do_not_consume_visible_occurrences() {
 	let src = "<p><template><a href='x'>Ghost</a></template><a href='x'>Visible</a></p>";
-	let doc = parse(src);
-	let BlockKind::Paragraph(rich) = doc.blocks()[0].kind() else {
-		panic!("missing paragraph")
-	};
-	let visible = rich
-		.iter()
-		.find(|i| matches!(&i.kind, InlineKind::Text(t) if t == "Visible"))
-		.expect("visible link text");
-	assert_eq!(visible.link_url(), Some("x"));
-	let offset = visible.link.as_ref().unwrap().occurrence().get() as usize - 1;
-	assert_eq!(offset, src.rfind("<a ").unwrap(), "{src}");
+	assert_distinct_links(src, &[("Visible", "x")]);
 }
 
 #[test]
-fn cdata_bogus_comment_links_keep_their_offset() {
+fn cdata_bogus_comment_keeps_visible_link() {
 	let src = "<p>before<![CDATA[ <x> <a href='x'>One</a> ]]>after</p>";
-	let doc = parse(src);
-	let BlockKind::Paragraph(rich) = doc.blocks()[0].kind() else {
-		panic!("missing paragraph")
-	};
-	let link = rich
-		.iter()
-		.find(|i| matches!(&i.kind, InlineKind::Text(t) if t == "One"))
-		.expect("rendered link text");
-	assert_eq!(link.link_url(), Some("x"));
-	let offset = link.link.as_ref().unwrap().occurrence().get() as usize - 1;
-	assert_eq!(offset, src.find("<a href").unwrap(), "{src}");
+	assert_distinct_links(src, &[("One", "x")]);
 }
 
 #[test]
@@ -1027,31 +994,7 @@ fn hidden_summary_drops_text_and_anchor() {
 #[test]
 fn foster_parented_links_keep_their_own_occurrences() {
 	let src = "<table><tr><td><a href='x'>Cell</a></td></tr><a href='x'>Moved</a><tr><td>Second</td></tr></table>";
-	let doc = parse(src);
-	let mut found = std::collections::HashMap::new();
-	for root in doc.blocks() {
-		visit_blocks(root, &mut |b| {
-			if let BlockKind::Paragraph(rich) = b.kind() {
-				for inline in rich {
-					if let InlineKind::Text(t) = &inline.kind
-						&& matches!(t.as_str(), "Cell" | "Moved")
-					{
-						let link = inline.link.as_ref().expect("linked text");
-						found.insert(
-							t.clone(),
-							link.occurrence().get() as usize - 1,
-						);
-					}
-				}
-			}
-		});
-	}
-	let cell = src.find("Cell").unwrap();
-	let cell_offset = src[..cell].rfind("<a ").unwrap();
-	let moved = src.find("Moved").unwrap();
-	let moved_offset = src[..moved].rfind("<a ").unwrap();
-	assert_eq!(found.get("Cell"), Some(&cell_offset), "{src}");
-	assert_eq!(found.get("Moved"), Some(&moved_offset), "{src}");
+	assert_distinct_links(src, &[("Moved", "x"), ("Cell", "x")]);
 }
 
 #[test]
@@ -1104,35 +1047,10 @@ fn link_origins_match_tricky_html_tokens() {
 		"<p><!--><a href='x'>One</a></p>",
 		"<p><!-- x --!><a href='x'>One</a></p>",
 	] {
-		let doc = parse(src);
-		let mut links = Vec::new();
-		for root in doc.blocks() {
-			visit_blocks(root, &mut |b| {
-				if let BlockKind::Paragraph(rich) = b.kind() {
-					for inline in rich {
-						if let (InlineKind::Text(t), Some(link)) =
-							(&inline.kind, &inline.link)
-							&& matches!(t.as_str(), "One" | "Two")
-						{
-							let offset = src[..src.find(t.as_str()).unwrap()]
-								.rfind("<a ")
-								.unwrap();
-							links.push((
-								t.clone(),
-								link.occurrence().get() as usize - 1,
-								offset,
-							));
-						}
-					}
-				}
-			});
-		}
-		assert!(!links.is_empty(), "{src}");
-		for (text, got, expected) in &links {
-			assert_eq!(got, expected, "{src}: {text} -> {got}");
-		}
-		if links.len() == 2 {
-			assert_ne!(links[0].1, links[1].1, "{src}: {links:?}");
+		if src.contains("Two") {
+			assert_distinct_links(src, &[("One", "x"), ("Two", "y")]);
+		} else {
+			assert_distinct_links(src, &[("One", "x")]);
 		}
 	}
 }
@@ -1307,24 +1225,9 @@ fn dom_summary_separates_multiple_blocks() {
 }
 
 #[test]
-fn unquoted_attribute_quote_keeps_link_offset() {
+fn unquoted_attribute_quote_keeps_visible_link() {
 	let src = "<p>Lead <a href='x' title=it's>One</a></p>";
-	let doc = parse(src);
-	let BlockKind::Paragraph(rich) = doc.blocks()[0].kind() else {
-		panic!("missing paragraph")
-	};
-	let link = rich
-		.iter()
-		.find(|i| {
-			matches!(&i.kind, InlineKind::Text(t) if t.contains("One"))
-				&& i.link.is_some()
-		})
-		.expect("linked One");
-	assert_eq!(
-		link.link.as_ref().unwrap().occurrence().get() as usize - 1,
-		src.find("<a ").unwrap(),
-		"{src}"
-	);
+	assert_distinct_links(src, &[("One", "x")]);
 }
 
 #[test]
@@ -1415,43 +1318,7 @@ fn skipped_inline_id_does_not_shadow_visible_legacy_anchor() {
 #[test]
 fn double_escaped_script_does_not_shift_link_origins() {
 	let src = "<div><script><!--<script></script><a href='x'>fake</a></script><a href='x'>Visible</a><a href='y'>Two</a></div>";
-	let doc = parse(src);
-	let mut found = Vec::new();
-	for root in doc.blocks() {
-		visit_blocks(root, &mut |b| {
-			if let BlockKind::Paragraph(rich) = b.kind() {
-				for inline in rich {
-					if let InlineKind::Text(t) = &inline.kind
-						&& matches!(t.as_str(), "Visible" | "Two")
-					{
-						let offset = inline
-							.link
-							.as_ref()
-							.expect("linked visible text")
-							.occurrence()
-							.get()
-							as usize
-							- 1;
-						found.push((t.clone(), offset));
-					}
-				}
-			}
-		});
-	}
-	assert_eq!(
-		found,
-		vec![
-			(
-				"Visible".to_string(),
-				src[..src.find("Visible").unwrap()].rfind("<a ").unwrap()
-			),
-			(
-				"Two".to_string(),
-				src[..src.find("Two").unwrap()].rfind("<a ").unwrap()
-			),
-		],
-		"{src}"
-	);
+	assert_distinct_links(src, &[("Visible", "x"), ("Two", "y")]);
 }
 
 #[test]
@@ -1785,36 +1652,7 @@ fn hidden_checkbox_does_not_set_task_state() {
 fn foreign_breakout_links_keep_their_own_occurrences() {
 	let src =
 		"<div><svg><p><a href='x'>One</a></p></svg><a href='y'>Two</a></div>";
-	let doc = parse(src);
-	let mut found = Vec::new();
-	for root in doc.blocks() {
-		visit_blocks(root, &mut |b| {
-			if let BlockKind::Paragraph(rich) = b.kind() {
-				for inline in rich {
-					if let InlineKind::Text(t) = &inline.kind
-						&& matches!(t.as_str(), "One" | "Two")
-						&& let Some(link) = &inline.link
-					{
-						found.push((
-							t.clone(),
-							link.as_str().to_owned(),
-							link.occurrence().get() as usize - 1,
-						));
-					}
-				}
-			}
-		});
-	}
-	let one = src[..src.find("One").unwrap()].rfind("<a ").unwrap();
-	let two = src[..src.find("Two").unwrap()].rfind("<a ").unwrap();
-	assert_eq!(
-		found,
-		vec![
-			("One".to_string(), "x".to_string(), one),
-			("Two".to_string(), "y".to_string(), two),
-		],
-		"{src}"
-	);
+	assert_distinct_links(src, &[("One", "x"), ("Two", "y")]);
 }
 
 #[test]
@@ -1868,36 +1706,7 @@ fn font_and_closing_foreign_breakouts_keep_link_occurrences() {
 		"<div><svg><font color=red><a href='x'>One</a></svg><a href='y'>Two</a></div>",
 		"<div><svg></p><a href='x'>One</a></svg><a href='y'>Two</a></div>",
 	] {
-		let doc = parse(src);
-		let mut found = Vec::new();
-		for root in doc.blocks() {
-			visit_blocks(root, &mut |b| {
-				if let BlockKind::Paragraph(rich) = b.kind() {
-					for inline in rich {
-						if let InlineKind::Text(t) = &inline.kind
-							&& matches!(t.as_str(), "One" | "Two")
-							&& let Some(link) = &inline.link
-						{
-							found.push((
-								t.clone(),
-								link.as_str().to_owned(),
-								link.occurrence().get() as usize - 1,
-							));
-						}
-					}
-				}
-			});
-		}
-		let one = src[..src.find("One").unwrap()].rfind("<a ").unwrap();
-		let two = src[..src.find("Two").unwrap()].rfind("<a ").unwrap();
-		assert_eq!(
-			found,
-			vec![
-				("One".to_string(), "x".to_string(), one),
-				("Two".to_string(), "y".to_string(), two),
-			],
-			"{src}"
-		);
+		assert_distinct_links(src, &[("One", "x"), ("Two", "y")]);
 	}
 }
 
@@ -1941,53 +1750,13 @@ fn stray_paragraph_close_does_not_emit_html_source() {
 #[test]
 fn non_a_tag_prefix_does_not_shift_link_occurrence() {
 	let src = "<div><a.b>x</a.b><a href='y'>V</a></div>";
-	let doc = parse(src);
-	let mut found = None;
-	for root in doc.blocks() {
-		visit_blocks(root, &mut |b| {
-			if let BlockKind::Paragraph(rich) = b.kind() {
-				for inline in rich {
-					if let InlineKind::Text(t) = &inline.kind
-						&& t == "V"
-						&& let Some(link) = &inline.link
-					{
-						found = Some((
-							link.as_str().to_owned(),
-							link.occurrence().get() as usize - 1,
-						));
-					}
-				}
-			}
-		});
-	}
-	let expected = src.find("<a href='y'>").unwrap();
-	assert_eq!(found, Some(("y".to_string(), expected)), "{src}");
+	assert_distinct_links(src, &[("V", "y")]);
 }
 
 #[test]
 fn foreign_cdata_does_not_shift_link_occurrence() {
 	let src = "<div><svg><![CDATA[ x > </svg> <a href='fake'>F</a> ]]></svg><a href='real'>V</a></div>";
-	let doc = parse(src);
-	let mut found = None;
-	for root in doc.blocks() {
-		visit_blocks(root, &mut |b| {
-			if let BlockKind::Paragraph(rich) = b.kind() {
-				for inline in rich {
-					if let InlineKind::Text(t) = &inline.kind
-						&& t == "V"
-						&& let Some(link) = &inline.link
-					{
-						found = Some((
-							link.as_str().to_owned(),
-							link.occurrence().get() as usize - 1,
-						));
-					}
-				}
-			}
-		});
-	}
-	let expected = src.find("<a href='real'>").unwrap();
-	assert_eq!(found, Some(("real".to_string(), expected)), "{src}");
+	assert_distinct_links(src, &[("V", "real")]);
 }
 
 #[test]
@@ -2059,36 +1828,7 @@ fn script_id_does_not_shadow_visible_legacy_anchor() {
 #[test]
 fn nested_foreign_close_keeps_later_link_occurrences() {
 	let src = "<p><svg><math></svg><a href='x'>One</a><a href='y'>Two</a></p>";
-	let doc = parse(src);
-	let mut found = Vec::new();
-	for root in doc.blocks() {
-		visit_blocks(root, &mut |b| {
-			if let BlockKind::Paragraph(rich) = b.kind() {
-				for inline in rich {
-					if let InlineKind::Text(t) = &inline.kind
-						&& matches!(t.as_str(), "One" | "Two")
-						&& let Some(link) = &inline.link
-					{
-						found.push((
-							t.clone(),
-							link.as_str().to_owned(),
-							link.occurrence().get() as usize - 1,
-						));
-					}
-				}
-			}
-		});
-	}
-	let one = src[..src.find("One").unwrap()].rfind("<a ").unwrap();
-	let two = src[..src.find("Two").unwrap()].rfind("<a ").unwrap();
-	assert_eq!(
-		found,
-		vec![
-			("One".to_string(), "x".to_string(), one),
-			("Two".to_string(), "y".to_string(), two),
-		],
-		"{src}"
-	);
+	assert_distinct_links(src, &[("One", "x"), ("Two", "y")]);
 }
 
 #[test]
@@ -2106,25 +1846,43 @@ fn math_fallback_hides_aria_hidden_text() {
 #[test]
 fn foreign_bogus_declaration_keeps_later_link_occurrence() {
 	let src = "<p><svg><?x></svg><a href='x'>One</a></p>";
+	assert_distinct_links(src, &[("One", "x")]);
+}
+
+#[test]
+fn links_after_embedded_html_in_svg_stay_independent() {
+	for target in ["x", "y"] {
+		let src = format!(
+			"<div><svg><foreignObject><section><a href='k'>K</a><a href='m'>M</a></section></foreignObject></svg><a href='x'>One</a><a href='{target}'>Two</a></div>"
+		);
+		assert_distinct_links(&src, &[("One", "x"), ("Two", target)]);
+	}
+}
+
+fn assert_distinct_links(src: &str, expected: &[(&str, &str)]) {
 	let doc = parse(src);
-	let mut found = None;
+	let mut ids = std::collections::HashSet::new();
+	let mut expected_links = expected.iter();
 	for root in doc.blocks() {
-		visit_blocks(root, &mut |b| {
-			if let BlockKind::Paragraph(rich) = b.kind() {
+		visit_blocks(root, &mut |block| {
+			if let BlockKind::Paragraph(rich) = block.kind() {
 				for inline in rich {
-					if let InlineKind::Text(t) = &inline.kind
-						&& t == "One"
-						&& let Some(link) = &inline.link
+					if let (InlineKind::Text(t), Some(link)) =
+						(&inline.kind, &inline.link)
 					{
-						found = Some((
-							link.as_str().to_owned(),
-							link.occurrence().get() as usize - 1,
-						));
+						assert!(
+							ids.insert(link.occurrence()),
+							"repeated link ID in {src}"
+						);
+						assert_eq!(
+							expected_links.next(),
+							Some(&(t.as_str(), link.as_str())),
+							"{src}"
+						);
 					}
 				}
 			}
 		});
 	}
-	let expected = src.find("<a href='x'>").unwrap();
-	assert_eq!(found, Some(("x".to_string(), expected)), "{src}");
+	assert_eq!(expected_links.len(), 0, "{src}");
 }

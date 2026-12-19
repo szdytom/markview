@@ -82,43 +82,29 @@ fn svg_elements_are_atomic_images_with_original_source_ranges() {
 }
 
 #[test]
-fn svg_snippets_translate_link_origins_to_document_offsets() {
+fn svg_snippets_preserve_distinct_links_and_source_ranges() {
 	let source =
 		"> [one](target)\n> <svg>\n> <rect/>\n> </svg>\n> [two](target)\n";
 	let doc = parse(source);
-	let mut origins = Vec::new();
-	fn visit(
-		blocks: &[markview_document::Block],
-		out: &mut Vec<markview_document::LinkOccurrenceId>,
-	) {
-		for block in blocks {
-			match &block.kind() {
-				BlockKind::Paragraph(rich) => {
-					out.extend(
-						rich.iter()
-							.filter_map(|inline| inline.link.as_ref())
-							.map(|link| link.occurrence()),
-					);
-				}
-				BlockKind::Quote { blocks, .. } => visit(blocks, out),
-				BlockKind::List { items, .. } => {
-					for item in items {
-						visit(&item.blocks, out);
+	let mut ids = Vec::new();
+	for root in doc.blocks() {
+		markview_document::visit_blocks(root, &mut |block| {
+			if let BlockKind::Paragraph(rich) = block.kind() {
+				for inline in rich {
+					if let Some(link) = &inline.link {
+						ids.push(link.occurrence());
+						let range = doc.inline_source(block, inline).unwrap();
+						let label = markview_document::plain_text(
+							std::slice::from_ref(inline),
+						);
+						assert!(source[range].contains(&label));
 					}
 				}
-				_ => {}
 			}
-		}
+		});
 	}
-	visit(doc.blocks(), &mut origins);
-	assert_eq!(origins.len(), 2);
-	// Each occurrence keeps the original byte offset of the link it belongs
-	// to, so two links to the same target stay distinguishable.
-	for (occurrence, marker) in origins.iter().zip(["[one]", "[two]"]) {
-		let offset = source.find(marker).expect("a link marker") as u32;
-		assert_eq!(occurrence.get(), offset + 1, "{marker}");
-	}
-	assert_ne!(origins[0], origins[1]);
+	assert_eq!(ids.len(), 2);
+	assert_ne!(ids[0], ids[1]);
 }
 
 #[test]

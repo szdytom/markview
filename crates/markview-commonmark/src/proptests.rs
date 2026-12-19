@@ -63,6 +63,20 @@ fn origins(
 	origins
 }
 
+/// Renumber across the whole document so links spanning blocks stay shared.
+fn normalized_origins(blocks: &[Block]) -> Vec<(Option<usize>, Option<usize>)> {
+	let mut ids = std::collections::HashMap::new();
+	let mut ordinal = |id| {
+		let next = ids.len();
+		*ids.entry(id).or_insert(next)
+	};
+	blocks
+		.iter()
+		.flat_map(origins)
+		.map(|(link, note)| (link.map(&mut ordinal), note.map(&mut ordinal)))
+		.collect()
+}
+
 fn mapping(
 	entry: Option<&BlockSource>,
 ) -> Option<(
@@ -82,8 +96,11 @@ fn same_prefix(actual: &MarkdownParse, full: &MarkdownParse) -> TestCaseResult {
 		actual.map.validate(&actual.source, &actual.document),
 		Ok(())
 	);
+	prop_assert_eq!(
+		normalized_origins(actual.blocks()),
+		normalized_origins(expected)
+	);
 	for (a, b) in actual.blocks().iter().zip(expected) {
-		prop_assert_eq!(origins(a), origins(b));
 		let mut left = Vec::new();
 		let mut right = Vec::new();
 		visit_blocks(a, &mut |block| left.push(block.id()));
@@ -228,7 +245,10 @@ proptest! {
 			prop_assert_ne!(next.revision(), previous.revision());
 			if previous.source != source {
 				for i in 0..sections.len() {
-					if i != index { prop_assert_eq!(next.blocks()[i].id(), previous.blocks()[i].id()); }
+					if i != index {
+						prop_assert_eq!(next.blocks()[i].id(), previous.blocks()[i].id());
+						prop_assert_eq!(origins(&next.blocks()[i]), origins(&previous.blocks()[i]));
+					}
 				}
 			}
 			previous = next;

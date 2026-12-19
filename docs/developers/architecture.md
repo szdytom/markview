@@ -96,7 +96,11 @@ A semantic position identifies a document revision, block, field and text
 boundary. Generated reading text may require a projection into that field.
 Positions resolve against the current snapshot; rebasing across a source change
 is explicit and can fail when the selected text changed. Link occurrences remain
-distinct even when they point to the same address.
+distinct even when they point to the same address. Markdown links, HTML links
+and footnote references share a document-local ID allocator. An incremental
+parse keeps IDs in reused blocks and allocates new ones above the previous
+maximum. Only the source map moves when an edit shifts a reused block.
+HTML5 may rebuild several nodes from one link token. Those nodes share an ID.
 
 `LayoutSnapshot` is immutable and carries both drawing geometry and logical
 reading text. Selection, copy, search and painting must agree on that text.

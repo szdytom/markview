@@ -33,7 +33,7 @@ pub(crate) fn opaque_end(
 	name: &str,
 ) -> Option<usize> {
 	if RAW_ELEMENTS.contains(&name) {
-		return Some(raw_end(source, start, name));
+		return Some(html::raw_element_end(source, start, name));
 	}
 	if OPAQUE_ELEMENTS.contains(&name) {
 		return Some(
@@ -41,28 +41,6 @@ pub(crate) fn opaque_end(
 		);
 	}
 	None
-}
-
-/// The offset just past the first `</name>` at or after `start`, or the end
-/// of `source` when the element never closes.
-fn raw_end(source: &str, start: usize, name: &str) -> usize {
-	if name == "script" {
-		return html::script_element_end(source, start);
-	}
-	let mut at = start;
-	while let Some(found) = source[at..].find("</") {
-		let found = at + found;
-		let rest = &source[found..];
-		if let Some(len) = html::tag_len(rest)
-			&& let Some((tag, _, closing)) = html::tag_parts(&rest[..len])
-			&& closing
-			&& tag == name
-		{
-			return found + len;
-		}
-		at = found + 2;
-	}
-	source.len()
 }
 
 /// The end of an opaque element starting at this opening tag.

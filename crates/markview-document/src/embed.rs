@@ -318,28 +318,10 @@ pub fn expand(
 		) {
 		return unchanged(root.document);
 	}
-	let mut next_occurrence = 1;
-	for block in root.document.blocks() {
-		visit_fields(
-			block,
-			&mut Vec::new(),
-			&|| false,
-			&mut |_, _, field, _| {
-				if let FieldText::Rich(text) = field {
-					for inline in text {
-						if let Some(link) = &inline.link {
-							next_occurrence = next_occurrence
-								.max(link.occurrence().get() + 1);
-						}
-						if let InlineKind::FootnoteRef(note) = &inline.kind {
-							next_occurrence =
-								next_occurrence.max(note.occurrence.get() + 1);
-						}
-					}
-				}
-			},
-		);
-	}
+	let next_occurrence = root
+		.document
+		.max_link_occurrence()
+		.map_or(1, |id| id.get() + 1);
 	let mut state = Composer {
 		targets,
 		selections: HashMap::new(),
@@ -350,7 +332,7 @@ pub fn expand(
 		stack: Vec::new(),
 		builder: DocumentBuilder::continuing(
 			root.document.revision(),
-			root.document.index.paths.keys().copied().max(),
+			root.document.max_block_id(),
 		),
 		next_occurrence,
 		next_scope: 0,

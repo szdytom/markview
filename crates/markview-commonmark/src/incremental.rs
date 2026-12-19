@@ -70,18 +70,11 @@ pub fn parse_incremental(
 	if window.starts_with('\u{feff}') {
 		return None;
 	}
-	let after = previous
-		.document
-		.blocks()
-		.iter()
-		.flat_map(|block| {
-			let mut ids = Vec::new();
-			visit_blocks(block, &mut |block| ids.push(block.id()));
-			ids
-		})
-		.max();
-	let parsed =
-		super::parse::parse_with_seed(window.to_owned(), dialect, None, after);
+	let parsed = super::parse::parse_with_producer(
+		Arc::from(window),
+		dialect,
+		super::make::Producer::continuing(&previous.document),
+	);
 	let mut blocks = Vec::with_capacity(previous.document.blocks().len());
 	let mut map = Vec::new();
 	for block in &previous.document.blocks()[..first] {
@@ -90,30 +83,13 @@ pub fn parse_incremental(
 			map.push(entry.clone());
 		}
 	}
-	for block in parsed.document.blocks() {
-		let mut block = block.clone();
-		// The window parsed as its own document, so its link occurrences are
-		// window-local offsets. Move them onto the document's source.
-		super::make::rebase_links(&mut block, &|range| {
-			shift_range(&range, origin as isize)
-		});
-		blocks.push(block);
-	}
+	blocks.extend(parsed.document.into_blocks());
 	for entry in parsed.map.blocks() {
 		map.push(shifted(entry, origin as isize));
 	}
 	for block in &previous.document.blocks()[last..] {
-		let mut block = block.clone();
-		// Suffix blocks keep their identity but move on the source, so their
-		// occurrences move with the map.
-		if delta != 0 {
-			super::make::rebase_links(&mut block, &|range| {
-				shift_range(&range, delta)
-			});
-		}
-		let id = block.id();
-		blocks.push(block);
-		if let Some(entry) = previous.map.block(id) {
+		blocks.push(block.clone());
+		if let Some(entry) = previous.map.block(block.id()) {
 			map.push(shifted(entry, delta));
 		}
 	}

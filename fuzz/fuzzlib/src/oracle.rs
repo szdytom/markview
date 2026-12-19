@@ -62,82 +62,59 @@ impl F {
 	}
 }
 
-/// Semantic equality of a parsed document: content id plus, for the whole
-/// block tree, each block's id, source range, and content key, and each
-/// inline's kind, style, and source range.
-///
-/// The walk is recursive on purpose. A shallow hash would miss exactly the
-/// fields a reparse has to shift — a nested block's or an inline's source
-/// range — because `content_key` is position-independent: the reading text
-/// would compare equal while the ranges drifted.
+/// Compare content, source ranges and occurrence sharing across the whole tree.
+/// Incremental parses may assign different IDs to the same logical links.
 pub fn document(doc: &MarkdownParse) -> Fingerprint {
-	fn rich(
-		h: &mut Hashers,
-		doc: &MarkdownParse,
-		block: &Block,
-		text: &[Inline],
-	) {
-		for inline in text {
-			hash3(
-				h,
-				&(
-					&inline.kind,
-					&inline.style,
-					inline
+	use markview_document::{
+		FieldText, InlineKind, visit_blocks, visit_fields,
+	};
+	let mut h = hashers();
+	let mut ids = HashMap::new();
+	let mut ordinal = |id| {
+		let next = ids.len();
+		*ids.entry(id).or_insert(next)
+	};
+	hash3(&mut h, &doc.document.content_key());
+	for root in doc.blocks() {
+		visit_blocks(root, &mut |block| {
+			hash3(&mut h, &(doc.block_source(block), block.content_key()));
+		});
+		visit_fields(
+			root,
+			&mut Vec::new(),
+			&|| false,
+			&mut |owner, _, value, _| {
+				let FieldText::Rich(text) = value else { return };
+				let block = doc.document.block(owner).unwrap();
+				for inline in text {
+					let link = inline
 						.link
 						.as_ref()
-						.map(|link| (link.as_str(), link.occurrence())),
-					inline_source(doc, block, inline),
-				),
-			);
-		}
+						.map(|l| (l.as_str(), ordinal(l.occurrence())));
+					hash3(
+						&mut h,
+						&(
+							&inline.style,
+							link,
+							inline_source(doc, block, inline),
+						),
+					);
+					if let InlineKind::FootnoteRef(note) = &inline.kind {
+						hash3(
+							&mut h,
+							&(
+								&note.definition,
+								note.number,
+								ordinal(note.occurrence),
+							),
+						);
+					} else {
+						hash3(&mut h, &inline.kind);
+					}
+				}
+			},
+		);
 	}
-	fn hash_blocks(h: &mut Hashers, doc: &MarkdownParse, list: &[Block]) {
-		for block in list {
-			hash3(h, &(doc.block_source(block), block.content_key()));
-			match block.kind() {
-				BlockKind::Paragraph(text) => rich(h, doc, block, text),
-				BlockKind::Heading { text, .. } => rich(h, doc, block, text),
-				BlockKind::Quote { blocks, .. }
-				| BlockKind::Footnote { blocks, .. } => hash_blocks(h, doc, blocks),
-				BlockKind::Details {
-					summary, blocks, ..
-				} => {
-					rich(h, doc, block, summary);
-					hash_blocks(h, doc, blocks);
-				}
-				BlockKind::FrontMatter { blocks, .. }
-				| BlockKind::Figure { blocks, .. } => hash_blocks(h, doc, blocks),
-				BlockKind::List { items, .. } => {
-					for item in items {
-						hash_blocks(h, doc, &item.blocks);
-					}
-				}
-				BlockKind::Table(table) => {
-					if let Some(caption) = &table.caption {
-						rich(h, doc, block, caption);
-					}
-					for child in table.cell_blocks() {
-						hash_blocks(h, doc, std::slice::from_ref(child));
-					}
-				}
-				BlockKind::DefinitionList(items) => {
-					for item in items {
-						for terms in &item.terms {
-							rich(h, doc, block, terms);
-						}
-						for blocks in &item.definitions {
-							hash_blocks(h, doc, blocks);
-						}
-					}
-				}
-				BlockKind::Code { .. } | BlockKind::Rule => {}
-			}
-		}
-	}
-	let mut h = hashers();
-	hash3(&mut h, &doc.document.content_key());
-	hash_blocks(&mut h, doc, doc.document.blocks());
 	finish(h)
 }
 
@@ -810,6 +787,23 @@ mod tests {
 		] {
 			assert_source_ranges(&markview_commonmark::parse(source));
 		}
+	}
+
+	#[test]
+	fn incremental_link_ids_may_change_without_changing_the_fingerprint() {
+		let before = markview_commonmark::parse(
+			"[left](x)\n\n[middle](x)\n\n[right](x)",
+		);
+		let after = "[left](x)\n\n[new](x) [more](x)\n\n[right](x)";
+		let next = markview_commonmark::parse_incremental(
+			&before,
+			after.into(),
+			before.dialect,
+		)
+		.unwrap();
+		let full = markview_commonmark::parse(after);
+		assert_ne!(next.max_link_occurrence(), full.max_link_occurrence());
+		assert_eq!(document(&next), document(&full));
 	}
 
 	/// A forgotten Markdown mapping record must remain distinguishable from a

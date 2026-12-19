@@ -465,6 +465,33 @@ fn same_address_links_hit_their_own_occurrence() {
 	}
 }
 
+#[test]
+fn cached_html_links_keep_separate_hit_targets_after_a_prefix_change() {
+	let html = "<div><svg width='10' height='10'><foreignObject><section><a href='k'>K</a><a href='m'>M</a></section></foreignObject></svg><a href='x'>One</a><a href='x'>Two</a></div>";
+	let mut engine = LayoutEngine::new();
+	let opts = LayoutOptions::default();
+	let before = engine.layout(&markview_commonmark::parse(html), &opts);
+	let doc = markview_commonmark::parse(format!("[first](x)\n\n{html}"));
+	let after = engine.layout(&doc, &opts);
+	assert!(after.reused > 0);
+	let block = &after.blocks[1];
+	let links = &block.layout.links;
+	assert_eq!(links.len(), 2);
+	assert_ne!(links.at(0).id, links.at(1).id);
+	assert_ne!(links.at(0).id, before.blocks[0].layout.links.at(0).id);
+	for link in links {
+		let hit = after
+			.link_ref_at(
+				link.rect.x + link.rect.w / 2.0,
+				block.y + link.rect.y + link.rect.h / 2.0,
+				&HashMap::new(),
+			)
+			.unwrap();
+		assert_eq!(hit.id, link.id);
+		assert_eq!(hit.url, "x");
+	}
+}
+
 /// One link split into several paragraphs by display math keeps one hover
 /// identity, so every fragment highlights with it.
 #[test]

@@ -131,8 +131,7 @@ impl super::LayoutEngine {
 }
 
 /// Rebind cached link occurrences to the ones `block` carries now. A reused
-/// block keeps the ids it was laid out with, but an edit before it shifts every
-/// source origin, so the current block is the authority on their values.
+/// layout may come from another parse with different document-local IDs.
 pub(super) fn remap_link_ids(
 	geometry: Arc<BlockLayout>,
 	block: &Block,

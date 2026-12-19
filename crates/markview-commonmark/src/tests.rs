@@ -593,38 +593,73 @@ fn reparse_reuses_the_fast_path_and_falls_back_to_a_full_parse() {
 }
 
 #[test]
-fn incremental_rebases_link_occurrences_to_document_offsets() {
-	fn link_origins(doc: &MarkdownParse) -> Vec<usize> {
-		let mut out = Vec::new();
-		for block in doc.blocks() {
-			visit_fields(
-				block,
-				&mut Vec::new(),
-				&|| false,
-				&mut |_, _, text, _| {
-					let FieldText::Rich(rich) = text else {
-						return;
-					};
-					for inline in rich {
-						if let Some(link) = &inline.link {
-							out.push(link.occurrence().get() as usize - 1);
-						}
+fn markdown_html_and_footnotes_share_an_occurrence_space() {
+	let source = "[md](x) [[x|wiki]] <a href='x'>inline</a>\n\n\
+		<p><a href='x'>block</a></p>\n\n\
+		<details>\n\n[inside](x) [^a] [^a]\n\n</details>\n\n[^a]: note";
+	let doc = parse_with(source, ofm());
+	let mut ids = std::collections::HashSet::new();
+	let mut labels = Vec::new();
+	let mut notes = Vec::new();
+	for root in doc.blocks() {
+		visit_fields(
+			root,
+			&mut Vec::new(),
+			&|| false,
+			&mut |_, _, field, _| {
+				let FieldText::Rich(text) = field else { return };
+				for inline in text {
+					if let Some(link) = &inline.link {
+						assert!(ids.insert(link.occurrence()));
+						labels.push(plain_text(std::slice::from_ref(inline)));
 					}
-				},
-			);
-		}
-		out
+					if let InlineKind::FootnoteRef(note) = &inline.kind {
+						assert!(ids.insert(note.occurrence));
+						notes.push(note.number);
+					}
+				}
+			},
+		);
 	}
-	let before = "First paragraph.\n\nA [link](https://a.example) here.\n\nLast paragraph.\n";
-	let after = "First paragraph.\n\nA [link](https://b.example) here.\n\nLast paragraph.\n";
-	let got =
-		parse_incremental(&parse(before), Arc::from(after), Dialect::default())
-			.expect("the edit stays on the fast path");
-	// The replaced window parsed as its own document, so its occurrence ids
-	// started at the window's origin rather than the document's.
-	let expected = parse(after);
-	assert_eq!(link_origins(&got), link_origins(&expected));
-	assert_eq!(link_origins(&got), vec![after.find("[link]").unwrap()]);
+	assert_eq!(labels, ["md", "wiki", "inline", "block", "inside"]);
+	assert_eq!(notes, [1, 1]);
+	assert_eq!(doc.max_link_occurrence(), ids.into_iter().max());
+	assert_eq!(doc.map.validate(source, &doc.document), Ok(()));
+}
+
+#[test]
+fn incremental_preserves_untouched_links_and_allocates_new_occurrences() {
+	fn links(doc: &MarkdownParse) -> Vec<markview_document::LinkOccurrenceId> {
+		doc.blocks()
+			.iter()
+			.flat_map(|block| {
+				let BlockKind::Paragraph(text) = block.kind() else {
+					panic!()
+				};
+				text.iter().filter_map(|inline| {
+					inline.link.as_ref().map(|link| link.occurrence())
+				})
+			})
+			.collect()
+	}
+	let before = parse("[one](x)\n\n[two](x)\n\n[three](x)\n");
+	let after =
+		"[one](x)\n\n新 [A **bold**](x) <a href='x'>B</a>\n\n[three](x)\n";
+	let got = parse_incremental(&before, Arc::from(after), Dialect::default())
+		.expect("leaf edit");
+	let old = links(&before);
+	let new = links(&got);
+	assert_eq!(old.len(), 3);
+	assert_eq!(new.len(), 5);
+	assert_eq!((new[0], new[4]), (old[0], old[2]));
+	assert_eq!(new[1], new[2]);
+	assert_ne!(new[1], new[3]);
+	assert!(new[1..4].iter().all(|id| !old.contains(id)));
+	assert_eq!(
+		got.block_source(&got.blocks()[2]).unwrap().start,
+		after.find("[three]").unwrap()
+	);
+	assert_eq!(got.map.validate(after, &got.document), Ok(()));
 }
 
 #[test]
@@ -3757,22 +3792,15 @@ fn ofm_comments_preserve_upstream_wikilinks() {
 }
 
 #[test]
-fn ofm_comments_restore_link_occurrences_to_original_bytes() {
-	for (body, marker) in [
-		("[one **bold**](/same) [two](/same)", "["),
-		(
-			"<p><a href=\"/same\">one <b>bold</b></a> <a href=\"/same\">two</a></p>",
-			"<a ",
-		),
-		("[[same|one]] [[same|two]]", "[["),
+fn ofm_comments_preserve_independent_link_occurrences() {
+	for body in [
+		"[one **bold**](/same) [two](/same)",
+		r#"<p><a href="/same">one <b>bold</b></a> <a href="/same">two</a></p>"#,
+		"[[same|one]] [[same|two]]",
 	] {
 		for prefix in ["中文 %%隐藏%%\r\n\r\n", "%%隐藏%% "] {
 			let source = format!("{prefix}{body}\n");
 			let doc = parse_with(source.as_str(), ofm());
-			let expected = source
-				.match_indices(marker)
-				.map(|(at, _)| at)
-				.collect::<Vec<_>>();
 			let mut origins = Vec::new();
 			for block in doc.blocks() {
 				let BlockKind::Paragraph(text) = &block.kind() else {
@@ -3786,15 +3814,8 @@ fn ofm_comments_restore_link_occurrences_to_original_bytes() {
 					}
 				}
 			}
-			assert_eq!(origins.len(), expected.len(), "{source}");
-			assert_eq!(
-				origins
-					.iter()
-					.collect::<std::collections::HashSet<_>>()
-					.len(),
-				origins.len(),
-				"{source}"
-			);
+			assert_eq!(origins.len(), 2, "{source}");
+			assert_ne!(origins[0], origins[1], "{source}");
 		}
 	}
 }

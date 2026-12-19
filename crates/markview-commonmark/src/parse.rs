@@ -3,9 +3,7 @@ use crate::{
 	container::{ContainerHost, ContainerStack, clamp_range, opaque_len},
 	html,
 	make::{Made, Producer},
-	rich::{
-		RunStyle as TextStyle, SpannedText, source_link, source_occurrence,
-	},
+	rich::{RunStyle as TextStyle, SpannedText},
 };
 use comrak::{
 	Arena, Options,
@@ -140,7 +138,7 @@ impl InlineFrame {
 		&mut self,
 		tag: &markview_html::HtmlTag,
 		text: &str,
-		at: usize,
+		producer: &mut Producer,
 		limit: usize,
 	) -> InlineStep {
 		let name = tag.name();
@@ -190,7 +188,7 @@ impl InlineFrame {
 							.map(str::trim)
 							.filter(|url| !url.is_empty())
 					{
-						style.link = Some(source_link(url, at));
+						style.link = Some(producer.link(url));
 					}
 					self.scopes.push((
 						name.to_owned(),
@@ -482,9 +480,12 @@ impl Reader<'_> {
 					}
 				}
 			}
-			if let InlineStep::Emit(kind, style) =
-				frame.html(&tag, t, source.start, self.limits.html_scopes)
-			{
+			if let InlineStep::Emit(kind, style) = frame.html(
+				&tag,
+				t,
+				&mut self.producer.borrow_mut(),
+				self.limits.html_scopes,
+			) {
 				frame.emit(kind, style, source, out);
 			}
 		}
@@ -590,7 +591,7 @@ impl Reader<'_> {
 				Some(InlineKind::FootnoteRef(FootnoteReference {
 					definition: FootnoteId::new(note_key(&f.name)),
 					number: f.ix,
-					occurrence: source_occurrence(source.start),
+					occurrence: self.producer.borrow_mut().occurrence(),
 				}))
 			}
 			NodeValue::Strong(_) => {
@@ -634,7 +635,8 @@ impl Reader<'_> {
 					})))
 				} else {
 					let url = wikilink_url(l);
-					child_style.link = Some(source_link(url, source.start));
+					child_style.link =
+						Some(self.producer.borrow_mut().link(url));
 					None
 				}
 			}
@@ -653,7 +655,7 @@ impl Reader<'_> {
 			}
 			NodeValue::Link(l) => {
 				child_style.link =
-					Some(source_link(l.url.clone(), source.start));
+					Some(self.producer.borrow_mut().link(l.url.as_str()));
 				None
 			}
 			NodeValue::Image(link) => {
@@ -1568,8 +1570,8 @@ impl Reader<'_> {
 		let offsets = source_offsets(text, self.source, source);
 		let opaque_until = offsets
 			.partition_point(|offset| *offset < self.opaque_until(offsets[0]));
-		let mut blocks = self.markdown_blocks(text, depth, opaque_until);
-		self.producer.borrow_mut().remap(&mut blocks, &offsets);
+		let blocks = self.markdown_blocks(text, depth, opaque_until);
+		self.producer.borrow_mut().remap(&blocks, &offsets);
 		blocks
 	}
 
@@ -1716,11 +1718,10 @@ impl Reader<'_> {
 	}
 }
 
-/// Link origins follow tokenizer order, independent of DOM reordering.
+/// DOM fragments share the Markdown producer with their siblings.
 struct Fragment<'a> {
 	producer: &'a mut Producer,
 	source: Range<usize>,
-	link_offsets: Vec<usize>,
 	inside_opaque: bool,
 }
 impl markview_html::Host for Fragment<'_> {
@@ -1738,19 +1739,7 @@ impl markview_html::Host for Fragment<'_> {
 		})
 	}
 	fn link(&mut self, url: Arc<str>) -> markview_document::Link {
-		source_link(url, self.source.start)
-	}
-	fn link_at(
-		&mut self,
-		url: Arc<str>,
-		origin: usize,
-	) -> markview_document::Link {
-		let at = self
-			.link_offsets
-			.get(origin)
-			.copied()
-			.unwrap_or(self.source.start);
-		source_link(url, at)
+		self.producer.link(url)
 	}
 }
 
@@ -1785,11 +1774,11 @@ impl ContainerHost for Reader<'_> {
 		{
 			return vec![self.literal(text, range)];
 		}
-		let contiguous = self.source[range.clone()] == *text;
+
 		// A tag inside an earlier opaque scope cannot swallow the suffix.
 		let end = self.opaque_until(range.start);
 		if end > range.start && end < range.end {
-			let split = if contiguous {
+			let split = if self.source[range.clone()] == *text {
 				end - range.start
 			} else {
 				source_offsets(text, self.source, range.clone())
@@ -1800,25 +1789,11 @@ impl ContainerHost for Reader<'_> {
 			blocks.extend(self.leaf(&text[split..], end..range.end, depth));
 			return blocks;
 		}
-		let mut offsets = None;
-		let link_offsets = html::link_origins(text)
-			.into_iter()
-			.map(|at| {
-				if contiguous {
-					range.start + at
-				} else {
-					offsets.get_or_insert_with(|| {
-						source_offsets(text, self.source, range.clone())
-					})[at]
-				}
-			})
-			.collect();
 		let result = markview_html::parse_fragment(
 			text,
 			&mut Fragment {
 				producer: &mut self.producer.borrow_mut(),
 				source: range.clone(),
-				link_offsets,
 				inside_opaque: end > range.start,
 			},
 			depth,
@@ -2164,26 +2139,21 @@ pub fn parse_with(
 	source: impl Into<Arc<str>>,
 	dialect: Dialect,
 ) -> MarkdownParse {
-	parse_with_seed(source, dialect, None, None)
+	parse_with_producer(
+		source.into(),
+		dialect,
+		Producer::new(DocumentRevision::fresh()),
+	)
 }
 
-/// [`parse_with`] continuing an existing identity space.
-pub(crate) fn parse_with_seed(
-	source: impl Into<Arc<str>>,
+pub(super) fn parse_with_producer(
+	source: Arc<str>,
 	dialect: Dialect,
-	revision: Option<DocumentRevision>,
-	after: Option<markview_document::BlockId>,
+	producer: Producer,
 ) -> MarkdownParse {
-	let source = source.into();
 	let arena = Arena::new();
 	let root = parse_document(&arena, &source, &markdown_options(dialect));
-	from_tree(
-		source,
-		dialect,
-		revision.unwrap_or_else(DocumentRevision::fresh),
-		after,
-		root,
-	)
+	from_tree(source, dialect, producer, root)
 }
 
 /// A bounded prefix must not publish an incomplete formula.
@@ -2202,8 +2172,7 @@ pub(super) fn parse_complete_prefix(
 	Some(from_tree(
 		source,
 		dialect,
-		DocumentRevision::fresh(),
-		None,
+		Producer::new(DocumentRevision::fresh()),
 		root,
 	))
 }
@@ -2211,8 +2180,7 @@ pub(super) fn parse_complete_prefix(
 fn from_tree<'a>(
 	source: Arc<str>,
 	dialect: Dialect,
-	revision: DocumentRevision,
-	after: Option<markview_document::BlockId>,
+	producer: Producer,
 	root: &'a AstNode<'a>,
 ) -> MarkdownParse {
 	let (blocks, producer) = {
@@ -2249,10 +2217,7 @@ fn from_tree<'a>(
 			document_footnotes: &document_footnotes,
 			footnote_blocks: HashMap::new(),
 			snippet_end: None,
-			producer: Rc::new(RefCell::new(match after {
-				Some(after) => Producer::continuing(revision, Some(after)),
-				None => Producer::new(revision),
-			})),
+			producer: Rc::new(RefCell::new(producer)),
 			definitions: &definitions,
 			limits: crate::limits::Limits::default(),
 			reparse_used: Rc::new(Cell::new(0)),

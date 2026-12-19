@@ -16,6 +16,7 @@ thread_local! {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DocumentIndex {
 	pub has_embeds: bool,
+	pub max_occurrence: Option<crate::LinkOccurrenceId>,
 	/// Structural child-index path from the document root to each block.
 	pub paths: HashMap<BlockId, std::ops::Range<usize>>,
 	pub path_data: Vec<usize>,
@@ -91,6 +92,9 @@ fn walk(
 	}
 	for text in fields(block) {
 		for inline in text {
+			index.max_occurrence = index
+				.max_occurrence
+				.max(inline.link.as_ref().map(crate::Link::occurrence));
 			match &inline.kind {
 				InlineKind::Math { latex, .. } => {
 					crate::equations::visit_anchors(latex, |anchor| {
@@ -111,6 +115,8 @@ fn walk(
 					);
 				}
 				InlineKind::FootnoteRef(reference) => {
+					index.max_occurrence =
+						index.max_occurrence.max(Some(reference.occurrence));
 					register(
 						index,
 						block.id,

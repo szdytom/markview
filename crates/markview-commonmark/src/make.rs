@@ -5,7 +5,7 @@
 //! block identities the builder allocated.
 use crate::document::{
 	Block, BlockId, BlockSource, DocumentBuilder, DocumentRevision, FieldId,
-	FieldSource, InlineKind, LinkOccurrenceId, SourceMap, SourceSpan,
+	FieldSource, Link, LinkOccurrenceId, SourceMap, SourceSpan,
 };
 use std::{collections::HashMap, ops::Range};
 
@@ -46,6 +46,7 @@ impl Record {
 /// Allocates identities and collects source spans for one parse.
 pub(crate) struct Producer {
 	builder: DocumentBuilder,
+	last_occurrence: u32,
 	records: HashMap<BlockId, Record>,
 }
 
@@ -53,18 +54,34 @@ impl Producer {
 	pub(crate) fn new(revision: DocumentRevision) -> Self {
 		Self {
 			builder: DocumentBuilder::new(revision),
+			last_occurrence: 0,
 			records: HashMap::new(),
 		}
 	}
 
-	pub(crate) fn continuing(
-		revision: DocumentRevision,
-		after: Option<BlockId>,
-	) -> Self {
+	pub(crate) fn continuing(previous: &crate::Document) -> Self {
 		Self {
-			builder: DocumentBuilder::continuing(revision, after),
+			builder: DocumentBuilder::continuing(
+				DocumentRevision::fresh(),
+				previous.max_block_id(),
+			),
+			last_occurrence: previous
+				.max_link_occurrence()
+				.map_or(0, LinkOccurrenceId::get),
 			records: HashMap::new(),
 		}
+	}
+
+	pub(crate) fn occurrence(&mut self) -> LinkOccurrenceId {
+		self.last_occurrence = self
+			.last_occurrence
+			.checked_add(1)
+			.expect("link identity space exhausted");
+		LinkOccurrenceId::new(self.last_occurrence).unwrap()
+	}
+
+	pub(crate) fn link(&mut self, url: impl Into<std::sync::Arc<str>>) -> Link {
+		Link::new(url, self.occurrence())
 	}
 
 	pub(crate) fn block(&mut self, made: Made) -> Block {
@@ -81,7 +98,7 @@ impl Producer {
 	}
 
 	/// Remaps the recorded source ranges of `blocks` and their subtree.
-	pub(crate) fn remap(&mut self, blocks: &mut [Block], offsets: &[usize]) {
+	pub(crate) fn remap(&mut self, blocks: &[Block], offsets: &[usize]) {
 		let map = |range: Range<usize>| {
 			let start = offsets[range.start.min(offsets.len() - 1)];
 			let end = if range.end > range.start {
@@ -93,7 +110,6 @@ impl Producer {
 		};
 		for block in blocks {
 			self.remap_block(block, &map);
-			rebase_links(block, &map);
 		}
 	}
 
@@ -389,104 +405,6 @@ fn build_map(
 		nested(block, records, &mut out);
 	}
 	out
-}
-
-fn rebase_callout<M: Fn(Range<usize>) -> Range<usize>>(
-	block: &mut Block,
-	map: &M,
-	rich: &impl Fn(&mut crate::RichText, &M),
-) {
-	if let crate::BlockKind::Quote {
-		callout: Some(callout),
-		..
-	} = block.kind_mut()
-		&& let Some(title) = &mut callout.title
-	{
-		rich(title, map);
-	}
-}
-
-pub(crate) fn rebase_links(
-	block: &mut Block,
-	map: &impl Fn(Range<usize>) -> Range<usize>,
-) {
-	fn rich(
-		text: &mut crate::RichText,
-		map: &impl Fn(Range<usize>) -> Range<usize>,
-	) {
-		for inline in text {
-			let occurrence = |old: LinkOccurrenceId| {
-				let local = old.get() as usize - 1;
-				let source = map(local..local + 1).start;
-				crate::rich::source_occurrence(source)
-			};
-			if let Some(link) = &inline.link {
-				inline.link =
-					Some(link.with_occurrence(occurrence(link.occurrence())));
-			}
-			if let InlineKind::FootnoteRef(reference) = &mut inline.kind {
-				reference.occurrence = occurrence(reference.occurrence);
-			}
-		}
-	}
-	// A plain callout's title is a field of its own; a folded callout's title
-	// is the summary of the child disclosure walked below.
-	rebase_callout(block, map, &rich);
-	match block.kind_mut() {
-		crate::BlockKind::Paragraph(text)
-		| crate::BlockKind::Heading { text, .. } => rich(text, map),
-		crate::BlockKind::Table(table) => {
-			if let Some(caption) = &mut table.caption {
-				rich(caption, map);
-			}
-			for child in table.cell_blocks_mut() {
-				rebase_links(child, map);
-			}
-		}
-		crate::BlockKind::DefinitionList(items) => {
-			for item in items {
-				for term in &mut item.terms {
-					rich(term, map);
-				}
-				for blocks in &mut item.definitions {
-					rebase_all(blocks, map);
-				}
-			}
-		}
-		crate::BlockKind::Figure { blocks, caption } => {
-			rebase_all(blocks, map);
-			if let Some(caption) = caption {
-				rich(caption, map);
-			}
-		}
-		crate::BlockKind::Details {
-			summary, blocks, ..
-		} => {
-			rich(summary, map);
-			rebase_all(blocks, map);
-		}
-		crate::BlockKind::Quote { blocks, .. }
-		| crate::BlockKind::Footnote { blocks, .. }
-		| crate::BlockKind::FrontMatter { blocks, .. } => {
-			rebase_all(blocks, map);
-		}
-		crate::BlockKind::List { items, .. } => {
-			for item in items {
-				rebase_all(&mut item.blocks, map);
-			}
-		}
-		crate::BlockKind::Code { .. } | crate::BlockKind::Rule => {}
-	}
-}
-
-/// Rebases the links of every block in one subtree, in reading order.
-fn rebase_all(
-	blocks: &mut [Block],
-	map: &impl Fn(Range<usize>) -> Range<usize>,
-) {
-	for block in blocks {
-		rebase_links(block, map);
-	}
 }
 
 #[cfg(test)]
