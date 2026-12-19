@@ -537,6 +537,7 @@ impl Stylesheet {
 		"caption-from-title",
 		"right-align-list-numbers",
 		"italic-emphasis",
+		"booktabs",
 	];
 
 	/// Bundled IDs with shared themes listed once and tools after themes.

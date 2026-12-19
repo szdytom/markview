@@ -15,7 +15,7 @@ colors, spacing and decorations.
 Place utility styles ahead of your complete theme in **Settings → Styles** or
 in the export styles list. You can combine several. For example,
 `markview document.md --style underlined-links --style dark` underlines links
-using Dark's colors. All five utilities are available in the reader and in
+using Dark's colors. All six utilities are available in the reader and in
 PDF/PNG exports.
 
 | Style | Effect |
@@ -25,6 +25,7 @@ PDF/PNG exports.
 | Caption from Title (`caption-from-title`) | Show a caption only when a standalone image has a Markdown title. |
 | Right-align List Numbers (`right-align-list-numbers`) | Right-align ordered list labels in their marker column. |
 | Italic Emphasis (`italic-emphasis`) | Use the serif stack for emphasis, with synthetic slant for CJK faces that have no italic. This also works with WenKai selected as the CJK serif. |
+| Booktabs Tables (`booktabs`) | Use three-line tables with heavy top and bottom rules, a thin rule below the header, and no vertical lines, row separators or cell shading. |
 
 ## Install and select a style
 

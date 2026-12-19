@@ -1,0 +1,46 @@
+format_version = 4
+version = 1
+targets = ["ui", "pdf"]
+
+[meta]
+name = "Booktabs Tables"
+description = "Use three-line tables with heavy top and bottom rules, a thin header rule, and no vertical lines, row separators or cell shading"
+
+[[rule]]
+when = ["table"]
+border_collapse = "collapse"
+background = "#00000000"
+
+[[rule]]
+when = ["table", "cell"]
+border_edges = [0, 0, 0, 0]
+background = "#00000000"
+
+[[rule]]
+when = ["table", "header"]
+border_edges = [0, 0, 1, 0]
+background = "#00000000"
+
+[[rule]]
+when = ["table", "cell", "first_child"]
+border_edges = [2, 0, 0, 0]
+
+[[rule]]
+when = ["table", "cell", "last_child"]
+border_edges = [0, 0, 2, 0]
+
+[[rule]]
+when = ["table", "cell", "first_child", "last_child"]
+border_edges = [2, 0, 2, 0]
+
+[[rule]]
+when = ["table", "header", "first_child"]
+border_edges = [2, 0, 1, 0]
+
+[[rule]]
+when = ["table", "header", "last_child"]
+border_edges = [0, 0, 2, 0]
+
+[[rule]]
+when = ["table", "header", "first_child", "last_child"]
+border_edges = [2, 0, 2, 0]

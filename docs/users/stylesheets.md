@@ -315,6 +315,11 @@ when = ["table"]
 border_collapse = "separate"
 ```
 
+The bundled [Booktabs Tables](appearance.md#utility-styles) utility uses these
+table fields to draw heavy top and bottom rules, a thin rule below the header,
+and no vertical lines, ordinary row separators or cell shading in both the
+reader and PDF/PNG exports.
+
 Geometric and tracking changes invalidate affected layout caches. Color changes reuse geometry. Introducing the first positional rule also rebuilds layout to record positions; subsequent color changes to that rule do not. Pagination hints are recorded with the block ranges but used only by the PDF paginator, not by the reading window or continuous PNG export.
 
 ## Paper

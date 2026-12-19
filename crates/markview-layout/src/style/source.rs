@@ -98,6 +98,10 @@ impl StylesheetSource {
 						"italic-emphasis",
 						include_str!("../../styles/italic-emphasis.mvss.toml"),
 					),
+					(
+						"booktabs",
+						include_str!("../../styles/booktabs.mvss.toml"),
+					),
 				]
 				.into_iter()
 				.map(|(id, source)| {

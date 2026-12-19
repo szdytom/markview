@@ -928,7 +928,8 @@ mod paper_theme_tests {
 mod utility_style_tests {
 	use super::*;
 	use markview_layout::style::{
-		CaptionSource, Color, Condition as C, Decoration, TextAlign, chain_of,
+		BorderCollapse, CaptionSource, Color, Condition as C, Decoration,
+		TextAlign, chain_of,
 	};
 
 	#[test]
@@ -1011,6 +1012,35 @@ mod utility_style_tests {
 			);
 			assert_eq!(styled.rule(C::Enum).align, Some(TextAlign::Right));
 			assert_ne!(styled.rule(C::Em).font, base.rule(C::Em).font);
+			let table = styled.rule(C::Table);
+			assert_eq!(table.border_collapse, Some(BorderCollapse::Collapse));
+			assert_eq!(table.background, Some(Color(0)));
+			let cell = styled
+				.element_rule(chain_of(&[C::Body, C::Table, C::Cell]), C::Cell);
+			assert_eq!(cell.border_edges, Some([0.0; 4]));
+			assert_eq!(cell.background, Some(Color(0)));
+			let header = styled.element_rule(
+				chain_of(&[C::Body, C::Table, C::Cell, C::Header]),
+				C::Header,
+			);
+			assert_eq!(header.border_edges, Some([0.0, 0.0, 1.0, 0.0]));
+			assert_eq!(header.background, Some(Color(0)));
+			let first_header = styled.element_rule(
+				chain_of(&[
+					C::Body,
+					C::Table,
+					C::FirstChild,
+					C::Cell,
+					C::Header,
+				]),
+				C::Header,
+			);
+			assert_eq!(first_header.border_edges, Some([2.0, 0.0, 1.0, 0.0]));
+			let last_cell = styled.element_rule(
+				chain_of(&[C::Body, C::Table, C::LastChild, C::Cell]),
+				C::Cell,
+			);
+			assert_eq!(last_cell.border_edges, Some([0.0, 0.0, 2.0, 0.0]));
 		}
 	}
 }

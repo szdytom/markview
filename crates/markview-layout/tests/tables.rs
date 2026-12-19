@@ -57,6 +57,93 @@ fn cells(snapshot: &LayoutSnapshot) -> Vec<(Rect, BoxDecoration)> {
 }
 
 #[test]
+fn booktabs_draws_three_horizontal_rules_without_shading() {
+	let doc = markview_commonmark::parse(
+		"| A | B |\n|---|---|\n| C | D |\n| E | F |\n",
+	);
+	let mut artist = (*Stylesheet::builtin()).clone();
+	artist.merge(&Stylesheet::named_rules("qibaishi").unwrap());
+	let bases = [
+		Stylesheet::bundled(false),
+		Stylesheet::bundled(true),
+		Stylesheet::bundled_print(),
+		Arc::new(artist),
+	];
+	let expected = [
+		[2.0, 0.0, 1.0, 0.0],
+		[2.0, 0.0, 1.0, 0.0],
+		[0.0; 4],
+		[0.0; 4],
+		[0.0, 0.0, 2.0, 0.0],
+		[0.0, 0.0, 2.0, 0.0],
+	];
+	let mut engine = LayoutEngine::new();
+	for base in bases {
+		let mut sheet = (*base).clone();
+		sheet.merge(&Stylesheet::named_rules("booktabs").unwrap());
+		let stylesheet = Arc::new(sheet);
+		let snapshot = engine.layout(
+			&doc,
+			&LayoutOptions {
+				stylesheet: stylesheet.clone(),
+				fonts: fonts(),
+				..Default::default()
+			},
+		);
+		let grid = cells(&snapshot);
+		assert_eq!(grid.len(), expected.len());
+		for ((_, cell), expected) in grid.iter().zip(expected) {
+			assert_eq!(cell.edges, expected);
+			assert_eq!(cell.corners, [0.0; 4]);
+		}
+		for draw in snapshot.blocks.iter().flat_map(|block| &block.layout.draws)
+		{
+			if let Draw::Box {
+				chain, condition, ..
+			} = draw
+				&& matches!(
+					condition,
+					Condition::Table | Condition::Cell | Condition::Header
+				) {
+				let background =
+					stylesheet.paint(markview_layout::scene::Paint::Scoped(
+						chain,
+						condition,
+						markview_layout::style::ColorField::Background,
+					));
+				assert_eq!(
+					background[3], 0.0,
+					"{condition:?} background {background:?}"
+				);
+			}
+		}
+	}
+}
+
+#[test]
+fn booktabs_handles_single_and_header_only_rows() {
+	let mut engine = LayoutEngine::new();
+	let mut sheet = (*Stylesheet::bundled(false)).clone();
+	sheet.merge(&Stylesheet::named_rules("booktabs").unwrap());
+	let stylesheet = Arc::new(sheet);
+	let options = |width| LayoutOptions {
+		width,
+		stylesheet: stylesheet.clone(),
+		fonts: fonts(),
+		..Default::default()
+	};
+	let single = markview_commonmark::parse("| A |\n|---|\n| B |\n");
+	let grid = cells(&engine.layout(&single, &options(240.0)));
+	assert_eq!(grid.len(), 2);
+	assert_eq!(grid[0].1.edges, [2.0, 0.0, 1.0, 0.0]);
+	assert_eq!(grid[1].1.edges, [0.0, 0.0, 2.0, 0.0]);
+	let header_only = markview_commonmark::parse("| A |\n|---|\n");
+	let grid = cells(&engine.layout(&header_only, &options(240.0)));
+	assert_eq!(grid.len(), 1);
+	assert_eq!(grid[0].1.edges, [2.0, 0.0, 2.0, 0.0]);
+}
+
+#[test]
 fn table_grid_has_single_borders_and_mode_changes_invalidate_reuse() {
 	let doc = markview_commonmark::parse(
 		"| a | b |\n|---|---|\n| c | d |\n| e | f |\n",
