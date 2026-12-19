@@ -784,6 +784,409 @@ fn segmented_rowspan_borders_preserve_page_bands_and_copyable_text() {
 	}
 }
 
+#[test]
+fn repeated_table_headers_repeat_text_links_and_borders_and_keep_body_once() {
+	let mut source = String::from(
+		"| [Head A](https://example.com/head-a) | [Head B](https://example.com/head-b) | H |\n|---|---|---|\n",
+	);
+	for row in 0..36 {
+		source.push_str(&format!(
+			"| {} | b{row:02} | x{row:02} |\n",
+			if row == 0 {
+				"[a00](https://example.com/body)".to_owned()
+			} else {
+				format!("a{row:02}")
+			}
+		));
+	}
+	let geometry = PageGeometry {
+		width_pt: 340.0,
+		height_pt: 120.0,
+		margin_pt: [12.0; 4],
+	};
+	let exported =
+		export_at(&source, print(), true, Metadata::default(), geometry);
+	assert!(exported.pages > 2, "the table must cross pages");
+	let raw = String::from_utf8_lossy(&exported.bytes);
+	assert_eq!(
+		raw.matches("https://example.com/head-a").count(),
+		exported.pages * 2,
+		"the header link's URI and contents repeat on every page"
+	);
+	assert_eq!(
+		raw.matches("https://example.com/head-b").count(),
+		exported.pages * 2
+	);
+	assert_eq!(
+		raw.matches("https://example.com/body").count(),
+		2,
+		"a body link's URI and contents appear once"
+	);
+	let mut total_annotations = 0;
+	for (number, id) in exported.pdf.get_pages() {
+		let text =
+			without_whitespace(&exported.pdf.extract_text(&[number]).unwrap());
+		assert!(
+			text.contains("HeadA") && text.contains("HeadB"),
+			"page {number}: {text}"
+		);
+		let annotations = exported.pdf.get_page_annotations(id).unwrap().len();
+		assert!(
+			annotations >= 2,
+			"page {number}: missing repeated header links"
+		);
+		total_annotations += annotations;
+		let bytes = exported.pdf.get_page_content(id);
+		let content = String::from_utf8_lossy(&bytes);
+		let (lines, baselines) = horizontal_fills_and_text(&content);
+		assert!(!lines.is_empty(), "page {number} has no table borders");
+		for (left, top, right, bottom) in lines {
+			for (x, baseline, size) in &baselines {
+				let overlaps_y = baseline - size < bottom && *baseline > top;
+				let overlaps_x = *x < right && *x + size * 6.0 > left;
+				assert!(
+					!(overlaps_y && overlaps_x),
+					"page {number}: a border {left}..{right} x {top}..{bottom} crosses text at {x},{baseline}"
+				);
+			}
+		}
+	}
+	assert_eq!(total_annotations, exported.pages * 2 + 1);
+	let all: String = (1..=exported.pages as u32)
+		.map(|page| exported.pdf.extract_text(&[page]).unwrap())
+		.collect();
+	for row in 0..36 {
+		for prefix in ["a", "b", "x"] {
+			let token = format!("{prefix}{row:02}");
+			assert_eq!(
+				all.matches(&token).count(),
+				1,
+				"{token} must be exported once: {all:?}"
+			);
+		}
+	}
+}
+
+fn horizontal_rule_levels(content: &str) -> Vec<(f32, f32, f32)> {
+	// (vertical center, thickness, total width) per horizontal fill level.
+	let (fills, _) = horizontal_fills_and_text(content);
+	let mut levels: Vec<(f32, f32, f32)> = Vec::new();
+	for (left, top, right, bottom) in fills {
+		if right - left <= 20.0 {
+			continue;
+		}
+		let center = (top + bottom) / 2.0;
+		let width = right - left;
+		let thickness = bottom - top;
+		if let Some(level) = levels
+			.iter_mut()
+			.find(|level| (level.0 - center).abs() <= 0.05)
+		{
+			level.1 = level.1.max(thickness);
+			level.2 += width;
+		} else {
+			levels.push((center, thickness, width));
+		}
+	}
+	levels.sort_by(|a, b| a.0.total_cmp(&b.0));
+	levels
+}
+
+fn assert_rules_do_not_cross_text(content: &str) {
+	let (lines, baselines) = horizontal_fills_and_text(content);
+	for (left, top, right, bottom) in lines {
+		for (x, baseline, size) in &baselines {
+			let overlaps_y = baseline - size < bottom && *baseline > top;
+			let overlaps_x = *x < right && *x + size * 6.0 > left;
+			assert!(
+				!(overlaps_y && overlaps_x),
+				"a border {left}..{right} x {top}..{bottom} crosses text at {x},{baseline}"
+			);
+		}
+	}
+}
+
+#[test]
+fn three_line_tables_repeat_header_rules_and_keep_the_final_rule() {
+	let mut sheet = (*print()).clone();
+	sheet.merge(&Stylesheet::named_rules("booktabs").unwrap());
+	let mut source = String::from("| Key | Value |\n|---|---|\n");
+	for row in 0..24 {
+		source.push_str(&format!("| k{row:02} | v{row:02} |\n"));
+	}
+	let geometry = PageGeometry {
+		width_pt: 340.0,
+		height_pt: 120.0,
+		margin_pt: [12.0; 4],
+	};
+	let exported = export_at(
+		&source,
+		Arc::new(sheet),
+		false,
+		Metadata::default(),
+		geometry,
+	);
+	assert!(exported.pages > 2);
+	let table_width = geometry.text_px().0 * PT_PER_PX;
+	let mut top_center = None;
+	let mut header_center = None;
+	for (number, id) in exported.pdf.get_pages() {
+		let bytes = exported.pdf.get_page_content(id);
+		let content = String::from_utf8_lossy(&bytes);
+		assert_rules_do_not_cross_text(&content);
+		let levels = horizontal_rule_levels(&content);
+		assert_eq!(
+			levels.len(),
+			3,
+			"page {number} must carry top, header and bottom rules: {levels:?}"
+		);
+		assert!(
+			(levels[0].1 - 1.5).abs() < 0.01
+				&& (levels[1].1 - 0.75).abs() < 0.01
+				&& (levels[2].1 - 1.5).abs() < 0.01,
+			"page {number} rule widths: {levels:?}"
+		);
+		for level in &levels {
+			assert!(
+				(level.2 - table_width).abs() < 0.5,
+				"page {number}: duplicated or incomplete rule at {level:?}; table width {table_width}"
+			);
+		}
+		let top = *top_center.get_or_insert(levels[0].0);
+		let header = *header_center.get_or_insert(levels[1].0);
+		assert!(
+			(levels[0].0 - top).abs() < 0.05,
+			"page {number}: {levels:?}"
+		);
+		assert!(
+			(levels[1].0 - header).abs() < 0.05,
+			"page {number}: {levels:?}"
+		);
+		assert!(levels[0].0 < levels[1].0 && levels[1].0 < levels[2].0);
+	}
+	let all: String = (1..=exported.pages as u32)
+		.map(|page| exported.pdf.extract_text(&[page]).unwrap())
+		.collect();
+	for row in 0..24 {
+		assert_eq!(all.matches(&format!("k{row:02}")).count(), 1);
+		assert_eq!(all.matches(&format!("v{row:02}")).count(), 1);
+	}
+}
+
+#[test]
+fn a_theme_without_a_bottom_rule_gets_no_invented_fragment_bottom() {
+	for (extra, expected) in [
+		(
+			concat!(
+				"[[rule]]\nwhen=['table','cell','first_child']\nborder_edges=[2,0,0,0]\n",
+				"[[rule]]\nwhen=['table','header','first_child']\nborder_edges=[2,0,1,0]\n",
+			),
+			vec![1.5, 0.75],
+		),
+		("", vec![0.75]),
+	] {
+		let mut sheet = (*print()).clone();
+		sheet.merge(
+			&Stylesheet::parse(&format!(
+				concat!(
+					"format_version=4\nversion=1\n",
+					"[[rule]]\nwhen=['table']\nborder_collapse='collapse'\nbackground='#00000000'\n",
+					"[[rule]]\nwhen=['table','cell']\nborder_edges=[0,0,0,0]\nbackground='#00000000'\n",
+					"[[rule]]\nwhen=['table','header']\nborder_edges=[0,0,1,0]\nbackground='#00000000'\n",
+					"{}",
+				),
+				extra
+			))
+			.unwrap(),
+		);
+		let mut source = String::from("| Key | Value |\n|---|---|\n");
+		for row in 0..24 {
+			source.push_str(&format!("| k{row:02} | v{row:02} |\n"));
+		}
+		let geometry = PageGeometry {
+			width_pt: 340.0,
+			height_pt: 120.0,
+			margin_pt: [12.0; 4],
+		};
+		let exported = export_at(
+			&source,
+			Arc::new(sheet),
+			false,
+			Metadata::default(),
+			geometry,
+		);
+		assert!(exported.pages > 2);
+		for (number, id) in exported.pdf.get_pages() {
+			let bytes = exported.pdf.get_page_content(id);
+			let content = String::from_utf8_lossy(&bytes);
+			let levels = horizontal_rule_levels(&content);
+			assert_eq!(
+				levels.len(),
+				expected.len(),
+				"page {number} must not invent undefined rules: {levels:?}"
+			);
+			for (level, width) in levels.iter().zip(&expected) {
+				assert!(
+					(level.1 - width).abs() < 0.01,
+					"page {number} rule widths: {levels:?}"
+				);
+			}
+		}
+	}
+}
+
+#[test]
+fn ordinary_grid_fragments_have_one_complete_bottom_border() {
+	let mut source = String::from("| Head A | Head B |\n|---|---|\n");
+	for row in 0..36 {
+		source.push_str(&format!("| a{row:02} | b{row:02} |\n"));
+	}
+	let geometry = PageGeometry {
+		width_pt: 340.0,
+		height_pt: 120.0,
+		margin_pt: [12.0; 4],
+	};
+	let inputs = inputs(&source, print(), geometry);
+	let bytes = render(&inputs, false, Metadata::default(), None);
+	let pdf = lopdf::Document::load_mem(&bytes).unwrap();
+	let table_width = geometry.text_px().0 * PT_PER_PX;
+	for (page, items) in inputs.pagination.pages.iter().enumerate() {
+		let id = pdf.get_pages()[&(page as u32 + 1)];
+		let bytes = pdf.get_page_content(id);
+		let content = String::from_utf8_lossy(&bytes);
+		assert_rules_do_not_cross_text(&content);
+		let levels = horizontal_rule_levels(&content);
+		for level in &levels {
+			assert!(
+				(level.2 - table_width).abs() < 0.5,
+				"page {}: duplicate or incomplete horizontal border at {level:?}",
+				page + 1
+			);
+		}
+		let item = items
+			.iter()
+			.find(|item| item.block == 0 && !item.repeat_header)
+			.unwrap();
+		let expected_bottom = geometry.margin_pt[0]
+			+ item.y * PT_PER_PX
+			+ (item.bottom - item.top) * item.scale * PT_PER_PX;
+		assert!(
+			levels
+				.iter()
+				.any(|level| (level.0 + level.1 / 2.0 - expected_bottom).abs()
+					< 0.1),
+			"page {} missing bottom border at {expected_bottom}: {levels:?}",
+			page + 1
+		);
+	}
+}
+
+#[test]
+fn three_line_tall_row_keeps_all_three_rules_every_page() {
+	let mut sheet = (*print()).clone();
+	sheet.merge(&Stylesheet::named_rules("booktabs").unwrap());
+	let long = "word ".repeat(260);
+	let source = format!(
+		"| Head | Side |\n|---|---|\n| START {long} END | side |\n| Tail | Last |\n"
+	);
+	let geometry = PageGeometry {
+		width_pt: 340.0,
+		height_pt: 120.0,
+		margin_pt: [12.0; 4],
+	};
+	let exported = export_at(
+		&source,
+		Arc::new(sheet),
+		false,
+		Metadata::default(),
+		geometry,
+	);
+	assert!(exported.pages > 2);
+	let table_width = geometry.text_px().0 * PT_PER_PX;
+	let mut words = 0;
+	for (number, id) in exported.pdf.get_pages() {
+		let bytes = exported.pdf.get_page_content(id);
+		let content = String::from_utf8_lossy(&bytes);
+		assert_rules_do_not_cross_text(&content);
+		let levels = horizontal_rule_levels(&content);
+		assert_eq!(
+			levels.len(),
+			3,
+			"page {number} must keep top, header and bottom rules: {levels:?}"
+		);
+		assert!(
+			(levels[0].1 - 1.5).abs() < 0.01
+				&& (levels[1].1 - 0.75).abs() < 0.01
+				&& (levels[2].1 - 1.5).abs() < 0.01,
+			"page {number} rule widths: {levels:?}"
+		);
+		for level in &levels {
+			assert!(
+				(level.2 - table_width).abs() < 0.5,
+				"page {number}: duplicated or incomplete rule at {level:?}"
+			);
+		}
+		let text =
+			without_whitespace(&exported.pdf.extract_text(&[number]).unwrap());
+		assert!(text.contains("Head"), "page {number} misses header");
+		words += text.matches("word").count();
+	}
+	assert_eq!(words, 260);
+	let all: String = (1..=exported.pages as u32)
+		.map(|page| exported.pdf.extract_text(&[page]).unwrap())
+		.collect();
+	assert_eq!(all.matches("START").count(), 1);
+	assert_eq!(all.matches("END").count(), 1);
+	assert_eq!(all.matches("Tail").count(), 1);
+}
+
+#[test]
+fn a_tall_row_exports_each_line_once_with_repeated_headers() {
+	let long = "word ".repeat(260);
+	let source = format!(
+		"| Head | Side |\n|---|---|\n| START {long} END | side |\n| Tail | Last |\n"
+	);
+	let geometry = PageGeometry {
+		width_pt: 340.0,
+		height_pt: 120.0,
+		margin_pt: [12.0; 4],
+	};
+	let exported =
+		export_at(&source, print(), false, Metadata::default(), geometry);
+	assert!(exported.pages > 2);
+	let mut words = 0;
+	for (number, id) in exported.pdf.get_pages() {
+		let text =
+			without_whitespace(&exported.pdf.extract_text(&[number]).unwrap());
+		assert!(
+			text.contains("Head"),
+			"page {number} misses the repeated header"
+		);
+		words += text.matches("word").count();
+		let bytes = exported.pdf.get_page_content(id);
+		let content = String::from_utf8_lossy(&bytes);
+		let (lines, baselines) = horizontal_fills_and_text(&content);
+		assert!(!lines.is_empty(), "page {number} has no table borders");
+		for (left, top, right, bottom) in lines {
+			for (x, baseline, size) in &baselines {
+				let overlaps_y = baseline - size < bottom && *baseline > top;
+				let overlaps_x = *x < right && *x + size * 6.0 > left;
+				assert!(
+					!(overlaps_y && overlaps_x),
+					"page {number}: a border crosses text"
+				);
+			}
+		}
+	}
+	let all: String = (1..=exported.pages as u32)
+		.map(|page| exported.pdf.extract_text(&[page]).unwrap())
+		.collect();
+	assert_eq!(words, 260);
+	assert_eq!(all.matches("START").count(), 1);
+	assert_eq!(all.matches("END").count(), 1);
+	assert_eq!(all.matches("Tail").count(), 1);
+}
+
 /// A filled rectangle's left, bottom, width and height.
 type Fill = (f32, f32, f32, f32);
 /// A text baseline's x, y and size.

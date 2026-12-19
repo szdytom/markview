@@ -6,6 +6,7 @@ use markview_document::{
 use markview_layout::{
 	fonts::FontConfig,
 	layout::{LayoutEngine, LayoutOptions},
+	paginate::{PT_PER_PX, PageGeometry, Pagination, paginate},
 	search::{SearchIndex, SearchOptions},
 };
 use std::sync::{
@@ -883,4 +884,279 @@ fn grid_footnote_navigation_math_selection_and_reflow_share_the_visible_layout()
 			assert!(snapshot.search_selection(&hits[0], 1).is_some());
 		}
 	}
+}
+
+fn table_page(height_px: f32) -> PageGeometry {
+	let margin = 10.0;
+	PageGeometry {
+		width_pt: 400.0,
+		height_pt: height_px * PT_PER_PX + margin * 2.0,
+		margin_pt: [margin; 4],
+	}
+}
+
+fn non_repeating_bands(pagination: &Pagination, block: usize) -> Vec<usize> {
+	pagination
+		.pages
+		.iter()
+		.flatten()
+		.filter(|item| item.block == block && !item.repeat_header)
+		.flat_map(|item| item.bands.clone())
+		.collect()
+}
+
+fn assert_pages_fit(
+	pagination: &Pagination,
+	geometry: &PageGeometry,
+	block: usize,
+) {
+	let content = geometry.text_px().1;
+	for (page, items) in pagination.pages.iter().enumerate() {
+		for item in items.iter().filter(|item| item.block == block) {
+			assert!(
+				item.y >= 0.0
+					&& item.y + (item.bottom - item.top) * item.scale
+						<= content + 0.5,
+				"page {page} item overflows: {item:?}; content {content}"
+			);
+		}
+	}
+}
+
+#[test]
+fn table_rows_keep_whole_and_repeat_the_header_across_pages() {
+	let mut source = String::from("| Head A | Head B |\n|---|---|\n");
+	for row in 0..14 {
+		if row == 4 {
+			source.push_str(&format!(
+				"| long cell {} | right |\n",
+				"wrapping text ".repeat(4)
+			));
+		} else {
+			source.push_str(&format!("| a{row:02} | b{row:02} |\n"));
+		}
+	}
+	let geometry = table_page(120.0);
+	let document = markview_commonmark::parse(source);
+	let options = LayoutOptions {
+		width: geometry.text_px().0,
+		..options()
+	};
+	let snapshot = LayoutEngine::new().layout(&document, &options);
+	let flat = snapshot.flattened();
+	let pagination = paginate(&document, &flat, &geometry);
+	let rows = &flat.blocks[0].layout.table_rows;
+	assert_eq!(rows.len(), 15);
+	assert!(pagination.pages.len() > 1);
+	assert_pages_fit(&pagination, &geometry, 0);
+	let header = rows[0];
+	let header_items: Vec<_> = pagination
+		.pages
+		.iter()
+		.enumerate()
+		.flat_map(|(page, items)| {
+			items
+				.iter()
+				.filter(|item| item.block == 0 && item.repeat_header)
+				.map(move |item| (page, item))
+		})
+		.collect();
+	assert_eq!(
+		header_items.len(),
+		pagination.pages.len() - 1,
+		"every continuation page repeats the header"
+	);
+	for (page, item) in &header_items {
+		assert!(*page > 0);
+		assert_eq!(item.y, 0.0);
+		assert!((item.top - header.top).abs() < 0.01);
+		assert!((item.bottom - header.bottom).abs() < 0.01);
+	}
+	let mut covered = Vec::new();
+	for (page, items) in pagination.pages.iter().enumerate() {
+		for item in items
+			.iter()
+			.filter(|item| item.block == 0 && !item.repeat_header)
+		{
+			let start = rows
+				.iter()
+				.position(|row| (item.top - row.top).abs() < 0.01);
+			let end = rows
+				.iter()
+				.position(|row| (item.bottom - row.bottom).abs() < 0.01);
+			assert!(
+				start.is_some() && end.is_some(),
+				"page {page}: fragment {item:?} splits a row"
+			);
+			let (start, end) = (start.unwrap(), end.unwrap());
+			assert!(start <= end);
+			covered.extend(start..=end);
+		}
+	}
+	assert_eq!(covered, (0..rows.len()).collect::<Vec<_>>());
+	let bands = non_repeating_bands(&pagination, 0);
+	let max = bands.iter().copied().max().unwrap_or(0);
+	assert_eq!(bands.len(), max + 1);
+	assert!(bands.iter().enumerate().all(|(index, band)| index == *band));
+}
+
+#[test]
+fn a_tall_row_splits_at_line_bands_and_repeats_the_header() {
+	let long = "word ".repeat(260);
+	let rows = [
+		TableRow {
+			cells: vec![
+				cell("Head", CellKind::Header, 1, 1),
+				cell("Side", CellKind::Header, 1, 1),
+			],
+		},
+		TableRow {
+			cells: vec![
+				cell(&long, CellKind::Data, 1, 1),
+				cell("Side one", CellKind::Data, 1, 1),
+			],
+		},
+		TableRow {
+			cells: vec![
+				cell("Tail", CellKind::Data, 1, 1),
+				cell("End", CellKind::Data, 1, 1),
+			],
+		},
+	];
+	let groups = vec![
+		TableGroup {
+			kind: TableGroupKind::Head,
+			rows: vec![rows[0].clone()],
+		},
+		TableGroup {
+			kind: TableGroupKind::Body,
+			rows: rows[1..].to_vec(),
+		},
+	];
+	let table = make(
+		BlockKind::Table(Table {
+			caption: None,
+			columns: vec![TableColumn { align: None }; 2],
+			groups,
+		}),
+		Vec::new(),
+	);
+	let document =
+		DocumentBuilder::new(DocumentRevision::new(1)).finish(vec![table]);
+	let geometry = table_page(110.0);
+	let options = LayoutOptions {
+		width: geometry.text_px().0,
+		..options()
+	};
+	let snapshot = LayoutEngine::new().layout(&document, &options);
+	let flat = snapshot.flattened();
+	let pagination = paginate(&document, &flat, &geometry);
+	assert!(pagination.pages.len() > 2);
+	assert_pages_fit(&pagination, &geometry, 0);
+	let rows = &flat.blocks[0].layout.table_rows;
+	let tall = rows[1];
+	let header = rows[0];
+	let mut repeated = 0;
+	for page in &pagination.pages {
+		for item in page.iter().filter(|item| item.block == 0) {
+			if item.repeat_header {
+				repeated += 1;
+				assert!((item.top - header.top).abs() < 0.01);
+			} else {
+				let starts_row =
+					rows.iter().any(|row| (item.top - row.top).abs() < 0.01);
+				let ends_row = rows
+					.iter()
+					.any(|row| (item.bottom - row.bottom).abs() < 0.01);
+				let inside_tall = item.top >= tall.top - 0.01
+					&& item.bottom <= tall.bottom + 0.01;
+				let starts_and_cuts_tall = starts_row
+					&& item.bottom >= tall.top - 0.01
+					&& item.bottom <= tall.bottom + 0.01;
+				assert!(
+					(starts_row && ends_row)
+						|| inside_tall
+						|| starts_and_cuts_tall,
+					"unexpected fragment {item:?}"
+				);
+			}
+		}
+	}
+	assert!(
+		repeated > 0,
+		"continuation pages repeat the tall row's header"
+	);
+	let bands = non_repeating_bands(&pagination, 0);
+	let max = bands.iter().copied().max().unwrap_or(0);
+	assert_eq!(bands.len(), max + 1);
+	assert!(bands.iter().enumerate().all(|(index, band)| index == *band));
+}
+
+#[test]
+fn an_oversized_header_splits_without_repeating_or_looping() {
+	let long = "header ".repeat(300);
+	let rows = vec![
+		TableRow {
+			cells: vec![
+				cell(&long, CellKind::Header, 1, 1),
+				cell("Side", CellKind::Header, 1, 1),
+			],
+		},
+		TableRow {
+			cells: vec![
+				cell("Body", CellKind::Data, 1, 1),
+				cell("End", CellKind::Data, 1, 1),
+			],
+		},
+	];
+	let table = make(
+		BlockKind::Table(Table {
+			caption: None,
+			columns: vec![TableColumn { align: None }; 2],
+			groups: vec![TableGroup {
+				kind: TableGroupKind::Body,
+				rows,
+			}],
+		}),
+		Vec::new(),
+	);
+	// Mark the first row as a header group so the repeat path is exercised.
+	let BlockKind::Table(mut table_data) = table.kind().clone() else {
+		unreachable!()
+	};
+	table_data.groups = vec![
+		TableGroup {
+			kind: TableGroupKind::Head,
+			rows: vec![table_data.groups[0].rows[0].clone()],
+		},
+		TableGroup {
+			kind: TableGroupKind::Body,
+			rows: vec![table_data.groups[0].rows[1].clone()],
+		},
+	];
+	let table = make(BlockKind::Table(table_data), Vec::new());
+	let document =
+		DocumentBuilder::new(DocumentRevision::new(1)).finish(vec![table]);
+	let geometry = table_page(110.0);
+	let options = LayoutOptions {
+		width: geometry.text_px().0,
+		..options()
+	};
+	let snapshot = LayoutEngine::new().layout(&document, &options);
+	let flat = snapshot.flattened();
+	let pagination = paginate(&document, &flat, &geometry);
+	assert!(pagination.pages.len() > 1);
+	assert!(
+		pagination
+			.pages
+			.iter()
+			.flatten()
+			.all(|item| !item.repeat_header),
+		"a header taller than the page cannot repeat"
+	);
+	assert_pages_fit(&pagination, &geometry, 0);
+	let bands = non_repeating_bands(&pagination, 0);
+	let max = bands.iter().copied().max().unwrap_or(0);
+	assert_eq!(bands.len(), max + 1);
+	assert!(bands.iter().enumerate().all(|(index, band)| index == *band));
 }

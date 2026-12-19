@@ -355,6 +355,8 @@ pub struct HeadingAnchor {
 pub struct BlockLayout {
 	pub scene: Scene,
 	pub page_constraints: GeometryArray<PageConstraint>,
+	/// Rows of a block-level table, in source order, for page breaking.
+	pub table_rows: GeometryArray<TableRow>,
 	pub text: GeometryArray<TextNode>,
 	pub draws: DrawBuffer,
 	/// Inline decoration draw indices and their owning text rows, in draw order.
@@ -382,6 +384,22 @@ pub struct PageConstraint {
 	pub orphans: Option<u16>,
 	pub widows: Option<u16>,
 	pub keep_together: bool,
+}
+
+/// Which part of a table a paginated row belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableRowKind {
+	Header,
+	Body,
+	Foot,
+}
+
+/// One laid-out table row, in block-local coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TableRow {
+	pub top: f32,
+	pub bottom: f32,
+	pub kind: TableRowKind,
 }
 
 #[derive(Clone, Debug)]

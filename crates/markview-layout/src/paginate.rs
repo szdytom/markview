@@ -12,6 +12,7 @@
 mod furniture;
 #[cfg(test)]
 mod proptests;
+mod table;
 #[cfg(test)]
 mod tests;
 use crate::{
@@ -112,6 +113,8 @@ struct Prepared {
 	scale: f32,
 	/// A heading travels with the block that follows it.
 	keep_with_next: bool,
+	/// Row-based pagination for a block-level table.
+	table: Option<table::TablePlan>,
 }
 
 /// A run of one block's bands placed on one page.
@@ -131,6 +134,11 @@ pub struct PageItem {
 	/// the container's horizontal edges and rounded corners.
 	pub first: bool,
 	pub last: bool,
+	/// This item redraws a repeated table header above a continuation page.
+	pub repeat_header: bool,
+	/// A continuation table fragment opens a page without a repeated header
+	/// and may need the table's defined top border.
+	pub carry_top: bool,
 }
 
 /// The pages a document breaks into.
@@ -338,6 +346,7 @@ fn prepare(
 			);
 		}
 	}
+	let table = table::plan(block, layout, &bands);
 	let lead = bands.first().map(|band| band.top).unwrap_or(0.0);
 	let trail = bands
 		.last()
@@ -352,6 +361,7 @@ fn prepare(
 		keep_with_next: block
 			.map(|block| matches!(block.kind(), BlockKind::Heading { .. }))
 			.unwrap_or(false),
+		table,
 	}
 }
 
@@ -415,6 +425,18 @@ pub fn paginate(
 	let mut used = 0.0_f32;
 	for block in 0..prepared.len() {
 		let block_prepared = &prepared[block];
+		if let Some(table) = &block_prepared.table {
+			table::paginate_table(
+				block,
+				block_prepared,
+				table,
+				content.1,
+				&mut pages,
+				&mut current,
+				&mut used,
+			);
+			continue;
+		}
 		let mut band = 0;
 		while band < block_prepared.bands.len() {
 			// A block owns its whole vertical extent: from its top edge, across
@@ -492,6 +514,8 @@ pub fn paginate(
 						bottom: last,
 						first: false,
 						last: false,
+						repeat_header: false,
+						carry_top: false,
 					});
 				}
 			}
@@ -518,6 +542,9 @@ pub fn paginate(
 fn mark_fragment_edges(pages: &mut [Vec<PageItem>], prepared: &[Prepared]) {
 	for page in pages {
 		for item in page {
+			if item.repeat_header {
+				continue;
+			}
 			let count = prepared[item.block].bands.len();
 			item.first = item.bands.start == 0;
 			item.last = item.bands.end == count;
@@ -572,7 +599,9 @@ fn collect_anchors(
 			}
 			for (page, items) in pages.iter().enumerate() {
 				let Some(item) = items.iter().find(|item| {
-					item.block == index && item.bands.contains(&band)
+					item.block == index
+						&& !item.repeat_header
+						&& item.bands.contains(&band)
 				}) else {
 					continue;
 				};

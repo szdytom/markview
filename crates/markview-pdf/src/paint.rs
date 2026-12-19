@@ -572,6 +572,64 @@ impl Painter<'_> {
 				}
 			}
 		}
+		self.table_fragment_borders(surface, layout, frame, item);
+	}
+
+	/// Paints the theme-defined top and bottom rules of a table fragment
+	/// whose own cells do not already draw that boundary.
+	fn table_fragment_borders(
+		&self,
+		surface: &mut Surface<'_>,
+		layout: &BlockLayout,
+		frame: Frame,
+		item: &PageItem,
+	) {
+		if item.repeat_header || layout.table_rows.is_empty() {
+			return;
+		}
+		let first = layout.table_rows[0];
+		let last = *layout.table_rows.last().unwrap();
+		if item.carry_top
+			&& item.top >= first.top - 0.5
+			&& item.top <= last.bottom + 0.5
+		{
+			for edge in table_edge_segments(layout, item, true) {
+				self.table_edge_segment(surface, frame, item, &edge);
+			}
+		}
+		if item.bottom >= first.top - 0.5 && item.bottom <= last.bottom + 0.5 {
+			for edge in table_edge_segments(layout, item, false) {
+				self.table_edge_segment(surface, frame, item, &edge);
+			}
+		}
+	}
+
+	fn table_edge_segment(
+		&self,
+		surface: &mut Surface<'_>,
+		frame: Frame,
+		item: &PageItem,
+		edge: &TableBorderSegment,
+	) {
+		let bottom = if edge.top { item.top } else { item.bottom };
+		let y = if edge.top {
+			bottom + edge.offset
+		} else {
+			bottom + edge.offset - edge.width
+		};
+		let Some(rect) = frame.rect(LocalRect {
+			x: edge.x,
+			y,
+			w: edge.w,
+			h: edge.width,
+		}) else {
+			return;
+		};
+		self.solid(
+			surface,
+			rect,
+			Paint::Scoped(edge.chain, edge.condition, ColorField::BorderColor),
+		);
 	}
 
 	/// Shows one run of glyph draws as a single string. The run ends where the
@@ -1247,6 +1305,113 @@ impl Painter<'_> {
 			}
 		}
 		out
+	}
+}
+
+struct TableBorderSegment {
+	x: f32,
+	w: f32,
+	width: f32,
+	offset: f32,
+	top: bool,
+	chain: u128,
+	condition: Condition,
+}
+
+/// Collect the theme's outer rules, unless cells already draw this fragment's
+/// boundary. Collapsed and per-cell borders use the same edge test.
+fn table_edge_segments(
+	layout: &BlockLayout,
+	item: &PageItem,
+	top: bool,
+) -> Vec<TableBorderSegment> {
+	let first = layout.table_rows[0];
+	let last = *layout.table_rows.last().unwrap();
+	let mut out = Vec::new();
+	for draw in &layout.draws {
+		let Draw::Box {
+			rect,
+			chain,
+			condition,
+			border,
+			left_only,
+			decoration,
+			..
+		} = draw
+		else {
+			continue;
+		};
+		if !matches!(condition, Condition::Cell | Condition::Header) {
+			continue;
+		}
+		let (y, boundary, outer, source) = if top {
+			(
+				rect.y,
+				item.top,
+				first.top,
+				rect.y >= first.top - 0.5 && rect.y < first.bottom,
+			)
+		} else {
+			let end = rect.y + rect.h;
+			(
+				end,
+				item.bottom,
+				last.bottom,
+				end > last.top && end <= last.bottom + 0.5,
+			)
+		};
+		let present = (y - boundary).abs() <= 0.25
+			&& if top { y < item.bottom } else { y > item.top };
+		if !source && !present {
+			continue;
+		}
+		let before = out.len();
+		let mut push = |x: f32, w: f32, width: f32, offset: f32| {
+			if w > 0.0 && width > 0.0 {
+				out.push(TableBorderSegment {
+					x,
+					w,
+					width,
+					offset: y - outer + offset,
+					top,
+					chain,
+					condition,
+				});
+			}
+		};
+		if let Some(decoration) = decoration {
+			horizontal_cell_edges(rect, top, &decoration, push);
+		} else if !left_only {
+			push(rect.x, rect.w, border, 0.0);
+		}
+		if present && out.len() > before {
+			return Vec::new();
+		}
+	}
+	out
+}
+
+fn horizontal_cell_edges(
+	rect: LocalRect,
+	top: bool,
+	decoration: &markview_layout::scene::BoxDecoration,
+	mut push: impl FnMut(f32, f32, f32, f32),
+) {
+	push(
+		rect.x,
+		rect.w,
+		decoration.edges[if top { 0 } else { 2 }],
+		0.0,
+	);
+	for edge in &decoration.border_rects {
+		let offset = if top {
+			edge.y
+		} else {
+			edge.y + edge.h - rect.h
+		};
+		if offset.abs() <= 0.5 && edge.w > edge.h {
+			push(rect.x + edge.x, edge.w, edge.h, offset);
+		}
 	}
 }
 

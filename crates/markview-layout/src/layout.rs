@@ -307,6 +307,8 @@ struct BlockContext<'a> {
 	enum_depth: usize,
 	/// Digits reserved by the widest footnote number in this document.
 	footnote_column: u32,
+	/// How many tables enclose the block being laid out.
+	table_depth: usize,
 }
 pub struct LayoutEngine {
 	equations: equations::Cache,

@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
-	document::{AnchorId, DocumentBuilder, DocumentRevision},
-	scene::{HeadingAnchor, Paint, PlacedBlock, Rect},
+	document::{
+		AnchorId, BlockKind, DocumentBuilder, DocumentRevision, Table,
+		TableGroup, TableGroupKind, TableRow as DocumentTableRow,
+	},
+	scene::{HeadingAnchor, Paint, PlacedBlock, Rect, TableRow, TableRowKind},
 };
 use proptest::prelude::*;
 use std::sync::Arc;
@@ -265,5 +268,101 @@ proptest! {
 		for item in pagination.pages.iter().flatten() {
 			prop_assert!(item.y + item.bottom - item.top <= f32::from(height) + 0.5);
 		}
+	}
+}
+
+proptest! {
+	#[test]
+	fn table_rows_break_cleanly_repeat_only_the_header_and_conserve_bands(
+		row_specs in prop::collection::vec(
+			prop::collection::vec(4u16..14, 1..3),
+			1..12,
+		),
+		header_rows in 1usize..4,
+		height in 70u16..141,
+	) {
+		let header_rows = header_rows.min(row_specs.len());
+		let mut builder = DocumentBuilder::new(DocumentRevision::new(1));
+		let table = builder.block(
+			Vec::new(),
+			BlockKind::Table(Table {
+				caption: None,
+				columns: Vec::new(),
+				groups: vec![TableGroup {
+					kind: TableGroupKind::Body,
+					rows: (0..row_specs.len())
+						.map(|_| DocumentTableRow { cells: Vec::new() })
+						.collect(),
+				}],
+			}),
+		);
+		let mut layout = BlockLayout::default();
+		let mut y = 0.0_f32;
+		let mut header_bottom = 0.0_f32;
+		let mut band_count = 0usize;
+		for (row, spec) in row_specs.iter().enumerate() {
+			let top = y;
+			let mut band_y = top + 1.0;
+			for band in spec {
+				let bottom = band_y + f32::from(*band);
+				layout.draws.push(Draw::Rect(
+					Rect { x: 0.0, y: band_y, w: 20.0, h: f32::from(*band) },
+					Paint::Text,
+				));
+				band_count += 1;
+				band_y = bottom + 1.0;
+			}
+			y = band_y;
+			layout.table_rows.push(TableRow {
+				top,
+				bottom: y,
+				kind: if row < header_rows {
+					TableRowKind::Header
+				} else {
+					TableRowKind::Body
+				},
+			});
+			if row + 1 == header_rows {
+				header_bottom = y;
+			}
+		}
+		layout.height = y;
+		let content_height = f32::from(height);
+		let snapshot = LayoutSnapshot {
+			blocks: vec![place(table.id(), layout)],
+			..Default::default()
+		};
+		let document = builder.finish(vec![table]);
+		let pagination = paginate(&document, &snapshot, &geometry(content_height));
+		prop_assert!(!pagination.pages.is_empty());
+		prop_assert!(pagination.pages.len() <= band_count + 2);
+		let mut seen_bands = Vec::new();
+		let mut seen_non_repeat = false;
+		for (page, items) in pagination.pages.iter().enumerate() {
+			let mut repeated = 0;
+			for item in items {
+				prop_assert_eq!(item.block, 0);
+				if item.repeat_header {
+					repeated += 1;
+					prop_assert!(seen_non_repeat, "a header repeated before any table content");
+					prop_assert!(page > 0);
+					prop_assert_eq!(item.y, 0.0);
+					prop_assert!(item.top.abs() <= 0.001);
+					prop_assert!((item.bottom - header_bottom).abs() <= 0.001);
+					prop_assert!(item.bands.start == 0);
+					continue;
+				}
+				seen_non_repeat = true;
+				prop_assert!(item.bands.start < item.bands.end);
+				prop_assert!(
+					item.y >= -0.001
+						&& item.y + (item.bottom - item.top) * item.scale
+							<= content_height + 0.5
+				);
+				seen_bands.extend(item.bands.clone());
+			}
+			prop_assert!(repeated <= 1);
+		}
+		prop_assert_eq!(seen_bands, (0..band_count).collect::<Vec<_>>());
 	}
 }

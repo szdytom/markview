@@ -159,6 +159,7 @@ fn cancelled_and_empty_lists_restore_depths_and_appearance() {
 				marker_depth: 2,
 				enum_depth: 3,
 				footnote_column: 1,
+				table_depth: 0,
 			};
 			let appearance = format!("{:?}", context.shaper.appearance);
 			let mut out = BlockLayout::default();

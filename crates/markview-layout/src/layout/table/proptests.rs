@@ -122,7 +122,7 @@ proptest! {
 		let context = BlockContext {
 			nested: None, cancelled: &|| false, fields: Default::default(),
 			shaper: &mut engine.shaper, math: &mut engine.math, images: &images,
-			highlight_cache: engine.highlights.results(), marker_depth: 0, enum_depth: 0, footnote_column: 1,
+			highlight_cache: engine.highlights.results(), marker_depth: 0, enum_depth: 0, footnote_column: 1, table_depth: 0,
 		};
 		let opts = LayoutOptions::default();
 		let (placed, rows) = context.build_grid(&table, width, &opts, &TextAppearance::default(), false);

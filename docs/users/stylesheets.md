@@ -311,7 +311,7 @@ border_edges = [0, 0, 2, 0]
 
 In `collapse` mode, the wider adjoining edge wins; ties go to the upper or left cell. The winning edge keeps its color and is drawn inward in its original cell. Cell padding and text placement are unchanged. Horizontal borders separated by `space_before` or `space_after` remain independent. Collapsed cells have square corners; use `separate` for rounded cells. A stylesheet with no resolved `border_collapse` declaration uses `separate`, while themes layered over the bundled defaults inherit `collapse`.
 
-For horizontal-only tables, assign each shared edge to one row (normally its bottom edge). Header and last-row rules can set their own border colors; a one-row table can use a combined `header` + `last_child` rule. PDF fragments retain the top edge/corners only on the opening fragment and the bottom edge/corners only on the closing fragment.
+For horizontal-only tables, assign each shared edge to one row (normally its bottom edge). Header and last-row rules can set their own border colors; a one-row table can use a combined `header` + `last_child` rule. In PDF export, table fragments break between rows so cell borders stay complete across pages, and each fragment keeps the theme-defined top and bottom rules its own cells do not already draw. Continuation pages repeat the leading header rows, including their rules, text, and links; a row taller than the page splits between its lines, while a header taller than the page is not repeated.
 
 ```toml
 [[rule]]

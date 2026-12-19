@@ -67,6 +67,7 @@ pub(crate) struct LeafGeometry {
 	overflow: Box<[super::Overflow]>,
 	anchors: Box<[super::HeadingAnchor]>,
 	constraints: Box<[super::PageConstraint]>,
+	rows: Box<[super::TableRow]>,
 	decorations: Box<[(usize, Range<f32>)]>,
 }
 
@@ -110,6 +111,7 @@ struct Cursor {
 	overflow: usize,
 	anchors: usize,
 	constraints: usize,
+	rows: usize,
 	decorations: usize,
 }
 
@@ -124,6 +126,7 @@ struct Span {
 	overflow: Range<usize>,
 	anchors: Range<usize>,
 	constraints: Range<usize>,
+	rows: Range<usize>,
 	decorations: Range<usize>,
 }
 
@@ -183,6 +186,7 @@ impl BlockLayout {
 			overflow: self.overflow.len(),
 			anchors: self.anchors.len(),
 			constraints: self.page_constraints.len(),
+			rows: self.table_rows.len(),
 			decorations: self.inline_decorations.len(),
 		}
 	}
@@ -201,6 +205,7 @@ impl BlockLayout {
 				overflow: start.overflow..end.overflow,
 				anchors: start.anchors..end.anchors,
 				constraints: start.constraints..end.constraints,
+				rows: start.rows..end.rows,
 				decorations: start.decorations..end.decorations,
 			});
 		}
@@ -353,6 +358,7 @@ impl BlockLayout {
 		seal!(
 			text,
 			page_constraints,
+			table_rows,
 			inline_decorations,
 			overflow,
 			link_occurrences,
@@ -362,6 +368,12 @@ impl BlockLayout {
 
 	/// Convert the builder's temporary coordinates into node-local geometry once.
 	pub(crate) fn seal_scene(&mut self) {
+		fn localize_rows(rows: &mut [super::TableRow], y: f32) {
+			for row in rows {
+				row.top -= y;
+				row.bottom -= y;
+			}
+		}
 		fn localize_text(text: &mut crate::text::TextNode, x: f32, y: f32) {
 			if let Some(rect) = &mut text.codeblock {
 				rect.x -= x;
@@ -418,6 +430,7 @@ impl BlockLayout {
 				constraint.top -= y;
 				constraint.bottom -= y;
 			}
+			localize_rows(&mut self.table_rows[span.rows.clone()], y);
 			for (_, rows) in
 				&mut self.inline_decorations[span.decorations.clone()]
 			{
@@ -483,6 +496,7 @@ impl BlockLayout {
 					constraints: self.page_constraints
 						[span.constraints.clone()]
 					.into(),
+					rows: self.table_rows[span.rows.clone()].into(),
 					decorations: self.inline_decorations
 						[span.decorations.clone()]
 					.into(),
@@ -603,6 +617,7 @@ impl BlockLayout {
 		));
 		self.page_constraints
 			.extend_from_slice(&previous.constraints);
+		self.table_rows.extend_from_slice(&previous.rows);
 		self.inline_decorations
 			.extend(previous.decorations.iter().map(|(command, rows)| {
 				(start.draws + command - origin.draws, rows.clone())
@@ -941,6 +956,13 @@ impl PlacedBlock {
 					bottom: c.bottom + p.offset[1] + p.height
 						- self.layout.scene.nodes[span.node].height,
 					..*c
+				});
+			}
+			for row in &self.layout.table_rows[span.rows.clone()] {
+				out.table_rows.push(super::TableRow {
+					top: row.top + p.offset[1],
+					bottom: row.bottom + p.offset[1],
+					..*row
 				});
 			}
 			for (command, rows) in
@@ -1291,6 +1313,7 @@ impl LeafGeometry {
 			"page_constraints",
 			visit,
 		);
+		allocation(&self.rows, self.rows.len(), "table_rows", visit);
 		allocation(
 			&self.decorations,
 			self.decorations.len(),

@@ -44,6 +44,7 @@ fn heights(source: &str, y: f32, options: &LayoutOptions) -> Vec<f32> {
 		marker_depth: 0,
 		enum_depth: 0,
 		footnote_column: 1,
+		table_depth: 0,
 	};
 	document
 		.blocks()

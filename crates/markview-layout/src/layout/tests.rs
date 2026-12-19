@@ -1224,6 +1224,7 @@ fn cjk_boundaries_and_hyphenation() {
 		marker_depth: 0,
 		enum_depth: 0,
 		footnote_column: 1,
+		table_depth: 0,
 	};
 	let p = context.prepare(&rich, 18.0, &mut out);
 	let units = context.units(&p, 18.0, false, true, 760.0, Default::default());
@@ -3238,6 +3239,7 @@ fn typst_hyphenation_can_be_turned_off_for_a_passage() {
 			marker_depth: 0,
 			enum_depth: 0,
 			footnote_column: 1,
+			table_depth: 0,
 		};
 		let p = context.prepare(&rich, 18.0, &mut out);
 		let units =
@@ -3346,6 +3348,7 @@ fn inline_code_breaks_for_free_at_word_edges_and_cheaply_inside_a_word() {
 		marker_depth: 0,
 		enum_depth: 0,
 		footnote_column: 1,
+		table_depth: 0,
 	};
 	let p = context.prepare(rich, 18.0, &mut out);
 	let breaks: Vec<(usize, f64, f32)> = context
@@ -3475,6 +3478,7 @@ fn typst_curly_quotes_break_like_cjk_brackets() {
 			marker_depth: 0,
 			enum_depth: 0,
 			footnote_column: 1,
+			table_depth: 0,
 		};
 		let p = context.prepare(&rich, 18.0, &mut out);
 		context
@@ -3624,6 +3628,7 @@ fn a_hyphen_near_a_word_edge_costs_more_than_one_in_the_middle() {
 		marker_depth: 0,
 		enum_depth: 0,
 		footnote_column: 1,
+		table_depth: 0,
 	};
 	let p = context.prepare(&rich, 18.0, &mut out);
 	let found: Vec<(usize, f64)> = context

@@ -73,7 +73,7 @@ proptest! {
 		}
 		layout.text.push(node);
 		let snapshot = LayoutSnapshot { blocks: vec![PlacedBlock { id: BlockId::new(1).unwrap(), content: Default::default(), y: 0.0, layout: Arc::new(layout), flow: Arc::default() }], height: 80.0, ..Default::default() };
-		let pagination = Pagination { pages: vec![vec![PageItem { block: 0, bands: 0..1, scale: 1.0, y: 0.0, top: 0.0, bottom: 80.0, first: true, last: true }]], ..Default::default() };
+		let pagination = Pagination { pages: vec![vec![PageItem { block: 0, bands: 0..1, scale: 1.0, y: 0.0, top: 0.0, bottom: 80.0, first: true, last: true, repeat_header: false, carry_top: false }]], ..Default::default() };
 		let geometry = PageGeometry { width_pt: 400.0, height_pt: 300.0, margin_pt: [20.0; 4] };
 		let mut sheet = Stylesheet::default();
 		sheet.page.footer_center = Some(String::new());

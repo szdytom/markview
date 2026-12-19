@@ -29,6 +29,7 @@ at the same level, without `[brackets]`.
 
 ### Changed
 
+- Keep PDF table rows whole where they fit, repeat header rows on continuation pages, and keep each table fragment's theme-defined top and bottom rules complete, including for oversized rows and three-line tables; links and selectable text are preserved.
 - Page through documents by rendered lines, keeping up to two complete lines of context and at least half a viewport; Shift+Space now pages backward. Tall content falls back to 90% of the viewport.
 - Draw underlines below the baseline with a size-scaled thickness, skipping descending glyph outlines while keeping CJK text and strikethrough continuous in reader and PDF output.
 - Add quarter-em spacing on the outer side of half-width parentheses and square brackets beside Han or kana, with the same compression and line-break behavior as mixed-script spacing.

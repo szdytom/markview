@@ -27,9 +27,11 @@ highest-priority style first. Header/footer templates accept `{page}`, `{pages}`
 command options follow the subcommand, while `--offline` is global.
 
 `--watch` remains running and observes the document and local images. Ctrl+C
-ends it. Disclosures expand for export; links become PDF annotations. Oversized
-content can be scaled or reported on stderr. Inspect the output when changing
-paper size or exporting unusually wide tables.
+ends it. Disclosures expand for export; links become PDF annotations. Tables
+break between rows when they cross pages and repeat their header rows on
+continuation pages; a row taller than the page splits between its lines.
+Oversized content can be scaled or reported on stderr. Inspect the output when
+changing paper size or exporting unusually wide tables.
 
 ## Resource permissions
 

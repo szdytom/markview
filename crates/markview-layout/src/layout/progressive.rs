@@ -673,6 +673,7 @@ impl Measurement<'_> {
 				marker_depth: 0,
 				enum_depth: 0,
 				footnote_column: self.pass.footnote_column,
+				table_depth: 0,
 			}
 			.block(
 				job.block,

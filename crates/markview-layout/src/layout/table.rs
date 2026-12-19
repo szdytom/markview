@@ -11,7 +11,7 @@ use crate::{
 	document::{BlockKind, CellAlign, CellKind, Table, TableCell},
 	scene::{
 		BlockLayout, BoxDecoration, Draw, HeadingAnchor, Overflow,
-		PageConstraint, Rect,
+		PageConstraint, Rect, TableRowKind,
 	},
 	style::{BorderCollapse, Condition, Rule, TextAppearance},
 };
@@ -166,6 +166,25 @@ impl BlockContext<'_> {
 		let mut row_tops = vec![0_f32; rows + 1];
 		let start_draws = out.draws.len();
 		let overflow_start = out.overflow.len();
+		let outer_table = self.table_depth == 0;
+		let mut row_kinds = Vec::with_capacity(rows);
+		for group in &table.groups {
+			let kind = match group.kind {
+				markview_document::TableGroupKind::Head => TableRowKind::Header,
+				markview_document::TableGroupKind::Body => TableRowKind::Body,
+				markview_document::TableGroupKind::Foot => TableRowKind::Foot,
+			};
+			for _ in &group.rows {
+				if row_kinds.len() == rows {
+					break;
+				}
+				row_kinds.push(kind);
+			}
+			if row_kinds.len() == rows {
+				break;
+			}
+		}
+		self.table_depth += 1;
 		for row in 0..rows {
 			let top = y + row_tops[row];
 			self.shaper.appearance = table_appearance.clone();
@@ -247,9 +266,19 @@ impl BlockContext<'_> {
 				require_height(&mut row_tops, row, entry.rowspan, required);
 			}
 		}
+		self.table_depth -= 1;
 		let grid_height = row_tops[rows];
 		for top in &mut row_tops {
 			*top += y;
+		}
+		if outer_table {
+			for row in 0..rows {
+				out.table_rows.push(crate::scene::TableRow {
+					top: row_tops[row],
+					bottom: row_tops[row + 1],
+					kind: row_kinds[row],
+				});
+			}
 		}
 		// Fill the cell boxes now that every row height is final.
 		for cell in &placed {

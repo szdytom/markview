@@ -89,6 +89,7 @@ impl PlacedBlock {
 			+ b.text.heap_bytes()
 			+ b.text.iter().map(TextNode::heap_bytes).sum::<usize>()
 			+ b.page_constraints.heap_bytes()
+			+ b.table_rows.heap_bytes()
 			+ b.inline_decorations.heap_bytes()
 			+ b.overflow.heap_bytes()
 			+ b.links.storage_bytes()
@@ -141,6 +142,7 @@ impl BlockLayout {
 		self.scene.visit_storage(visit);
 		self.page_constraints
 			.visit_storage("page_constraints", visit);
+		self.table_rows.visit_storage("table_rows", visit);
 		self.inline_decorations.visit_storage("decorations", visit);
 		self.overflow.visit_storage("overflow", visit);
 		self.links.visit_storage(visit);
