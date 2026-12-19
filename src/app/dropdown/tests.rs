@@ -245,6 +245,7 @@ fn an_open_option_is_a_button_the_pointer_can_hit() {
 fn window_border_commits_from_keyboard_and_pointer_for_next_launch() {
 	use crate::settings::WindowBorder;
 	let mut app = app_with_panel();
+	*app.preferences.settings_scroll_mut() = 120.0.into();
 	let initial = app.frame.border;
 	app.readers.session.path = Some("/tmp/layout.md".into());
 	app.action(Command::Chrome(ChromeCommand::ToggleDropdown(

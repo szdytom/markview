@@ -71,6 +71,9 @@ impl<P: super::SendEvent> App<P> {
 		drag.update(&layout, self.interaction.pointer.cursor().0);
 		self.tab_strip.drag = Some(drag);
 		if drag.moving {
+			if self.readers.is_temporary(drag.index) {
+				self.pin_tab(drag.index);
+			}
 			self.tab_strip
 				.retarget_shift(&layout, &self.tab_metrics.widths);
 			self.redraw();
@@ -82,6 +85,9 @@ impl<P: super::SendEvent> App<P> {
 		let Some(drag) = self.tab_strip.drag else {
 			return;
 		};
+		if drag.moving && self.readers.is_temporary(drag.index) {
+			self.pin_tab(drag.index);
+		}
 		let Some(to) = drag.drop_index() else {
 			return;
 		};

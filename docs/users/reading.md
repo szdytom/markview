@@ -74,7 +74,11 @@ Ctrl+Shift+O on other desktop platforms. A directory argument also works. The
 sidebar lists `.md`, `.markdown` and `.mdown` files. The start page reopens recent
 workspaces; Quick access and Ctrl+P find files by name or relative path.
 
-Click folders to expand them and files to open tabs. External changes update the
+Click folders to expand them and files to open tabs. With **Reuse preview tab
+in file tree** enabled, single-clicking a file reuses one temporary tab per
+window with an italic label. To keep it open, double-click the file or its tab,
+drag the tab, or middle-click the file. Disabling the option also keeps the
+current preview open as a regular tab. External changes update the
 tree; **Refresh** requests an immediate check. **Hide excluded entries** hides
 hidden names and common build/dependency directories. Turning it off reveals
 those entries, but does not follow symbolic links or read `.gitignore` rules.

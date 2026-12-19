@@ -106,6 +106,31 @@ impl Tabs {
 	pub(super) fn entries(&self) -> &[ReaderTab] {
 		&self.entries
 	}
+	pub(super) fn temporary_index(&self) -> Option<usize> {
+		self.entries.iter().position(|tab| tab.temporary)
+	}
+	pub(super) fn is_temporary(&self, index: usize) -> bool {
+		self.entries.get(index).is_some_and(|tab| tab.temporary)
+	}
+	/// Marks the tab regular; a temporary preview becomes a pinned tab.
+	pub(super) fn set_temporary(&mut self, index: usize, temporary: bool) {
+		if let Some(tab) = self.entries.get_mut(index) {
+			tab.temporary = temporary;
+		}
+	}
+	pub(super) fn pin(&mut self, index: usize) -> bool {
+		let Some(tab) = self.entries.get_mut(index) else {
+			return false;
+		};
+		std::mem::take(&mut tab.temporary)
+	}
+	pub(super) fn pin_all(&mut self) -> bool {
+		let mut pinned = false;
+		for tab in &mut self.entries {
+			pinned |= std::mem::take(&mut tab.temporary);
+		}
+		pinned
+	}
 	/// The session that owns the tab at `index`, including the active one.
 	pub(super) fn session_at(&self, index: usize) -> Option<&ReaderSession> {
 		self.entries.get(index).map(|tab| {
@@ -375,11 +400,35 @@ impl Tabs {
 		})
 	}
 	pub(super) fn open(&mut self, path: PathBuf, now: Instant) {
+		self.insert_open(path, now, false);
+	}
+	/// Opens a tree preview in the window's single temporary tab, or creates it.
+	/// Returns the tab index and whether a new strip entry was inserted.
+	pub(super) fn open_temporary(
+		&mut self,
+		path: PathBuf,
+		now: Instant,
+	) -> (usize, bool) {
+		if let Some(index) = self.temporary_index() {
+			self.replace_temporary(index, path, now);
+			(index, false)
+		} else {
+			(self.insert_open(path, now, true), true)
+		}
+	}
+	fn insert_open(
+		&mut self,
+		path: PathBuf,
+		now: Instant,
+		temporary: bool,
+	) -> usize {
 		// A switch ends whatever scroll was in flight in the old document.
 		self.session.cancel_scroll_animation();
 		let index = if let Some(current) = self.session.path.clone() {
 			if self.entries.is_empty() {
-				self.entries.push(ReaderTab::new(current));
+				let mut tab = ReaderTab::new(current);
+				tab.temporary = false;
+				self.entries.push(tab);
 			} else {
 				self.stash_active(now);
 			}
@@ -387,7 +436,9 @@ impl Tabs {
 		} else {
 			self.entries.len()
 		};
-		self.entries.insert(index, ReaderTab::new(path.clone()));
+		let mut tab = ReaderTab::new(path.clone());
+		tab.temporary = temporary;
+		self.entries.insert(index, tab);
 		self.active = index;
 		self.remember(self.entries[index].id);
 		self.cycle = None;
@@ -403,6 +454,42 @@ impl Tabs {
 		self.session.pending_preview_action = None;
 		self.session.jump_origin = None;
 		self.session.display.horizontal.clear();
+		index
+	}
+	fn replace_temporary(&mut self, index: usize, path: PathBuf, now: Instant) {
+		self.session.cancel_scroll_animation();
+		let version = if index == self.active() {
+			self.session.content_version
+		} else {
+			self.entries[index].session.content_version
+		};
+		let session = ReaderSession {
+			path: Some(path.clone()),
+			security: crate::security::Security::local(
+				crate::security::Trust::Trusted,
+			),
+			content_version: version + 1,
+			..ReaderSession::default()
+		};
+		let id = self.entries[index].id;
+		{
+			let tab = &mut self.entries[index];
+			tab.path = path;
+			tab.page_title = None;
+			tab.temporary = true;
+			tab.preview = None;
+			tab.geometry_bytes = 0;
+			tab.last_active = now;
+		}
+		if index == self.active() {
+			self.entries[index].session = ReaderSession::default();
+			self.session = session;
+			self.cycle = None;
+			self.remember(id);
+		} else {
+			self.entries[index].session = session;
+			self.select(index, now);
+		}
 	}
 	/// Queue a tab for first use without disturbing the active reader or worker.
 	#[cfg(test)]

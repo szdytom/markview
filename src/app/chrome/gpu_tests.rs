@@ -569,6 +569,7 @@ fn tab_strip_frames_clip_overflow_at_fractional_dpi() -> Result<()> {
 			strip: &strip,
 			widths: &metrics.widths,
 			labels: &labels,
+			tabs: &[],
 			active_tab,
 			cursor: if dragging { (150.0, 20.0) } else { (0.0, 0.0) },
 			viewport: crate::app::frame::Layout::new(
@@ -2654,6 +2655,7 @@ fn artist_reader_frames() -> Result<()> {
 					strip: &strip,
 					widths: &metrics.widths,
 					labels: &labels,
+					tabs: &[],
 					active_tab: 0,
 					cursor: (-1.0, -1.0),
 					viewport: frame.tabs,

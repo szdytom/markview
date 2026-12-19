@@ -4,7 +4,10 @@ use crate::app::tab_metrics::{
 };
 use crate::app::tab_strip::{GAP, TabDrag, TabLayout, TabStrip};
 use crate::layout::{Draw, Paint, Rect, TextShaper};
-use markview_layout::style::{ColorField as C, Condition};
+use crate::state::ReaderTab;
+use markview_layout::style::{
+	ColorField as C, Condition, TextAppearance, Variant,
+};
 use std::time::Instant;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -24,6 +27,7 @@ pub(in crate::app) struct TabBar<'a, 'b> {
 	pub(super) widths: &'a [(f32, f32)],
 	/// Each tab's readable title, in strip order.
 	pub(super) labels: &'b [String],
+	pub(super) tabs: &'b [ReaderTab],
 	pub(super) active_tab: usize,
 	pub(super) cursor: (f32, f32),
 	pub(super) viewport: Rect,
@@ -138,6 +142,13 @@ impl TabBar<'_, '_> {
 		dragging: bool,
 	) {
 		let name = &self.labels[index];
+		let temporary = self.tabs.get(index).is_some_and(|tab| tab.temporary);
+		let normal = if temporary {
+			let italic = italic_appearance(&self.ui.appearance);
+			Some(std::mem::replace(&mut self.ui.appearance, italic))
+		} else {
+			None
+		};
 		let (fitted, overflowed) =
 			fit_label(self.ui, name, rect.w - TAB_CHROME);
 		let mut content = Vec::new();
@@ -163,13 +174,37 @@ impl TabBar<'_, '_> {
 			},
 			Paint::Styled(Condition::Toolbar, C::Accent),
 		));
-		target.extend(self.ui.label(
-			&fitted,
-			12.0,
-			rect.x + LABEL_START,
-			rect.y + rect.h / 2.0 + 5.0,
-			label,
-		));
+		if temporary {
+			let appearance = self.ui.appearance.clone();
+			let paint = match label {
+				Paint::Styled(_, C::Color) => appearance.paint,
+				_ => label,
+			};
+			target.extend(
+				self.ui
+					.label_with(
+						&fitted,
+						12.0,
+						rect.x + LABEL_START,
+						rect.y + rect.h / 2.0 + 5.0,
+						&appearance,
+						paint,
+						None,
+					)
+					.0,
+			);
+		} else {
+			target.extend(self.ui.label(
+				&fitted,
+				12.0,
+				rect.x + LABEL_START,
+				rect.y + rect.h / 2.0 + 5.0,
+				label,
+			));
+		}
+		if let Some(normal) = normal {
+			self.ui.appearance = normal;
+		}
 		// Hovering the close affordance brightens it like any other icon.
 		let close_hovered =
 			close_hovered(self.cursor.0, rect, hovered, dragging);
@@ -359,6 +394,15 @@ fn draw_connected(out: &mut Vec<Draw>, rect: Rect, fill: Paint, active: bool) {
 			size: body.h,
 		});
 	}
+}
+
+fn italic_appearance(appearance: &TextAppearance) -> TextAppearance {
+	let mut italic = appearance.clone();
+	for font in &mut italic.font {
+		font.variant = Variant::Italic;
+		font.synthetic_italic = true;
+	}
+	italic
 }
 
 // At minimum width show the first two graphemes without spending space on an

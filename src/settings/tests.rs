@@ -1233,6 +1233,7 @@ fn settings_differing_from_default() -> ReaderSettings {
 		single_instance: !default.single_instance,
 		restore_session: !default.restore_session,
 		footer_path: !default.footer_path,
+		folder_preview_tabs: !default.folder_preview_tabs,
 		footnote_preview: PreviewSize::Off,
 		folder_preview: PreviewSize::Large,
 		link_preview: PreviewSize::Small,
@@ -1286,6 +1287,7 @@ fn changed_fields(
 		single_instance,
 		restore_session,
 		footer_path,
+		folder_preview_tabs,
 		footnote_preview,
 		folder_preview,
 		link_preview,
@@ -1326,6 +1328,7 @@ fn expected_changes(field: Setting) -> Vec<&'static str> {
 		Setting::SingleInstance => vec!["single_instance"],
 		Setting::RestoreSession => vec!["restore_session"],
 		Setting::FooterPath => vec!["footer_path"],
+		Setting::FolderPreviewTabs => vec!["folder_preview_tabs"],
 		Setting::PreviewSize(kind) => vec![match kind {
 			PreviewKind::Footnote => "footnote_preview",
 			PreviewKind::Folder => "folder_preview",
@@ -1384,6 +1387,9 @@ fn assert_copied(from: &ReaderSettings, to: &ReaderSettings, field: Setting) {
 			assert_eq!(to.restore_session, from.restore_session);
 		}
 		Setting::FooterPath => assert_eq!(to.footer_path, from.footer_path),
+		Setting::FolderPreviewTabs => {
+			assert_eq!(to.folder_preview_tabs, from.folder_preview_tabs);
+		}
 		Setting::PreviewSize(kind) => {
 			assert_eq!(to.preview_size(kind), from.preview_size(kind))
 		}
@@ -1398,7 +1404,7 @@ fn assert_copied(from: &ReaderSettings, to: &ReaderSettings, field: Setting) {
 
 #[test]
 fn setting_all_keeps_the_persisted_order_and_count() {
-	assert_eq!(Setting::COUNT, 21);
+	assert_eq!(Setting::COUNT, 22);
 	assert_eq!(
 		Setting::ALL,
 		[
@@ -1422,6 +1428,7 @@ fn setting_all_keeps_the_persisted_order_and_count() {
 			Setting::SingleInstance,
 			Setting::RestoreSession,
 			Setting::FooterPath,
+			Setting::FolderPreviewTabs,
 			Setting::PreviewSize(PreviewKind::Footnote),
 			Setting::PreviewSize(PreviewKind::Folder),
 			Setting::PreviewSize(PreviewKind::Link),
@@ -1484,6 +1491,7 @@ fn reader_settings_round_trip_through_config_for_non_option_fields() {
 	assert_eq!(back.single_instance, settings.single_instance);
 	assert_eq!(back.restore_session, settings.restore_session);
 	assert_eq!(back.footer_path, settings.footer_path);
+	assert_eq!(back.folder_preview_tabs, settings.folder_preview_tabs);
 	assert_eq!(back.preview_delay_ms, settings.preview_delay_ms);
 }
 
@@ -1600,6 +1608,31 @@ fn codeblock_theme_override_saves_restores_follows_mvss_and_resets() {
 	let (loaded, warning) = SettingsStore::load(Some(path));
 	assert!(warning.is_none());
 	assert_eq!(loaded.settings().codeblock_theme_override, None);
+}
+
+#[test]
+fn folder_preview_tabs_defaults_off_and_persists_explicit_on() {
+	let dir = crate::test_support::TestDir::new();
+	let path = dir.path().join("settings.toml");
+	fs::write(&path, "font_size = 20\n").unwrap();
+	let (mut store, warning) = SettingsStore::load(Some(path.clone()));
+	assert!(warning.is_none());
+	let mut settings = store.settings();
+	assert!(!settings.folder_preview_tabs);
+	settings.folder_preview_tabs = true;
+	store.changed(&settings, Some(Setting::FolderPreviewTabs));
+	store.flush().unwrap();
+	let contents = fs::read_to_string(&path).unwrap();
+	assert!(contents.contains("folder-preview-tabs = true"));
+	let (mut loaded, warning) = SettingsStore::load(Some(path.clone()));
+	assert!(warning.is_none());
+	assert!(loaded.settings().folder_preview_tabs);
+	loaded
+		.changed(&ReaderSettings::default(), Some(Setting::FolderPreviewTabs));
+	loaded.flush().unwrap();
+	let (loaded, warning) = SettingsStore::load(Some(path));
+	assert!(warning.is_none());
+	assert!(!loaded.settings().folder_preview_tabs);
 }
 
 #[test]

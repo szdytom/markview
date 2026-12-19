@@ -476,6 +476,7 @@ fn disclosures_apply_before_layout_and_changed_content_discards_overrides() {
 			path: path.clone(),
 			reading: saved,
 			search: SavedSearch::default(),
+			temporary: false,
 		}],
 		recent: Vec::new(),
 	});
@@ -584,12 +585,14 @@ fn external_open_before_window_creation_restores_then_selects_the_requested_tab(
 				path: a,
 				reading: Reading::default(),
 				search: SavedSearch::default(),
+				temporary: false,
 			},
 			SavedTab {
 				origin: legacy_origin(),
 				path: b.clone(),
 				reading: Reading::default(),
 				search: SavedSearch::default(),
+				temporary: false,
 			},
 		],
 		recent: Vec::new(),
@@ -969,6 +972,7 @@ fn restored_web_tabs_carry_a_readable_label() {
 			path: PathBuf::from("web-page"),
 			reading: Reading::default(),
 			search: SavedSearch::default(),
+			temporary: false,
 		})
 		.collect();
 	app.readers.restore_session(Session {
@@ -992,4 +996,73 @@ fn restored_web_tabs_carry_a_readable_label() {
 		let label = app.readers.label(index);
 		assert!(!label.contains("web:"));
 	}
+}
+
+#[test]
+fn temporary_preview_tabs_roundtrip_and_disable_pins_on_restore() {
+	let dir = crate::test_support::TestDir::new();
+	let a = document(dir.path(), "a.md");
+	let session_path = dir.path().join("session.json");
+	for enabled in [false, true] {
+		Session {
+			folder: None,
+			folder_open: false,
+			version: 4,
+			active: 0,
+			tabs: vec![SavedTab {
+				origin: legacy_origin(),
+				path: a.clone(),
+				reading: Reading::default(),
+				search: SavedSearch::default(),
+				temporary: true,
+			}],
+			recent: vec![0],
+		}
+		.write(&session_path)
+		.unwrap();
+		let mut restored = app(dir.path());
+		restored.preferences.values.folder_preview_tabs = enabled;
+		primary(&mut restored);
+		assert_eq!(restored.readers.entries().len(), 1);
+		assert_eq!(restored.readers.entries()[0].temporary, enabled);
+		if enabled {
+			assert!(restored.folder.start.visited().is_empty());
+		} else {
+			assert!(
+				restored
+					.folder
+					.start
+					.visited()
+					.iter()
+					.any(|path| path == &a)
+			);
+		}
+	}
+	// A restored temporary tab still reuses its single slot.
+	Session {
+		folder: None,
+		folder_open: false,
+		version: 4,
+		active: 0,
+		tabs: vec![SavedTab {
+			origin: legacy_origin(),
+			path: a.clone(),
+			reading: Reading::default(),
+			search: SavedSearch::default(),
+			temporary: true,
+		}],
+		recent: vec![0],
+	}
+	.write(&session_path)
+	.unwrap();
+	let mut tabs = Tabs::default();
+	let mut restored = app(dir.path());
+	restored.preferences.values.folder_preview_tabs = true;
+	primary(&mut restored);
+	tabs.restore_session(Session::read(&session_path).unwrap());
+	assert!(tabs.entries()[0].temporary);
+	let (index, inserted) =
+		tabs.open_temporary(document(dir.path(), "b.md"), Instant::now());
+	assert_eq!((index, inserted), (0, false));
+	assert!(tabs.entries()[0].temporary);
 }

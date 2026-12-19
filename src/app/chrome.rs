@@ -1444,6 +1444,7 @@ impl<'a> Chrome<'a> {
 			strip: self.session.strip,
 			widths: self.session.tab_widths,
 			labels: self.session.tab_labels,
+			tabs: self.session.tabs,
 			active_tab: self.session.active_tab,
 			cursor: self.interaction.pointer.cursor(),
 			viewport: self.frame.layout.tabs,

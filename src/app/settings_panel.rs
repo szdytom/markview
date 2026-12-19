@@ -71,6 +71,7 @@ pub(super) enum Message {
 	SingleInstance,
 	RestoreSession,
 	FooterPath,
+	FolderPreviewTabs,
 	PreviewSize(PreviewKind, PreviewSize),
 	PreviewDelay(PreviewDelay),
 	ScrollSpeed(i8),
@@ -133,6 +134,9 @@ impl Message {
 				Self::PreviewDelay(delay)
 			}
 			Command::Settings(SettingsCommand::FooterPath) => Self::FooterPath,
+			Command::Settings(SettingsCommand::FolderPreviewTabs) => {
+				Self::FolderPreviewTabs
+			}
 			Command::Settings(SettingsCommand::ScrollSpeed(delta)) => {
 				Self::ScrollSpeed(delta)
 			}
@@ -239,6 +243,11 @@ impl Component for Model {
 				self.values.footer_path = !self.values.footer_path;
 				Setting::FooterPath
 			}
+			Message::FolderPreviewTabs => {
+				self.values.folder_preview_tabs =
+					!self.values.folder_preview_tabs;
+				Setting::FolderPreviewTabs
+			}
 			Message::MarkdownFlavor(value) => {
 				if self.values.markdown_flavor != value
 					&& value == MarkdownFlavor::Obsidian
@@ -334,6 +343,7 @@ impl Component for Model {
 			| Setting::PreviewDelay
 			| Setting::ScrollSpeed
 			| Setting::FooterPath
+			| Setting::FolderPreviewTabs
 			| Setting::CodeblockCopy => {}
 			_ => update.effects.push(Effect::Reflow),
 		}
@@ -409,6 +419,29 @@ mod tests {
 				[Effect::Persist(Some(Setting::PreviewDelay))]
 			));
 		}
+	}
+
+	#[test]
+	fn folder_preview_tabs_toggle_persists_without_reflowing_the_reader() {
+		let mut model = Model::default();
+		assert!(!model.values.folder_preview_tabs);
+		let update = model.update(
+			Message::from_command(Command::Settings(
+				SettingsCommand::FolderPreviewTabs,
+			))
+			.unwrap(),
+		);
+		assert!(model.values.folder_preview_tabs);
+		assert!(matches!(
+			update.effects.as_slice(),
+			[Effect::Persist(Some(Setting::FolderPreviewTabs))]
+		));
+		let update = model.update(Message::FolderPreviewTabs);
+		assert!(!model.values.folder_preview_tabs);
+		assert!(matches!(
+			update.effects.as_slice(),
+			[Effect::Persist(Some(Setting::FolderPreviewTabs))]
+		));
 	}
 
 	#[test]

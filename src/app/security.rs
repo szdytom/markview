@@ -89,6 +89,9 @@ impl<P: super::SendEvent> App<P> {
 				if let Some(index) =
 					self.readers.find_origin(&path, &security.origin)
 				{
+					if self.readers.is_temporary(index) {
+						self.pin_tab(index);
+					}
 					self.readers.queue_anchor(index, anchor);
 					if index == self.readers.active() {
 						self.apply_anchor();

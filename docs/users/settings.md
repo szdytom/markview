@@ -36,6 +36,7 @@ preferences. Use the command's `--help` for its exact options and defaults.
 | Reuse an existing desktop window | Enable Single instance; later opens select or add tabs |
 | Code-block copy buttons | Generic → Language & code → Code block copy button |
 | Code-block syntax colors | Generic → Language & code → Code block theme |
+| Reuse one temporary preview tab for file tree clicks | Generic → Interface → Reuse preview tab in file tree (`folder-preview-tabs`) |
 
 The window border preference uses `window-border = "system"`, `"macos"`,
 `"windows"` or `"breeze"`. The legacy key `window-layout` and value `"linux"`
@@ -44,6 +45,20 @@ remain readable; saving writes `window-border` and uses `"breeze"` for `"linux"`
 Code-block copying preserves the entire block's whitespace, including offscreen
 content. Hiding its button (`codeblock-copy = false`) does not affect selection
 copying or export. Phone/tablet-specific options are described in [Android](android.md).
+
+## Temporary file preview tabs
+
+**Settings → Generic → Interface → Reuse preview tab in file tree** is off by
+default; set `folder-preview-tabs = true` in `settings.toml` for the same choice.
+When enabled, single-clicking a file in the folder sidebar reuses one temporary
+preview tab per window; its label is italic while the tab is temporary.
+Double-clicking a file or its tab, dragging the tab, or middle-clicking the file
+pins it as a regular tab and restores the regular label. Activating an already-open
+document selects its existing tab instead of duplicating it. Temporary browsing
+does not add recent-document visits, and disabling the option turns an open
+preview into a regular tab. Session restoration preserves its temporary status
+while the option is enabled and restores it as a regular tab when disabled.
+Hover previews, Ctrl+P quick open and Ctrl+O keep their existing behavior.
 
 ## Previews
 

@@ -403,6 +403,8 @@ pub(super) struct SavedTab {
 	reading: Reading,
 	#[serde(default)]
 	search: SavedSearch,
+	#[serde(default)]
+	temporary: bool,
 }
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Session {
@@ -502,6 +504,7 @@ impl Tabs {
 					case_sensitive: session.search.options.case_sensitive,
 					whole_word: session.search.options.whole_word,
 				},
+				temporary: tab.temporary,
 			});
 		}
 		let recent = self
@@ -538,6 +541,7 @@ impl Tabs {
 			session.details_open.hash(&mut hash);
 			session.security.origin.hash(&mut hash);
 			session.accepted_content_id.hash(&mut hash);
+			tab.temporary.hash(&mut hash);
 			session.search.open.hash(&mut hash);
 			session.search.input.text().hash(&mut hash);
 			session.search.options.case_sensitive.hash(&mut hash);
@@ -551,6 +555,7 @@ impl Tabs {
 		let recent = session.recent;
 		let mut restored = vec![None; count];
 		let mut closest = None;
+		let mut seen_temporary = false;
 		for (index, tab) in session.tabs.into_iter().enumerate() {
 			let web = match &tab.origin {
 				crate::security::Origin::Web(url) => Some(url.clone()),
@@ -575,7 +580,12 @@ impl Tabs {
 			}
 			let search = tab.search;
 			let origin = tab.origin;
+			let temporary = tab.temporary && !seen_temporary;
+			if temporary {
+				seen_temporary = true;
+			}
 			let entry = self.restore_tab(path, tab.reading);
+			self.set_temporary(entry, temporary);
 			let session = self.session_mut(entry);
 			if let Some(url) = &web {
 				session.security = crate::security::Security::web(url.clone());
@@ -669,6 +679,9 @@ impl<P: super::SendEvent> App<P> {
 					let folder = session.folder.clone();
 					self.folder.open = session.folder_open;
 					self.readers.restore_session(session);
+					if !self.preferences.values.folder_preview_tabs {
+						self.pin_temporary_tabs();
+					}
 					self.visit_active();
 					if let Some(root) = folder {
 						self.open_folder(root, false);

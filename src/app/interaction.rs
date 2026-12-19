@@ -368,6 +368,9 @@ impl<P: super::SendEvent> App<P> {
 		self.services
 			.handle
 			.configure_http(&self.preferences.values);
+		if !self.preferences.values.folder_preview_tabs {
+			self.pin_temporary_tabs();
+		}
 		self.args
 			.overrides
 			.retain(|f| field.is_some_and(|changed| changed != *f));
@@ -689,6 +692,9 @@ impl<P: super::SendEvent> App<P> {
 		self.services
 			.handle
 			.configure_http(&self.preferences.values);
+		if !self.preferences.values.folder_preview_tabs {
+			self.pin_temporary_tabs();
+		}
 		self.sync_session_settings();
 		self.reload_styles();
 		if (dialect_changed || self.options() != options)

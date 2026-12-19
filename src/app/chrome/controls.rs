@@ -99,6 +99,18 @@ fn rows(settings: &ReaderSettings, phone: bool) -> Vec<Row> {
 				Command::Settings(SettingsCommand::FooterPath),
 			)],
 		),
+		Row::new(
+			t.settings_folder_preview_tabs(),
+			vec![action(
+				if settings.folder_preview_tabs {
+					t.settings_on()
+				} else {
+					t.settings_off()
+				},
+				settings.folder_preview_tabs,
+				Command::Settings(SettingsCommand::FolderPreviewTabs),
+			)],
+		),
 	];
 	let left = if phone {
 		(Sidebar::Tabs, t.settings_sidebar_width())

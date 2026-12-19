@@ -472,3 +472,37 @@ fn only_local_tabs_offer_a_path_to_the_file_catalog() {
 		]
 	);
 }
+
+#[test]
+fn temporary_preview_reuses_one_tab_and_pin_keeps_it() {
+	let mut tabs = Tabs::default();
+	let now = Instant::now();
+	let (index, inserted) = tabs.open_temporary(PathBuf::from("a.md"), now);
+	assert_eq!((index, inserted), (0, true));
+	assert!(tabs.entries()[0].temporary);
+	let (index, inserted) = tabs.open_temporary(PathBuf::from("b.md"), now);
+	assert_eq!((index, inserted), (0, false));
+	assert_eq!(tabs.entries().len(), 1);
+	assert_eq!(tabs.entries()[0].path, PathBuf::from("b.md"));
+	assert!(tabs.entries()[0].temporary);
+	assert!(tabs.open_background(PathBuf::from("c.md"), None));
+	assert_eq!(tabs.entries().len(), 2);
+	assert!(tabs.entries()[0].temporary);
+	assert_eq!(tabs.entries()[0].path, PathBuf::from("b.md"));
+	assert!(!tabs.entries()[1].temporary);
+	assert_eq!(tabs.entries()[1].path, PathBuf::from("c.md"));
+	let (index, inserted) = tabs.open_temporary(PathBuf::from("a.md"), now);
+	assert_eq!((index, inserted), (0, false));
+	assert_eq!(tabs.active(), 0);
+	assert_eq!(tabs.entries()[0].path, PathBuf::from("a.md"));
+	tabs.open(PathBuf::from("d.md"), now);
+	assert_eq!(tabs.entries().len(), 3);
+	assert!(tabs.entries().iter().filter(|tab| tab.temporary).count() == 1);
+	assert_eq!(tabs.entries()[1].path, PathBuf::from("d.md"));
+	assert!(tabs.pin(0));
+	assert!(!tabs.pin(0));
+	assert!(!tabs.is_temporary(0));
+	let (_, inserted) = tabs.open_temporary(PathBuf::from("e.md"), now);
+	assert!(inserted);
+	assert!(tabs.is_temporary(tabs.active()));
+}

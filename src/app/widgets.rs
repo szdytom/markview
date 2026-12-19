@@ -197,6 +197,7 @@ mod tests {
 			Command::Settings(SettingsCommand::SingleInstance),
 			Command::Settings(SettingsCommand::RestoreSession),
 			Command::Settings(SettingsCommand::FooterPath),
+			Command::Settings(SettingsCommand::FolderPreviewTabs),
 			Command::Settings(SettingsCommand::ScrollSpeed(1)),
 			Command::Settings(SettingsCommand::SidebarWidth(
 				Sidebar::Folder,
@@ -266,7 +267,7 @@ mod tests {
 	#[test]
 	fn every_flat_command_has_a_unique_scope() {
 		let commands = every_command();
-		assert_eq!(commands.len(), 80);
+		assert_eq!(commands.len(), 81);
 		let mut scopes = std::collections::HashSet::new();
 		for command in &commands {
 			assert!(

@@ -138,6 +138,8 @@ pub(super) struct Config {
 	pub(super) restore_session: bool,
 	#[serde(rename = "footer-path")]
 	pub(super) footer_path: bool,
+	#[serde(rename = "folder-preview-tabs")]
+	pub(super) folder_preview_tabs: bool,
 	#[serde(rename = "footnote-preview")]
 	pub(super) footnote_preview: PreviewSize,
 	#[serde(rename = "folder-preview")]

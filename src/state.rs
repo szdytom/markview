@@ -327,6 +327,8 @@ pub(crate) struct ReaderTab {
 	pub(crate) path: PathBuf,
 	/// A title supplied by a front end, such as web metadata.
 	pub(crate) page_title: Option<String>,
+	/// Single-clicked file tree previews reuse one of these per window.
+	pub(crate) temporary: bool,
 	pub(crate) session: ReaderSession,
 	pub(crate) preview: Option<crate::app::preview::Page>,
 	pub(crate) geometry_bytes: usize,
@@ -341,6 +343,7 @@ impl ReaderTab {
 			id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
 			path,
 			page_title: None,
+			temporary: false,
 			session: ReaderSession::default(),
 			preview: None,
 			geometry_bytes: 0,

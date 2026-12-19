@@ -67,6 +67,8 @@ pub(crate) enum SettingsCommand {
 	RestoreSession,
 	/// Show the open document's path in the idle footer and copy it on click.
 	FooterPath,
+	/// Reuse one temporary preview tab for single-clicked file tree rows.
+	FolderPreviewTabs,
 	PreviewSize(crate::settings::PreviewKind, crate::settings::PreviewSize),
 	PreviewDelay(crate::settings::PreviewDelay),
 	/// Step the reader's scroll-speed multiplier by whole steps.

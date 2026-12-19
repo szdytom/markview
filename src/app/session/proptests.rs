@@ -14,7 +14,7 @@ proptest! {
 		let file = directory.path().join("session.json");
 		let reading = Reading { position: Position { input, frontend: u64::from(frontend), path, field, byte, local: f32::from(local) / 4.0, fallback: f32::from(fallback) / 4.0, fallback_ratio: f32::from(ratio) / 256.0 }, details: details.into() };
 		let search = SavedSearch { open: flags[0], query: query.into_iter().collect(), case_sensitive: flags[1], whole_word: flags[2] };
-		let session = Session { version, active: usize::from(active), folder: Some(PathBuf::from("folder 空")), folder_open: flags[3], recent: (0..count).rev().collect(), tabs: (0..count).map(|index| SavedTab { origin: legacy_origin(), path: PathBuf::from(format!("{index}.md")), reading: reading.clone(), search: search.clone() }).collect() };
+		let session = Session { version, active: usize::from(active), folder: Some(PathBuf::from("folder 空")), folder_open: flags[3], recent: (0..count).rev().collect(), tabs: (0..count).map(|index| SavedTab { origin: legacy_origin(), path: PathBuf::from(format!("{index}.md")), reading: reading.clone(), search: search.clone(), temporary: false }).collect() };
 		session.write(&file).unwrap();
 		let json: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
 		prop_assert_eq!(json["version"].as_u64(), Some(u64::from(version)));

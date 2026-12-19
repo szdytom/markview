@@ -321,6 +321,31 @@ fn codeblock_theme_dropdown_follows_mvss_by_default_and_lists_embedded_themes()
 }
 
 #[test]
+fn panel_toggles_folder_preview_tabs() {
+	let mut shaper = crate::test_support::shaper();
+	for enabled in [false, true] {
+		let settings = ReaderSettings {
+			folder_preview_tabs: enabled,
+			..Default::default()
+		};
+		let initial = form(&mut shaper, &settings, 0.0, 1200.0, 800.0);
+		let scroll = initial.reveal(
+			Command::Settings(SettingsCommand::FolderPreviewTabs).widget_id(),
+		);
+		let button = form(&mut shaper, &settings, scroll, 1200.0, 800.0)
+			.visible_buttons()
+			.into_iter()
+			.find(|b| {
+				b.action
+					== Command::Settings(SettingsCommand::FolderPreviewTabs)
+			})
+			.expect("folder preview tabs toggle");
+		assert_eq!(button.label, if enabled { "On" } else { "Off" });
+		assert_eq!(button.active, enabled);
+	}
+}
+
+#[test]
 fn panel_toggles_codeblock_wrapping() {
 	let mut shaper = crate::test_support::shaper();
 	let mut label = |wrap| {

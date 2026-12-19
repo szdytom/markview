@@ -82,11 +82,11 @@ macro_rules! settings_schema {
 	) => {
 		impl Setting {
 			/// Every persisted setting, in the order the settings page resets.
-			pub const ALL: [Self; 25] =
+			pub const ALL: [Self; 26] =
 				[ $( Setting::$variant $(($arg))? ),* ];
 			/// The number of `Setting` variants.
 			#[allow(dead_code, reason = "The settings tests assert this count.")]
-			pub const COUNT: usize = 21;
+			pub const COUNT: usize = 22;
 		}
 		impl ReaderSettings {
 			pub fn copy_field(&mut self, other: &Self, field: Setting) {
@@ -168,6 +168,7 @@ settings_schema! {
 			special: copy_single_instance;
 		RestoreSession => restore_session : restore_session, copy;
 		FooterPath => footer_path : footer_path, copy;
+		FolderPreviewTabs => folder_preview_tabs : folder_preview_tabs, copy;
 		PreviewSize(PreviewKind::Footnote) => footnote_preview : footnote_preview, copy,
 			special: copy_preview;
 		PreviewSize(PreviewKind::Folder) => folder_preview : folder_preview, copy,

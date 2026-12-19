@@ -5,7 +5,10 @@ use crate::state::{
 };
 use crate::{link, state};
 use markview_platform::event::{MouseScrollDelta, TouchPhase};
-use std::{path::PathBuf, time::Instant};
+use std::{
+	path::PathBuf,
+	time::{Duration, Instant},
+};
 use winit::{cursor::CursorIcon, keyboard::ModifiersState};
 
 use super::modal::{Message, Modal, PermissionAction};
@@ -13,6 +16,12 @@ use super::viewer::{Message as ViewerMessage, SourceSize};
 use super::{App, LINE_STEP, TOP, anchor, chrome};
 use markview_layout::scene::{ImagePlacement, LinkTarget};
 use markview_platform::{WheelAmount, WheelNotch};
+
+#[derive(PartialEq)]
+enum PinTarget {
+	File(PathBuf),
+	Tab(u64),
+}
 
 /// Everything the pointer owns between events: the press in flight, what it
 /// hovers, the scrollbar grab and the wheel gesture.
@@ -35,6 +44,8 @@ pub(crate) struct State {
 	hover_control: Option<&'static str>,
 	scrollbar: Option<ScrollbarDrag>,
 	last_click: Option<(Instant, (f32, f32), u8)>,
+	preview_click: Option<(Instant, (f32, f32), PinTarget)>,
+	folder_entry_pin: bool,
 	/// The axis of the wheel gesture in flight.
 	wheel: WheelGesture,
 }
@@ -155,6 +166,25 @@ impl State {
 
 	pub(crate) fn end_scrollbar(&mut self) {
 		self.scrollbar = None;
+	}
+
+	fn double_click(&mut self, target: PinTarget) -> bool {
+		let now = Instant::now();
+		let point = self.cursor();
+		if let Some((at, last, clicked)) = self.preview_click.take()
+			&& clicked == target
+			&& now.saturating_duration_since(at) <= Duration::from_millis(500)
+			&& (point.0 - last.0).abs() < 5.0
+			&& (point.1 - last.1).abs() < 5.0
+		{
+			return true;
+		}
+		self.preview_click = Some((now, point, target));
+		false
+	}
+
+	pub(super) fn take_folder_pin(&mut self) -> bool {
+		std::mem::take(&mut self.folder_entry_pin)
 	}
 
 	pub(crate) fn last_click(&self) -> Option<(Instant, (f32, f32), u8)> {
@@ -530,9 +560,15 @@ impl<P: super::SendEvent> App<P> {
 		let Some(index) = self.tab_at_cursor() else {
 			return false;
 		};
+		let id = self.readers.entries()[index].id;
+		let double = self.readers.is_temporary(index)
+			&& self.interaction.pointer.double_click(PinTarget::Tab(id));
 		self.interaction.reset_clicks();
 		self.interaction.widgets.focus = None;
 		self.begin_tab_drag(index);
+		if double {
+			self.pin_tab(index);
+		}
 		true
 	}
 
@@ -637,6 +673,7 @@ impl<P: super::SendEvent> App<P> {
 		self.interaction.panels.sidebar_mut().clear();
 		if was_pressed {
 			if let Some(action) = action {
+				self.prepare_pointer_action(action);
 				self.action(action);
 			}
 			self.refresh_hover();
@@ -664,6 +701,26 @@ impl<P: super::SendEvent> App<P> {
 		}
 		self.refresh_hover();
 		self.redraw();
+	}
+
+	/// Detects a double-click on a file-tree row before its release action.
+	fn prepare_pointer_action(&mut self, action: Command) {
+		let pointer = &mut self.interaction.pointer;
+		pointer.folder_entry_pin = false;
+		if self.preferences.values.folder_preview_tabs
+			&& let Command::Chrome(ChromeCommand::FolderEntry(index)) = action
+			&& let Some(entry) = self
+				.folder
+				.tree
+				.as_ref()
+				.and_then(|tree| tree.entries.get(index))
+			&& !entry.directory
+		{
+			pointer.folder_entry_pin =
+				pointer.double_click(PinTarget::File(entry.path.clone()));
+		} else {
+			pointer.preview_click = None;
+		}
 	}
 
 	pub(super) fn pointer_in_panel(&self) -> bool {

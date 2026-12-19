@@ -178,6 +178,8 @@ pub struct ReaderSettings {
 	/// Whether the idle footer shows the open document's absolute path and
 	/// copies it when clicked. Off by default.
 	pub footer_path: bool,
+	/// Reuse one temporary preview tab for single-clicked file tree rows.
+	pub folder_preview_tabs: bool,
 	pub footnote_preview: PreviewSize,
 	pub folder_preview: PreviewSize,
 	pub link_preview: PreviewSize,
@@ -216,6 +218,7 @@ impl Default for ReaderSettings {
 			single_instance: markview_platform::mobile_session(),
 			restore_session: markview_platform::mobile_session(),
 			footer_path: false,
+			folder_preview_tabs: false,
 			footnote_preview: PreviewSize::Small,
 			folder_preview: PreviewSize::Medium,
 			link_preview: PreviewSize::Medium,
@@ -290,6 +293,7 @@ pub enum Setting {
 	SingleInstance,
 	RestoreSession,
 	FooterPath,
+	FolderPreviewTabs,
 	PreviewSize(PreviewKind),
 	PreviewDelay,
 	/// Every per-role font family, which is one list of overrides.

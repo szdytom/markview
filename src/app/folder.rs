@@ -1334,6 +1334,7 @@ impl<P: SendEvent> App<P> {
 	}
 
 	pub(super) fn activate_folder_entry(&mut self, index: usize) {
+		let pin = self.interaction.pointer.take_folder_pin();
 		let Some(tree) = &mut self.folder.tree else {
 			return;
 		};
@@ -1359,7 +1360,7 @@ impl<P: SendEvent> App<P> {
 			if self.folder_inset() == 0. {
 				self.set_folder_open(false);
 			}
-			self.open(path);
+			self.open_folder_entry(path, pin);
 		}
 		self.redraw();
 	}

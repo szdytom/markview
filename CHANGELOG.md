@@ -23,6 +23,7 @@ at the same level, without `[brackets]`.
 
 ### Added
 
+- Add off-by-default file tree temporary preview tabs (`folder-preview-tabs`): single-clicking reuses one italic-labeled preview tab per window until it is pinned by double-clicking, dragging, middle-clicking or disabling the option, without polluting recent visits or duplicating already-open documents.
 - Read HTML tables with merged cells, lists, figures and formatted code inside Markdown documents (#112).
 - Add the bundled `booktabs` utility style for three-line tables with heavy top and bottom rules, a thin rule below the header, and no vertical lines, ordinary row separators or cell shading in the reader and PDF/PNG exports.
 - Number equations continuously across math blocks, skipping manually tagged rows. Follow standalone `$\ref{…}$` and `$\eqref{…}$` links to labeled equations.

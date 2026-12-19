@@ -9,6 +9,13 @@ use super::modal::Message;
 use super::viewer::Message as ViewerMessage;
 use super::{App, Event};
 use crate::state::{DocumentCommand, Selection};
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenMode {
+	Regular,
+	Preview,
+	Pin,
+}
+
 impl<P: super::SendEvent> App<P> {
 	/// Document commands: the URL and clipboard, the remote-image banner, the
 	/// outline, page replacement and the file picker.
@@ -304,20 +311,56 @@ impl<P: super::SendEvent> App<P> {
 		path: PathBuf,
 		security: crate::security::Security,
 	) {
-		self.open_path(path, false, security);
+		self.open_path(path, false, security, OpenMode::Regular);
 	}
 	pub(super) fn open_pending(
 		&mut self,
 		path: PathBuf,
 		security: crate::security::Security,
 	) {
-		self.open_path(path, true, security);
+		self.open_path(path, true, security, OpenMode::Regular);
+	}
+	pub(super) fn open_folder_entry(&mut self, path: PathBuf, pin: bool) {
+		let security =
+			crate::security::Security::local(crate::security::Trust::Trusted);
+		let mode = if !self.preferences.values.folder_preview_tabs {
+			OpenMode::Regular
+		} else if pin {
+			OpenMode::Pin
+		} else {
+			OpenMode::Preview
+		};
+		self.open_path(path, false, security, mode);
+	}
+	fn open_existing_document(
+		&mut self,
+		path: &std::path::Path,
+		security: &crate::security::Security,
+		mode: OpenMode,
+		web: bool,
+	) -> bool {
+		let Some(index) = self.readers.find_origin(path, &security.origin)
+		else {
+			return false;
+		};
+		if mode == OpenMode::Pin && self.readers.is_temporary(index) {
+			self.pin_tab(index);
+		}
+		if !web && !self.readers.is_temporary(index) {
+			self.folder.start.visit(path.to_owned());
+		}
+		self.select_tab(index);
+		if self.readers.session.load_error.take().is_some() {
+			self.request(false);
+		}
+		true
 	}
 	fn open_path(
 		&mut self,
 		path: PathBuf,
 		web_loading: bool,
 		security: crate::security::Security,
+		mode: OpenMode,
 	) {
 		self.restore_session();
 		self.folder.navigation_revision += 1;
@@ -329,8 +372,8 @@ impl<P: super::SendEvent> App<P> {
 		self.abandon_dm();
 		self.tab_strip.cancel_drag();
 		self.tab_strip.reveal_active = true;
-		let path = if matches!(security.origin, crate::security::Origin::Web(_))
-		{
+		let web = matches!(security.origin, crate::security::Origin::Web(_));
+		let path = if web {
 			path
 		} else {
 			let path = if path.is_absolute() {
@@ -340,21 +383,28 @@ impl<P: super::SendEvent> App<P> {
 			};
 			std::fs::canonicalize(&path).unwrap_or(path)
 		};
-		if !matches!(security.origin, crate::security::Origin::Web(_)) {
-			self.folder.start.visit(path.clone());
-		}
-		if let Some(index) = self.readers.find_origin(&path, &security.origin) {
-			self.select_tab(index);
-			if self.readers.session.load_error.take().is_some() {
-				self.request(false);
-			}
+		let preview = mode == OpenMode::Preview
+			&& !web
+			&& self.preferences.values.folder_preview_tabs;
+		if self.open_existing_document(&path, &security, mode, web) {
 			return;
+		}
+		if !web && !preview {
+			self.folder.start.visit(path.clone());
 		}
 		self.clear_input_focus();
 		self.worker.cancel();
 		let before = self.tab_layout();
-		self.readers.open(path, Instant::now());
-		self.tab_strip.begin_open(&before, self.readers.active());
+		if preview {
+			let (index, inserted) =
+				self.readers.open_temporary(path, Instant::now());
+			if inserted {
+				self.tab_strip.begin_open(&before, index);
+			}
+		} else {
+			self.readers.open(path, Instant::now());
+			self.tab_strip.begin_open(&before, self.readers.active());
+		}
 		self.readers.session.security = security;
 		self.readers.session.web_loading = web_loading;
 		self.readers.session.layout_pending = true;
@@ -408,7 +458,35 @@ impl<P: super::SendEvent> App<P> {
 	}
 	/// Records the active document as the most recently visited.
 	pub(super) fn visit_active(&mut self) {
+		if self.readers.is_temporary(self.readers.active()) {
+			return;
+		}
 		if let Some(path) = self.readers.session.path.clone() {
+			self.folder.start.visit(path);
+		}
+	}
+	/// Turns a temporary preview tab into a regular tab.
+	pub(super) fn pin_tab(&mut self, index: usize) -> bool {
+		if !self.readers.pin(index) {
+			return false;
+		}
+		if index == self.readers.active()
+			&& let Some(path) = self.readers.session.path.clone()
+		{
+			self.folder.start.visit(path);
+		}
+		true
+	}
+	/// Disabling temporary previews keeps any preview tab open as a regular tab.
+	pub(super) fn pin_temporary_tabs(&mut self) {
+		let active = self.readers.active();
+		let active_temporary = self.readers.is_temporary(active);
+		if !self.readers.pin_all() {
+			return;
+		}
+		if active_temporary
+			&& let Some(path) = self.readers.session.path.clone()
+		{
 			self.folder.start.visit(path);
 		}
 	}

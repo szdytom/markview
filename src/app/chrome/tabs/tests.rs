@@ -17,6 +17,66 @@ fn labels(tabs: &[ReaderTab]) -> Vec<String> {
 }
 
 #[test]
+fn temporary_tab_label_is_italic_and_pinning_restores_it() {
+	let mut ui = crate::test_support::shaper();
+	let strip = TabStrip::default();
+	let mut tabs: Vec<_> = (0..2)
+		.map(|i| ReaderTab::new(format!("{i}.md").into()))
+		.collect();
+	let widths = vec![(100.0, 50.0); tabs.len()];
+	let names = labels(&tabs);
+	let viewport = Rect {
+		x: 10.0,
+		y: 4.0,
+		w: 700.0,
+		h: 36.0,
+	};
+	let layout = TabLayout::new(viewport, &widths, 0.0);
+	let draw = |ui: &mut TextShaper, tabs: &[ReaderTab]| {
+		let mut bar = TabBar {
+			ui,
+			strip: &strip,
+			widths: &widths,
+			labels: &names,
+			tabs,
+			active_tab: 0,
+			cursor: (0.0, 0.0),
+			viewport,
+		};
+		let draws = bar.draw_tabs();
+		let Draw::Clipped { draws, .. } = &draws[0] else {
+			panic!("tab clip missing")
+		};
+		let glyphs = |rect: Rect| {
+			draws
+				.iter()
+				.filter_map(|draw| match draw {
+					Draw::Glyph(g) if rect.contains(g.x, g.y) => Some((
+						g.font.data.id(),
+						g.id,
+						g.x.to_bits(),
+						g.y.to_bits(),
+						g.synthetic_italic,
+					)),
+					_ => None,
+				})
+				.collect::<Vec<_>>()
+		};
+		(glyphs(layout.rects[0]), glyphs(layout.rects[1]))
+	};
+	let baseline = draw(&mut ui, &tabs);
+	assert!(!baseline.0.is_empty());
+	assert_eq!(baseline.0.len(), baseline.1.len());
+	tabs[0].temporary = true;
+	let preview = draw(&mut ui, &tabs);
+	assert_ne!(preview.0, baseline.0, "the temporary label is italic");
+	assert_eq!(preview.1, baseline.1, "only the temporary tab changes");
+	tabs[0].temporary = false;
+	let pinned = draw(&mut ui, &tabs);
+	assert_eq!(pinned, baseline, "pinning restores the regular label");
+}
+
+#[test]
 fn hovered_labels_mix_current_theme_colors_and_keep_the_background_highlight() {
 	use markview_layout::style::Stylesheet;
 	let mut ui = crate::test_support::shaper();
@@ -43,6 +103,7 @@ fn hovered_labels_mix_current_theme_colors_and_keep_the_background_highlight() {
 			strip: &strip,
 			widths: &widths,
 			labels: &labels,
+			tabs: &[],
 			active_tab: 0,
 			cursor: (0.0, 0.0),
 			viewport: Rect {
@@ -119,6 +180,7 @@ fn hovering_the_close_icon_brightens_it_like_any_other_icon() {
 		strip: &strip,
 		widths: &widths,
 		labels: &names,
+		tabs: &[],
 		active_tab: 0,
 		cursor: (0.0, 0.0),
 		viewport: Rect {
@@ -180,6 +242,7 @@ fn a_growing_tab_clips_only_its_label_and_controls() {
 			strip: &strip,
 			widths: &widths,
 			labels: &labels(&tabs),
+			tabs: &[],
 			active_tab,
 			cursor: (0.0, 0.0),
 			viewport,
@@ -250,6 +313,7 @@ fn a_narrow_tab_clips_its_content_and_a_resting_one_does_not() {
 			strip,
 			widths: &widths,
 			labels: &labels(&tabs),
+			tabs: &[],
 			active_tab: 0,
 			cursor: (0.0, 0.0),
 			viewport,
@@ -342,6 +406,7 @@ fn tab_hover_match_rendering_baselines() -> anyhow::Result<()> {
 			strip: &strip,
 			widths: &widths,
 			labels: &labels,
+			tabs: &[],
 			active_tab: 4,
 			cursor: (264.0, 20.0),
 			viewport: Rect {
@@ -439,6 +504,7 @@ fn tab_hover_match_rendering_baselines() -> anyhow::Result<()> {
 				ui: &mut *bar.ui,
 				cursor: (150.0, 20.0),
 				labels: bar.labels,
+				tabs: &[],
 				active_tab: 0,
 				viewport: bar.viewport,
 			};
@@ -521,6 +587,7 @@ fn tab_layout_preserves_widths_scroll_and_hit_targets() {
 		strip: &strip,
 		widths: &widths,
 		labels: &names,
+		tabs: &[],
 		active_tab: 1,
 		cursor: (0.0, 0.0),
 		viewport: crate::app::frame::Layout::new(
@@ -593,6 +660,7 @@ fn measured_tabs_fit_minimum_window_and_styles_invalidate_widths() {
 		strip: &strip,
 		widths: &metrics.widths,
 		labels: &names,
+		tabs: &[],
 		active_tab: 0,
 		cursor: (0.0, 0.0),
 		viewport: crate::app::frame::Layout::new(
@@ -636,6 +704,7 @@ fn separators_only_divide_neighboring_inactive_tabs() {
 			strip: &strip,
 			widths: &widths,
 			labels: &labels,
+			tabs: &[],
 			active_tab: 0,
 			cursor: (0.0, 0.0),
 			viewport: Rect {
@@ -738,6 +807,7 @@ fn a_shifted_tab_keeps_the_separator_before_it_during_a_drag() {
 		strip: &strip,
 		widths: &widths,
 		labels: &labels(&tabs),
+		tabs: &[],
 		active_tab: 1,
 		cursor,
 		viewport,
@@ -794,6 +864,7 @@ fn a_separator_never_floats_beside_an_open_gap() {
 		strip: &strip,
 		widths: &widths,
 		labels: &labels(&tabs),
+		tabs: &[],
 		active_tab: 0,
 		cursor,
 		viewport,
@@ -846,6 +917,7 @@ fn a_moving_drag_hovers_only_the_tab_it_carries() {
 		strip: &strip,
 		widths: &widths,
 		labels: &labels(&tabs),
+		tabs: &[],
 		active_tab: 0,
 		cursor,
 		viewport,
@@ -899,6 +971,7 @@ fn dragging_paints_the_tabs_where_the_drop_will_put_them() {
 		strip: &strip,
 		widths: &widths,
 		labels: &labels(&tabs),
+		tabs: &[],
 		active_tab: 0,
 		cursor: (0.0, 0.0),
 		viewport,
@@ -951,6 +1024,7 @@ fn theme_markers_fit_before_filenames_in_active_and_inactive_tabs() {
 			ui: &mut ui,
 			strip: &strip,
 			labels: &names,
+			tabs: &[],
 			widths: &metrics.widths,
 			active_tab: 0,
 			cursor: (-1.0, -1.0),

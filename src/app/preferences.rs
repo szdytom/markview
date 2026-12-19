@@ -121,6 +121,7 @@ impl Preferences {
 			single_instance: settings.single_instance,
 			restore_session: settings.restore_session,
 			footer_path: settings.footer_path,
+			folder_preview_tabs: settings.folder_preview_tabs,
 			footnote_preview: settings.footnote_preview,
 			folder_preview: settings.folder_preview,
 			link_preview: settings.link_preview,
