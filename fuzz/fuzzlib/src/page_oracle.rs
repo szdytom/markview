@@ -20,7 +20,7 @@ pub fn assert_pagination(pagination: &Pagination) {
 		HashMap::new();
 	for page in &pagination.pages {
 		let mut last_y = f32::NEG_INFINITY;
-		for item in page {
+		for (index, item) in page.iter().enumerate() {
 			assert!(
 				item.y.is_finite()
 					&& item.y >= 0.
@@ -37,6 +37,19 @@ pub fn assert_pagination(pagination: &Pagination) {
 				"page items are not in y order: {item:?}"
 			);
 			last_y = item.y;
+			// A repeated header reuses a prefix of the original table. It
+			// must immediately precede a continuation of that same block.
+			if item.repeat_header {
+				let first = &fragments[&item.block][0];
+				let next = &page[index + 1];
+				assert_eq!(item.bands.start, 0);
+				assert!(item.bands.end <= first.end);
+				assert!(!item.first && !item.last);
+				assert_eq!(next.block, item.block);
+				assert!(!next.first && !next.repeat_header);
+				assert!(next.bands.start >= item.bands.end);
+				continue;
+			}
 			fragments
 				.entry(item.block)
 				.or_default()
@@ -60,7 +73,7 @@ pub fn assert_pagination(pagination: &Pagination) {
 	// `first` marks the first fragment and `last` the last one.
 	let mut flags: HashMap<usize, Vec<(bool, bool)>> = HashMap::new();
 	for page in &pagination.pages {
-		for item in page {
+		for item in page.iter().filter(|item| !item.repeat_header) {
 			flags
 				.entry(item.block)
 				.or_default()
