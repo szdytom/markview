@@ -4,7 +4,10 @@ use markview_layout::{
 	fonts::FontConfig,
 	image::ImageSnapshot,
 	layout::{LayoutEngine, LayoutOptions, LayoutSnapshot},
-	paginate::{PT_PER_PX, PageGeometry, Pagination, paginate},
+	paginate::{
+		FootnotePlacement, PT_PER_PX, PageGeometry, Pagination, paginate,
+		paginate_with,
+	},
 	style::{CjkType, SYNTHETIC_ITALIC_ANGLE_DEG, Stylesheet},
 };
 use markview_pdf::{Export, Metadata, Renderer};
@@ -16,6 +19,7 @@ struct Exported {
 	pdf: lopdf::Document,
 	geometry: PageGeometry,
 	anchors: std::collections::HashMap<String, (usize, f32)>,
+	pagination: Pagination,
 }
 
 #[test]
@@ -88,7 +92,26 @@ fn export_at(
 	metadata: Metadata,
 	geometry: PageGeometry,
 ) -> Exported {
-	let inputs = inputs(source, sheet, geometry);
+	export_at_with(
+		source,
+		sheet,
+		links,
+		metadata,
+		geometry,
+		FootnotePlacement::Endnotes,
+	)
+}
+
+fn export_at_with(
+	source: &str,
+	sheet: Arc<Stylesheet>,
+	links: bool,
+	metadata: Metadata,
+	geometry: PageGeometry,
+	footnotes: FootnotePlacement,
+) -> Exported {
+	let inputs =
+		inputs_with(source, sheet, geometry, Default::default(), footnotes);
 	let bytes = render(&inputs, links, metadata, None);
 	let pdf = lopdf::Document::load_mem(&bytes).expect("the export parses");
 	Exported {
@@ -96,7 +119,8 @@ fn export_at(
 		pages: inputs.pagination.pages.len(),
 		pdf,
 		geometry: inputs.geometry,
-		anchors: inputs.pagination.anchors,
+		anchors: inputs.pagination.anchors.clone(),
+		pagination: inputs.pagination,
 	}
 }
 
@@ -115,6 +139,22 @@ fn inputs_with_dialect(
 	geometry: PageGeometry,
 	dialect: markview_commonmark::Dialect,
 ) -> Inputs {
+	inputs_with(
+		source,
+		sheet,
+		geometry,
+		dialect,
+		FootnotePlacement::Endnotes,
+	)
+}
+
+fn inputs_with(
+	source: &str,
+	sheet: Arc<Stylesheet>,
+	geometry: PageGeometry,
+	dialect: markview_commonmark::Dialect,
+	footnotes: FootnotePlacement,
+) -> Inputs {
 	let document = markview_commonmark::parse_with(source.to_owned(), dialect);
 	let options = LayoutOptions {
 		width: geometry.text_px().0,
@@ -130,7 +170,7 @@ fn inputs_with_dialect(
 	if engine.wait_highlights() {
 		snapshot = engine.layout(&document, &options);
 	}
-	let pagination = paginate(&document, &snapshot, &geometry);
+	let pagination = paginate_with(&document, &snapshot, &geometry, footnotes);
 	Inputs {
 		outline: document.outline(),
 		sheet,
@@ -2200,5 +2240,555 @@ fn dashed_link_underlines_export_the_layout_segments() {
 	assert_eq!(actual.len(), expected.len(), "{actual:?} {expected:?}");
 	for (actual, expected) in actual.into_iter().zip(expected) {
 		assert!((actual - expected).abs() < 0.01, "{actual} {expected}");
+	}
+}
+/// Resolve a link annotation's internal destination to `(page_number, y)`.
+fn annotation_destination(
+	pdf: &lopdf::Document,
+	annotation: &lopdf::Dictionary,
+) -> (u32, f32) {
+	let resolved = match annotation.get(b"Dest").unwrap() {
+		lopdf::Object::Reference(id) => pdf.get_object(*id).unwrap(),
+		other => other,
+	};
+	let array = resolved.as_array().unwrap();
+	let page = array[0].as_reference().unwrap();
+	let page_number = pdf
+		.get_pages()
+		.iter()
+		.find_map(|(number, id)| (*id == page).then_some(*number))
+		.expect("the destination page");
+	(page_number, array[3].as_float().unwrap())
+}
+
+#[test]
+fn page_bottom_footnotes_render_on_the_reference_page_and_keep_every_word() {
+	let source = format!(
+		"BODYMARK cites alpha[^a] and beta[^b].\n\n{}\n\n\
+		 [^a]: ALPHANOTE body text.\n\n[^b]: BETANOTE body text.\n",
+		"Filler paragraph words keep the body moving across pages. "
+			.repeat(160)
+	);
+	let geometry = PageGeometry {
+		width_pt: 340.0,
+		height_pt: 190.0,
+		margin_pt: [14.0; 4],
+	};
+	let exported = export_at_with(
+		&source,
+		print(),
+		true,
+		Metadata::default(),
+		geometry,
+		FootnotePlacement::PageBottom,
+	);
+	assert!(exported.pages > 1);
+	let mut pages = Vec::new();
+	for page in 1..=exported.pages as u32 {
+		pages.push(exported.pdf.extract_text(&[page]).unwrap());
+	}
+	let reference_page = pages
+		.iter()
+		.position(|text| text.contains("BODYMARK"))
+		.expect("the referencing paragraph");
+	for marker in ["ALPHANOTE", "BETANOTE"] {
+		let note_page = pages
+			.iter()
+			.position(|text| text.contains(marker))
+			.unwrap_or_else(|| panic!("missing {marker}"));
+		assert_eq!(
+			note_page, reference_page,
+			"{marker} must sit on the reference page"
+		);
+		assert_eq!(
+			pages
+				.iter()
+				.map(|text| text.matches(marker).count())
+				.sum::<usize>(),
+			1,
+			"{marker} must appear exactly once"
+		);
+	}
+	// The default remains endnotes: the same source puts notes later.
+	let endnotes = export_at_with(
+		&source,
+		print(),
+		false,
+		Metadata::default(),
+		geometry,
+		FootnotePlacement::Endnotes,
+	);
+	let last = endnotes.pdf.extract_text(&[endnotes.pages as u32]).unwrap();
+	assert!(last.contains("ALPHANOTE"), "{last}");
+	assert!(endnotes.pagination.footnotes.is_empty());
+}
+
+#[test]
+fn page_bottom_footnote_links_jump_to_note_and_back_to_the_reference() {
+	let source = "One[^a] two[^a].\n\n[^a]: Shared note body.\n";
+	let geometry = PageGeometry {
+		width_pt: 360.0,
+		height_pt: 220.0,
+		margin_pt: [20.0; 4],
+	};
+	let exported = export_at_with(
+		source,
+		print(),
+		true,
+		Metadata::default(),
+		geometry,
+		FootnotePlacement::PageBottom,
+	);
+	assert_eq!(exported.pages, 1);
+	let pdf = &exported.pdf;
+	let page = pdf.get_pages()[&1];
+	let annotations = pdf.get_page_annotations(page).unwrap();
+	assert_eq!(annotations.len(), 3, "{annotations:?}");
+	let note = markview_layout::document::AnchorId::FootnoteDefinition(
+		markview_layout::document::FootnoteId::new("a"),
+	);
+	let (note_page, note_y) = exported.pagination.footnote_targets[&note][0];
+	let mut destinations: Vec<(u32, f32)> = annotations
+		.iter()
+		.map(|annotation| annotation_destination(pdf, annotation))
+		.collect();
+	destinations
+		.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+	let left = 20.0;
+	let top = 20.0;
+	let note_pdf_y = geometry.height_pt - top - note_y * PT_PER_PX;
+	assert_eq!(note_page, 0);
+	// Two reference links reach the footnote, and its number returns to a
+	// reference on the same page.
+	let note_hits = destinations
+		.iter()
+		.filter(|(page, y)| {
+			*page == note_page as u32 + 1 && (*y - note_pdf_y).abs() < 0.01
+		})
+		.count();
+	assert_eq!(note_hits, 2, "{destinations:?}");
+	let reference_y = destinations
+		.iter()
+		.find(|(_, y)| (*y - note_pdf_y).abs() >= 0.01)
+		.expect("the return destination")
+		.1;
+	assert!(
+		reference_y > note_pdf_y,
+		"the return must point above the footnote: {reference_y} vs {note_pdf_y}"
+	);
+	// Every annotation stays inside the printed text area.
+	let [_, _, width, _] = geometry.text_pt();
+	for annotation in annotations {
+		let rect = annotation.get(b"Rect").unwrap().as_array().unwrap();
+		let left_pt = rect[0].as_float().unwrap();
+		let right_pt = rect[2].as_float().unwrap();
+		assert!(
+			left_pt >= left - 0.01 && right_pt <= left + width + 0.01,
+			"{rect:?}"
+		);
+	}
+}
+
+#[test]
+fn a_long_footnote_continues_across_pdf_pages_without_losing_or_repeating_text()
+{
+	let mut source = String::from("BODYREF cites the note[^long].\n\n");
+	source.push_str("[^long]: ");
+	for index in 0..800 {
+		source.push_str(&format!("n{index:03} "));
+	}
+	source.push_str("\n\n");
+	for index in 0..120 {
+		source.push_str(&format!("b{index:03} "));
+		if index % 15 == 14 {
+			source.push_str("\n\n");
+		}
+	}
+	source.push('\n');
+	let geometry = PageGeometry {
+		width_pt: 320.0,
+		height_pt: 150.0,
+		margin_pt: [12.0; 4],
+	};
+	let exported = export_at_with(
+		&source,
+		print(),
+		false,
+		Metadata::default(),
+		geometry,
+		FootnotePlacement::PageBottom,
+	);
+	assert!(exported.pages > 2, "{}", exported.pages);
+	let mut seen = std::collections::HashMap::new();
+	let mut note_pages = 0;
+	for page in 1..=exported.pages as u32 {
+		let text = exported.pdf.extract_text(&[page]).unwrap();
+		if text.contains("n000") || text.contains("n799") {
+			note_pages += 1;
+		}
+		for token in text.split_whitespace() {
+			let is_body = token.len() == 4
+				&& token.starts_with('b')
+				&& token[1..].chars().all(|c| c.is_ascii_digit());
+			let is_note = token.len() == 4
+				&& token.starts_with('n')
+				&& token[1..].chars().all(|c| c.is_ascii_digit());
+			if !is_body && !is_note {
+				continue;
+			}
+			let previous: Option<u32> = seen.insert(token.to_owned(), page);
+			assert!(
+				previous.is_none(),
+				"{token} appears on page {page} and again on {previous:?}"
+			);
+		}
+	}
+	assert_eq!(seen.len(), 920, "every body and note token is exported");
+	assert!(note_pages >= 2, "the footnote should span pages");
+}
+
+#[test]
+fn page_bottom_footnotes_keep_three_line_table_headers_links_and_body() {
+	let mut sheet = (*print()).clone();
+	sheet.merge(
+		&Stylesheet::parse(concat!(
+			"format_version=4\nversion=1\n",
+			"[[rule]]\nwhen=['table']\nborder_collapse='collapse'\nbackground='#00000000'\n",
+			"[[rule]]\nwhen=['table','cell']\nborder_edges=[0,0,0,0]\nbackground='#00000000'\n",
+			"[[rule]]\nwhen=['table','header']\nborder_edges=[0,0,1,0]\nbackground='#00000000'\n",
+			"[[rule]]\nwhen=['table','cell','first_child']\nborder_edges=[2,0,0,0]\n",
+			"[[rule]]\nwhen=['table','cell','last_child']\nborder_edges=[0,0,2,0]\n",
+			"[[rule]]\nwhen=['table','cell','first_child','last_child']\nborder_edges=[2,0,2,0]\n",
+			"[[rule]]\nwhen=['table','header','first_child']\nborder_edges=[2,0,1,0]\n",
+			"[[rule]]\nwhen=['table','header','last_child']\nborder_edges=[0,0,2,0]\n",
+			"[[rule]]\nwhen=['table','header','first_child','last_child']\nborder_edges=[2,0,2,0]\n",
+		))
+		.unwrap(),
+	);
+	let mut source = String::from("| Key | Value |\n|---|---|\n");
+	for row in 0..24 {
+		let reference = if row == 7 { "[^note]" } else { "" };
+		source.push_str(&format!("| k{row:02} | v{row:02}{reference} |\n"));
+	}
+	source.push_str("\n[^note]: TABLENOTEMARK body text.\n");
+	let geometry = PageGeometry {
+		width_pt: 340.0,
+		height_pt: 150.0,
+		margin_pt: [12.0; 4],
+	};
+	let exported = export_at_with(
+		&source,
+		Arc::new(sheet),
+		true,
+		Metadata::default(),
+		geometry,
+		FootnotePlacement::PageBottom,
+	);
+	assert!(exported.pages > 2, "{}", exported.pages);
+	let table_width = geometry.text_px().0 * PT_PER_PX;
+	let mut repeated = false;
+	for (page, items) in exported.pagination.pages.iter().enumerate() {
+		if items
+			.iter()
+			.any(|item| item.block == 0 && item.repeat_header)
+		{
+			repeated = true;
+			assert!(page > 0);
+		}
+		let body_bottom = items
+			.iter()
+			.map(|item| item.y + (item.bottom - item.top) * item.scale)
+			.fold(0.0_f32, f32::max);
+		for item in &exported.pagination.footnotes[page] {
+			assert!(
+				body_bottom <= item.y + 0.01,
+				"page {}: body {} overlaps footnote {}",
+				page + 1,
+				body_bottom,
+				item.y
+			);
+		}
+	}
+	assert!(repeated, "the table header must repeat on later pages");
+	let mut all = String::new();
+	let mut compact = Vec::new();
+	let mut reference_page = None;
+	let mut note_page = None;
+	for (number, id) in exported.pdf.get_pages() {
+		let text = exported.pdf.extract_text(&[number]).unwrap();
+		let page_compact = without_whitespace(&text);
+		if page_compact.contains("v07") {
+			reference_page = Some(number);
+		}
+		if page_compact.contains("TABLENOTEMARK") {
+			note_page = Some(number);
+		}
+		let bytes = exported.pdf.get_page_content(id);
+		let content = String::from_utf8_lossy(&bytes);
+		assert_rules_do_not_cross_text(&content);
+		let levels = horizontal_rule_levels(&content);
+		assert_eq!(
+			levels.len(),
+			3,
+			"page {number} must keep top, header and bottom rules: {levels:?}"
+		);
+		assert!(
+			(levels[0].1 - 1.5).abs() < 0.01
+				&& (levels[1].1 - 0.75).abs() < 0.01
+				&& (levels[2].1 - 1.5).abs() < 0.01,
+			"page {number} rule widths: {levels:?}"
+		);
+		for level in &levels {
+			assert!(
+				(level.2 - table_width).abs() < 0.5,
+				"page {number}: duplicated or incomplete rule at {level:?}"
+			);
+		}
+		assert!(
+			page_compact.contains("Key") && page_compact.contains("Value"),
+			"page {number} is missing the repeated header: {text:?}"
+		);
+		all.push_str(&page_compact);
+		compact.push(page_compact);
+	}
+	assert_eq!(
+		compact
+			.iter()
+			.map(|text| text.matches("TABLENOTEMARK").count())
+			.sum::<usize>(),
+		1,
+		"the footnote text must appear once"
+	);
+	for row in 0..24 {
+		for prefix in ["k", "v"] {
+			let token = format!("{prefix}{row:02}");
+			assert_eq!(
+				all.matches(&token).count(),
+				1,
+				"{token} must be exported exactly once: {all:?}"
+			);
+		}
+	}
+	let reference_page = reference_page.expect("the reference page");
+	let note_page = note_page.expect("the footnote page");
+	assert_eq!(
+		note_page, reference_page,
+		"footnote stays on its table page"
+	);
+	// The table reference reaches the footnote and the footnote's number
+	// returns to the reference on the same page.
+	let page_id = exported.pdf.get_pages()[&reference_page];
+	let annotations = exported.pdf.get_page_annotations(page_id).unwrap();
+	assert_eq!(annotations.len(), 2, "{annotations:?}");
+	let note = markview_layout::document::AnchorId::FootnoteDefinition(
+		markview_layout::document::FootnoteId::new("note"),
+	);
+	let (note_target_page, note_y) =
+		exported.pagination.footnote_targets[&note][0];
+	let note_pdf_y =
+		geometry.height_pt - geometry.text_pt()[1] - note_y * PT_PER_PX;
+	let destinations: Vec<(u32, f32)> = annotations
+		.iter()
+		.map(|annotation| annotation_destination(&exported.pdf, annotation))
+		.collect();
+	assert_eq!(note_target_page as u32 + 1, reference_page);
+	let note_hits = destinations
+		.iter()
+		.filter(|(page, y)| {
+			*page == reference_page && (*y - note_pdf_y).abs() < 0.01
+		})
+		.count();
+	assert_eq!(note_hits, 1, "{destinations:?}");
+	let return_y = destinations
+		.iter()
+		.find(|(_, y)| (*y - note_pdf_y).abs() >= 0.01)
+		.expect("the return destination")
+		.1;
+	assert!(
+		return_y > note_pdf_y,
+		"the return must point above the footnote: {return_y} vs {note_pdf_y}"
+	);
+}
+
+#[test]
+fn html_table_and_markdown_footnote_paginate_together_with_booktabs_rules() {
+	let mut sheet = (*print()).clone();
+	sheet.merge(&Stylesheet::named_rules("booktabs").unwrap());
+	let mut source = String::from("See the note[^note].\n\n");
+	source.push_str(
+		"<table><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody>",
+	);
+	for row in 0..24 {
+		source.push_str(&format!(
+			"<tr><td>hk{row:02}</td><td>hv{row:02}</td></tr>"
+		));
+	}
+	source.push_str("</tbody></table>\n\n[^note]: HTMLTABLENOTE body text.\n");
+	let geometry = PageGeometry {
+		width_pt: 340.0,
+		height_pt: 140.0,
+		margin_pt: [12.0; 4],
+	};
+	let exported = export_at_with(
+		&source,
+		Arc::new(sheet),
+		true,
+		Metadata::default(),
+		geometry,
+		FootnotePlacement::PageBottom,
+	);
+	assert!(exported.pages > 2, "{}", exported.pages);
+	let mut all = String::new();
+	let mut note_page = None;
+	let mut repeated = false;
+	for (page, items) in exported.pagination.pages.iter().enumerate() {
+		if items
+			.iter()
+			.any(|item| item.repeat_header && item.block > 0)
+		{
+			repeated = true;
+			assert!(page > 0);
+		}
+		let body_bottom = items
+			.iter()
+			.map(|item| item.y + (item.bottom - item.top) * item.scale)
+			.fold(0.0_f32, f32::max);
+		for item in &exported.pagination.footnotes[page] {
+			assert!(
+				body_bottom <= item.y + 0.01,
+				"page {}: body {} overlaps footnote {}",
+				page + 1,
+				body_bottom,
+				item.y
+			);
+		}
+	}
+	assert!(repeated, "the HTML table header must repeat");
+	for (number, id) in exported.pdf.get_pages() {
+		let text = exported.pdf.extract_text(&[number]).unwrap();
+		let compact = without_whitespace(&text);
+		if compact.contains("HTMLTABLENOTE") {
+			note_page = Some(number);
+		}
+		let table_page = exported.pagination.pages[number as usize - 1]
+			.iter()
+			.any(|item| item.block > 0);
+		if table_page {
+			let bytes = exported.pdf.get_page_content(id);
+			let content = String::from_utf8_lossy(&bytes);
+			assert_rules_do_not_cross_text(&content);
+			let levels = horizontal_rule_levels(&content);
+			assert_eq!(
+				levels.len(),
+				3,
+				"page {number} must carry booktabs rules: {levels:?}"
+			);
+			assert!(
+				compact.contains("Key") && compact.contains("Value"),
+				"page {number} is missing the repeated header: {text:?}"
+			);
+		}
+		all.push_str(&compact);
+	}
+	assert_eq!(
+		all.matches("HTMLTABLENOTE").count(),
+		1,
+		"the footnote text must appear once"
+	);
+	for row in 0..24 {
+		for prefix in ["hk", "hv"] {
+			let token = format!("{prefix}{row:02}");
+			assert_eq!(
+				all.matches(&token).count(),
+				1,
+				"{token} must be exported exactly once: {all:?}"
+			);
+		}
+	}
+	let reference_page = exported
+		.pagination
+		.targets
+		.iter()
+		.find_map(|(anchor, (page, _))| {
+			matches!(
+				anchor,
+				markview_layout::document::AnchorId::FootnoteReference { .. }
+			)
+			.then_some(*page as u32 + 1)
+		})
+		.expect("the reference destination");
+
+	assert_eq!(
+		note_page.expect("the footnote page"),
+		reference_page,
+		"footnote stays on its reference page"
+	);
+	let page_id = exported.pdf.get_pages()[&reference_page];
+	let annotations = exported.pdf.get_page_annotations(page_id).unwrap();
+	assert_eq!(annotations.len(), 2, "{annotations:?}");
+	let note = markview_layout::document::AnchorId::FootnoteDefinition(
+		markview_layout::document::FootnoteId::new("note"),
+	);
+	let (note_target_page, note_y) =
+		exported.pagination.footnote_targets[&note][0];
+	let note_pdf_y =
+		geometry.height_pt - geometry.text_pt()[1] - note_y * PT_PER_PX;
+	let destinations: Vec<(u32, f32)> = annotations
+		.iter()
+		.map(|annotation| annotation_destination(&exported.pdf, annotation))
+		.collect();
+	assert_eq!(note_target_page as u32 + 1, reference_page);
+	assert_eq!(
+		destinations
+			.iter()
+			.filter(|(page, y)| {
+				*page == reference_page && (*y - note_pdf_y).abs() < 0.01
+			})
+			.count(),
+		1,
+		"{destinations:?}"
+	);
+	let return_y = destinations
+		.iter()
+		.find(|(_, y)| (*y - note_pdf_y).abs() >= 0.01)
+		.expect("the return destination")
+		.1;
+	assert!(
+		return_y > note_pdf_y,
+		"the return must point above the footnote: {return_y} vs {note_pdf_y}"
+	);
+}
+
+#[test]
+fn repeated_header_footnote_links_stay_on_the_current_page() {
+	let mut source = String::from("| Key[^head] | Value |\n|---|---|\n");
+	for row in 0..24 {
+		source.push_str(&format!("| k{row} | v{row} |\n"));
+	}
+	source.push_str("\n[^head]: Header note.\n");
+	let exported = export_at_with(
+		&source,
+		print(),
+		true,
+		Metadata::default(),
+		PageGeometry {
+			width_pt: 360.,
+			height_pt: 220.,
+			margin_pt: [20.; 4],
+		},
+		FootnotePlacement::PageBottom,
+	);
+	assert!(exported.pages > 1);
+	for (page, id) in exported.pdf.get_pages() {
+		let annotations = exported.pdf.get_page_annotations(id).unwrap();
+		assert_eq!(annotations.len(), 2);
+		for annotation in annotations {
+			let (destination, _) =
+				annotation_destination(&exported.pdf, annotation);
+			assert_eq!(
+				destination, page,
+				"the note and its reference must link within page {page}"
+			);
+		}
 	}
 }

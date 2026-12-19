@@ -13,7 +13,7 @@ use crate::{
 	file::read_markdown,
 	images::Images,
 	layout::{LayoutEngine, LayoutOptions},
-	paginate::{PageGeometry, paginate},
+	paginate::{FootnotePlacement, PageGeometry, paginate_with},
 	watch::FileWatch,
 };
 use anyhow::{Context, Result};
@@ -145,6 +145,7 @@ struct Exporter {
 	output: PathBuf,
 	options: LayoutOptions,
 	geometry: PageGeometry,
+	footnotes: FootnotePlacement,
 	metadata: MetadataOverrides,
 	links: bool,
 	engine: LayoutEngine,
@@ -195,6 +196,7 @@ impl Exporter {
 			output,
 			options,
 			geometry,
+			footnotes: args.footnotes,
 			metadata: args.metadata.clone(),
 			links: args.links,
 			engine,
@@ -383,7 +385,8 @@ impl Exporter {
 				&self.images.snapshot,
 			);
 		}
-		let pagination = paginate(document, &snapshot, &self.geometry);
+		let pagination =
+			paginate_with(document, &snapshot, &self.geometry, self.footnotes);
 		let source = document
 			.markdown_parse()
 			.map_or(document.document(), |parse| &parse.document);

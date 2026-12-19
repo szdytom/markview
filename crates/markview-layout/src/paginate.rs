@@ -9,6 +9,7 @@
 //!
 //! Everything here is window- and GPU-independent, and every distance is a
 //! layout pixel unless a name says `pt`.
+mod footnotes;
 mod furniture;
 #[cfg(test)]
 mod proptests;
@@ -20,7 +21,7 @@ use crate::{
 	layout::{BlockLayout, Draw, LayoutSnapshot},
 	style::PageStyle,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 /// Millimetres to PDF points.
 const MM_TO_PT: f32 = 72.0 / 25.4;
 /// A layout pixel is a ninety-sixth of an inch; a PDF point a seventy-second.
@@ -141,6 +142,16 @@ pub struct PageItem {
 	pub carry_top: bool,
 }
 
+/// Where PDF footnotes are printed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FootnotePlacement {
+	/// Keep footnote definitions in the document flow as endnotes.
+	#[default]
+	Endnotes,
+	/// Print each referenced note at the bottom of the page that cites it.
+	PageBottom,
+}
+
 /// The pages a document breaks into.
 #[derive(Clone, Debug, Default)]
 pub struct Pagination {
@@ -149,6 +160,11 @@ pub struct Pagination {
 	pub anchors: HashMap<String, (usize, f32)>,
 	/// Typed internal destinations, including footnote anchors.
 	pub targets: HashMap<markview_document::AnchorId, (usize, f32)>,
+	/// Page-bottom footnote fragments, one list per page in page order.
+	pub footnotes: Vec<Vec<PageItem>>,
+	/// Page-local destinations for notes and references in repeated headers.
+	pub footnote_targets:
+		HashMap<markview_document::AnchorId, Vec<(usize, f32)>>,
 }
 
 /// Adds one drawn line to the band list, joining the line it sits in or
@@ -403,11 +419,275 @@ fn apply_page_constraints(
 	}
 }
 
+/// The body blocks and per-band footnote references used by the paginator.
+struct BodyPlan {
+	band_refs: Vec<Vec<Vec<usize>>>,
+	body_indices: Vec<usize>,
+	next_body: Vec<Option<usize>>,
+}
+
+impl BodyPlan {
+	fn endnotes(count: usize) -> Self {
+		let mut next_body = vec![None; count];
+		for (index, next) in next_body
+			.iter_mut()
+			.enumerate()
+			.take(count.saturating_sub(1))
+		{
+			*next = Some(index + 1);
+		}
+		Self {
+			band_refs: Vec::new(),
+			body_indices: (0..count).collect(),
+			next_body,
+		}
+	}
+}
+
+/// A footnote definition whose remaining bands continue on later pages.
+pub(super) struct NoteCursor {
+	pub(super) block: usize,
+	pub(super) next_band: usize,
+}
+
+/// One pagination pass, shared by endnotes and page-bottom footnotes as well
+/// as generic blocks and table plans.
+pub(super) struct PageFlow<'a> {
+	snapshot: &'a LayoutSnapshot,
+	prepared: &'a [Prepared],
+	content: f32,
+	placement: FootnotePlacement,
+	plan: BodyPlan,
+	pages: Vec<Vec<PageItem>>,
+	footnote_pages: Vec<Vec<PageItem>>,
+	current: Vec<PageItem>,
+	used: f32,
+	refs: Vec<usize>,
+	pending: VecDeque<NoteCursor>,
+	extra_anchors: HashMap<String, (usize, f32)>,
+	extra_targets: HashMap<markview_document::AnchorId, (usize, f32)>,
+	footnote_targets: HashMap<markview_document::AnchorId, Vec<(usize, f32)>>,
+}
+
+impl<'a> PageFlow<'a> {
+	fn new(
+		snapshot: &'a LayoutSnapshot,
+		prepared: &'a [Prepared],
+		content: f32,
+		placement: FootnotePlacement,
+		plan: BodyPlan,
+	) -> Self {
+		Self {
+			snapshot,
+			prepared,
+			content,
+			placement,
+			plan,
+			pages: Vec::new(),
+			footnote_pages: Vec::new(),
+			current: Vec::new(),
+			used: 0.0,
+			refs: Vec::new(),
+			pending: VecDeque::new(),
+			extra_anchors: HashMap::new(),
+			extra_targets: HashMap::new(),
+			footnote_targets: HashMap::new(),
+		}
+	}
+
+	fn candidate_for_bands(
+		&self,
+		block: usize,
+		bands: &std::ops::Range<usize>,
+	) -> Vec<usize> {
+		if self.plan.band_refs.is_empty() {
+			return Vec::new();
+		}
+		let Some(block_refs) = self.plan.band_refs.get(block) else {
+			return Vec::new();
+		};
+		let mut out = Vec::new();
+		for band in bands.clone() {
+			let Some(refs) = block_refs.get(band) else {
+				continue;
+			};
+			for &note in refs {
+				if !self.pending.iter().any(|cursor| cursor.block == note)
+					&& !self.refs.contains(&note)
+					&& !out.contains(&note)
+				{
+					out.push(note);
+				}
+			}
+		}
+		out
+	}
+
+	fn candidate_for_band(&self, block: usize, band: usize) -> Vec<usize> {
+		self.candidate_for_bands(block, &(band..band + 1))
+	}
+
+	fn limit(&self, candidate: &[usize]) -> f32 {
+		self.content - self.reserved_bottom(candidate)
+	}
+
+	fn close_page(&mut self) {
+		let body = std::mem::take(&mut self.current);
+		let page_index = self.pages.len();
+		let notes = if self.placement == FootnotePlacement::PageBottom {
+			self.place_footnotes_page(page_index, &body)
+		} else {
+			self.refs.clear();
+			Vec::new()
+		};
+		self.used = 0.0;
+		self.refs.clear();
+		self.pages.push(body);
+		if self.placement == FootnotePlacement::PageBottom {
+			self.footnote_pages.push(notes);
+		}
+	}
+}
+
+fn band_y(
+	block: usize,
+	band: usize,
+	prepared: &Prepared,
+	current: &[PageItem],
+	used: f32,
+) -> f32 {
+	let lead = if band == 0 {
+		prepared.lead * prepared.scale
+	} else {
+		0.0
+	};
+	current
+		.last()
+		.filter(|item| item.block == block && item.bands.end == band)
+		.map(|item| {
+			item.y
+				+ (prepared.bands[band].top
+					- prepared.bands[item.bands.start].top)
+					* item.scale
+		})
+		.unwrap_or(used + lead)
+}
+
+fn followed_height(
+	block: usize,
+	band: usize,
+	prepared: &[Prepared],
+	next_body: &[Option<usize>],
+) -> f32 {
+	let block_prepared = &prepared[block];
+	if !block_prepared.keep_with_next {
+		return 0.0;
+	}
+	let remaining = block_prepared.bands.last().unwrap().bottom
+		- block_prepared.bands[band].top
+		+ block_prepared.trail;
+	remaining * block_prepared.scale
+		+ next_body[block].map_or(0.0, |next| {
+			(prepared[next].lead
+				+ prepared[next].need.first().copied().unwrap_or(0.0))
+				* prepared[next].scale
+		})
+}
+
+fn commit_band(
+	block: usize,
+	band: usize,
+	y: f32,
+	prepared: &Prepared,
+	flow: &mut PageFlow<'_>,
+) {
+	match flow.current.last_mut() {
+		Some(item) if item.block == block && item.bands.end == band => {
+			item.bands.end = band + 1;
+			item.bottom = prepared.bands[band].bottom;
+		}
+		_ => {
+			let first = prepared.bands[band].top;
+			let last = prepared.bands[band].bottom;
+			flow.current.push(PageItem {
+				block,
+				bands: band..band + 1,
+				scale: prepared.scale,
+				y,
+				top: first,
+				bottom: last,
+				first: false,
+				last: false,
+				repeat_header: false,
+				carry_top: false,
+			});
+		}
+	}
+}
+
+fn paginate_block(
+	block: usize,
+	prepared: &[Prepared],
+	flow: &mut PageFlow<'_>,
+) {
+	let block_prepared = &prepared[block];
+	if let Some(table) = &block_prepared.table {
+		table::paginate_table(block, block_prepared, table, flow);
+		return;
+	}
+	let mut band = 0;
+	while band < block_prepared.bands.len() {
+		let trail = if band + 1 == block_prepared.bands.len() {
+			block_prepared.trail * block_prepared.scale
+		} else {
+			0.0
+		};
+		let y = band_y(block, band, block_prepared, &flow.current, flow.used);
+		let height = block_prepared.bands[band].height() * block_prepared.scale;
+		let needed = block_prepared.need[band] * block_prepared.scale;
+		let followed =
+			followed_height(block, band, prepared, &flow.plan.next_body);
+		let candidate = flow.candidate_for_band(block, band);
+		let after_body = flow.used.max(y + height + trail);
+		let base = y + needed.max(followed);
+		let reserved = flow.reserved_bottom(&candidate);
+		let required = if reserved > 0.0 {
+			base.max(after_body)
+		} else {
+			base
+		};
+		if required + reserved > flow.content + 0.5 && !flow.current.is_empty()
+		{
+			flow.close_page();
+			continue;
+		}
+		if y + height > flow.content + 0.5 {
+			log::warn!(
+				"Page: a band taller than the text area is cut at the page edge"
+			);
+		}
+		flow.used = after_body;
+		commit_band(block, band, y, block_prepared, flow);
+		flow.refs.extend(candidate);
+		band += 1;
+	}
+}
+
 /// Breaks a laid-out document into pages.
 pub fn paginate(
 	document: &Document,
 	snapshot: &LayoutSnapshot,
 	geometry: &PageGeometry,
+) -> Pagination {
+	paginate_with(document, snapshot, geometry, FootnotePlacement::Endnotes)
+}
+
+/// Breaks a laid-out document into pages with the requested footnote placement.
+pub fn paginate_with(
+	document: &Document,
+	snapshot: &LayoutSnapshot,
+	geometry: &PageGeometry,
+	footnotes: FootnotePlacement,
 ) -> Pagination {
 	let flat = snapshot.flattened();
 	let snapshot = &flat;
@@ -420,122 +700,49 @@ pub fn paginate(
 			prepare(document.blocks().get(index), &placed.layout, content)
 		})
 		.collect();
-	let mut pages: Vec<Vec<PageItem>> = Vec::new();
-	let mut current: Vec<PageItem> = Vec::new();
-	let mut used = 0.0_f32;
-	for block in 0..prepared.len() {
-		let block_prepared = &prepared[block];
-		if let Some(table) = &block_prepared.table {
-			table::paginate_table(
-				block,
-				block_prepared,
-				table,
-				content.1,
-				&mut pages,
-				&mut current,
-				&mut used,
-			);
-			continue;
+	let plan = match footnotes {
+		FootnotePlacement::Endnotes => BodyPlan::endnotes(prepared.len()),
+		FootnotePlacement::PageBottom => {
+			footnotes::plan_body(document, snapshot, &prepared)
 		}
-		let mut band = 0;
-		while band < block_prepared.bands.len() {
-			// A block owns its whole vertical extent: from its top edge, across
-			// its leading gap, its lines and its trailing gap. A fragment that
-			// opens a page therefore starts at the block's top edge, while a
-			// continuation starts at its first line: nothing is painted above
-			// that line on this page.
-			let lead = if band == 0 {
-				block_prepared.lead * block_prepared.scale
-			} else {
-				0.0
-			};
-			let trail = if band + 1 == block_prepared.bands.len() {
-				block_prepared.trail * block_prepared.scale
-			} else {
-				0.0
-			};
-			let y = current
-				.last()
-				.filter(|item| item.block == block && item.bands.end == band)
-				.map(|item| {
-					item.y
-						+ (block_prepared.bands[band].top
-							- block_prepared.bands[item.bands.start].top)
-							* item.scale
-				})
-				.unwrap_or(used + lead);
-			let height =
-				block_prepared.bands[band].height() * block_prepared.scale;
-			// The trailing gap is reserved for what follows, not required for
-			// the line itself: counting it here would widow the last line.
-			let needed = block_prepared.need[band] * block_prepared.scale;
-			// A heading and the block it introduces travel together, so a
-			// section never opens with a heading alone at the foot of a page.
-			// Reserve only the heading's remaining extent, including its gaps;
-			// counting already placed lines again can split a fitting heading.
-			let followed = if block_prepared.keep_with_next {
-				let remaining = block_prepared.bands.last().unwrap().bottom
-					- block_prepared.bands[band].top
-					+ block_prepared.trail;
-				remaining * block_prepared.scale
-					+ prepared.get(block + 1).map_or(0.0, |next| {
-						(next.lead + next.need.first().copied().unwrap_or(0.0))
-							* next.scale
-					})
-			} else {
-				0.0
-			};
-			let overflows = y + needed.max(followed) > content.1 + 0.5;
-			if overflows && !current.is_empty() {
-				pages.push(std::mem::take(&mut current));
-				used = 0.0;
-				continue;
-			}
-			if y + height > content.1 + 0.5 {
-				log::warn!(
-					"Page: a band taller than the text area is cut at the page edge"
-				);
-			}
-			used = used.max(y + height + trail);
-			match current.last_mut() {
-				Some(item) if item.block == block && item.bands.end == band => {
-					item.bands.end = band + 1;
-					item.bottom = block_prepared.bands[band].bottom;
-				}
-				_ => {
-					let first = block_prepared.bands[band].top;
-					let last = block_prepared.bands[band].bottom;
-					current.push(PageItem {
-						block,
-						bands: band..band + 1,
-						scale: block_prepared.scale,
-						y,
-						top: first,
-						bottom: last,
-						first: false,
-						last: false,
-						repeat_header: false,
-						carry_top: false,
-					});
-				}
-			}
-			band += 1;
-		}
+	};
+	let mut flow =
+		PageFlow::new(snapshot, &prepared, content.1, footnotes, plan);
+	for position in 0..flow.plan.body_indices.len() {
+		let block = flow.plan.body_indices[position];
+		paginate_block(block, &prepared, &mut flow);
 	}
-	if !current.is_empty() {
-		pages.push(current);
+	if !flow.current.is_empty() || flow.pages.is_empty() {
+		flow.close_page();
 	}
-	if pages.is_empty() {
-		pages.push(Vec::new());
+	while footnotes == FootnotePlacement::PageBottom && !flow.pending.is_empty()
+	{
+		flow.close_page();
 	}
-	// A fragment knows whether it opens or closes its block, which is what
-	// decides where a container paints its edges.
+	let mut pages = std::mem::take(&mut flow.pages);
+	let mut footnote_pages = std::mem::take(&mut flow.footnote_pages);
 	mark_fragment_edges(&mut pages, &prepared);
-	let (anchors, targets) = collect_anchors(snapshot, &prepared, &pages);
+	for page in &mut footnote_pages {
+		for item in page {
+			let count = prepared[item.block].bands.len();
+			item.first = item.bands.start == 0;
+			item.last = item.bands.end == count;
+		}
+	}
+	let (mut anchors, mut targets) =
+		collect_anchors(snapshot, &prepared, &pages);
+	for (key, value) in std::mem::take(&mut flow.extra_anchors) {
+		anchors.entry(key).or_insert(value);
+	}
+	for (key, value) in std::mem::take(&mut flow.extra_targets) {
+		targets.entry(key).or_insert(value);
+	}
 	Pagination {
 		pages,
 		anchors,
 		targets,
+		footnotes: footnote_pages,
+		footnote_targets: std::mem::take(&mut flow.footnote_targets),
 	}
 }
 

@@ -122,6 +122,7 @@ fn touchscreen_taps_position_the_caret_in_every_input() {
 fn touchscreen_drag_moves_a_collapsed_caret_and_keeps_the_ime_session() {
 	use markview_platform::event::TouchPhase::{Ended, Moved, Started};
 	let mut app = app();
+	let initial_scroll = app.panel_scroll_range().unwrap().0;
 	let id = TextField::ExportTitle;
 	let (rect, _) = app.input_geometry(id).unwrap();
 	let (input, ui) = app.input(id);
@@ -145,7 +146,7 @@ fn touchscreen_drag_moves_a_collapsed_caret_and_keeps_the_ime_session() {
 	touch(&mut app, 1, Moved, target);
 	assert!(app.readers.session.export_title.selected_text().is_none());
 	assert!(app.text_input.ime_enabled);
-	assert_eq!(app.panel_scroll_range().unwrap().0, 0.0);
+	assert_eq!(app.panel_scroll_range().unwrap().0, initial_scroll);
 	touch(&mut app, 1, Ended, target);
 	app.commit_native_input("|".into());
 	assert_eq!(app.readers.session.export_title.text(), "a中|👩‍💻z");

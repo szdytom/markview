@@ -22,6 +22,7 @@ pub(crate) struct Config {
 	pub(crate) page: PageOverrides,
 	pub(crate) scale: f32,
 	pub(crate) workspace: Option<PathBuf>,
+	pub(crate) footnotes: markview_layout::paginate::FootnotePlacement,
 }
 
 impl Default for Config {
@@ -39,6 +40,7 @@ impl Default for Config {
 			page: PageOverrides::default(),
 			scale: 2.0,
 			workspace: None,
+			footnotes: markview_layout::paginate::FootnotePlacement::Endnotes,
 		}
 	}
 }
@@ -48,6 +50,7 @@ pub(crate) struct Prepared {
 	pub(crate) geometry: PageGeometry,
 	pub(crate) scale: f32,
 	pub(crate) workspace: Option<PathBuf>,
+	pub(crate) footnotes: markview_layout::paginate::FootnotePlacement,
 }
 
 impl Config {
@@ -60,6 +63,7 @@ impl Config {
 		Self {
 			styles: settings.style.clone(),
 			scale: settings.scale,
+			footnotes: settings.footnotes.layout(),
 			cjk,
 			font_overrides: overrides.to_vec(),
 			options: LayoutOptions {
@@ -118,6 +122,7 @@ impl Config {
 			crate::fonts::export_config(self.options.fonts, &self.font_files)?;
 		Ok(Prepared {
 			workspace: self.workspace,
+			footnotes: self.footnotes,
 			options: LayoutOptions {
 				width: geometry.text_px().0,
 				stylesheet,
@@ -148,6 +153,7 @@ impl Prepared {
 			output,
 			options: self.options,
 			geometry: self.geometry,
+			footnotes: self.footnotes,
 			metadata: Default::default(),
 			links: true,
 			offline,

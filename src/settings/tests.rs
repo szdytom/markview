@@ -1660,3 +1660,26 @@ fn codeblock_copy_defaults_on_and_persists_explicit_off_and_reset() {
 	assert!(loaded.settings().codeblock_copy);
 	assert!(loaded.settings().codeblock_wrap);
 }
+
+#[test]
+fn export_footnote_placement_defaults_to_endnotes_and_round_trips() {
+	assert_eq!(
+		ExportSettings::default().footnotes,
+		FootnotePlacement::Endnotes
+	);
+	let dir = crate::test_support::TestDir::new();
+	let path = dir.path().join("settings.toml");
+	let export = ExportSettings {
+		footnotes: FootnotePlacement::PageBottom,
+		..Default::default()
+	};
+	let (mut store, warning) = SettingsStore::load(Some(path.clone()));
+	assert!(warning.is_none());
+	store.set_export(export.clone());
+	store.flush().unwrap();
+	let text = fs::read_to_string(&path).unwrap();
+	assert!(text.contains("footnotes = \"page-bottom\""), "{text}");
+	let (loaded, warning) = SettingsStore::load(Some(path));
+	assert!(warning.is_none());
+	assert_eq!(loaded.export(), export);
+}

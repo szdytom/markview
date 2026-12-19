@@ -85,6 +85,9 @@ mod tests {
 		runtime.send(Message::Export(export_panel::Message::Format(
 			ExportFormat::Png,
 		)));
+		runtime.send(Message::Export(export_panel::Message::Footnotes(
+			crate::settings::FootnotePlacement::PageBottom,
+		)));
 		let update = runtime.flush();
 		assert_eq!(update.invalidation, Invalidation::Layout);
 		assert!(
@@ -102,6 +105,10 @@ mod tests {
 		)));
 		assert_eq!(runtime.view().settings.font_size, reader_size + 1.0);
 		assert_eq!(runtime.view().export.format, ExportFormat::Png);
+		assert_eq!(
+			runtime.view().export.footnotes,
+			crate::settings::FootnotePlacement::PageBottom
+		);
 	}
 
 	#[test]

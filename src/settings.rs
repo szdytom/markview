@@ -300,6 +300,41 @@ pub enum Setting {
 	FontFamily,
 }
 
+/// Where PDF footnotes are printed.
+#[derive(
+	Clone,
+	Copy,
+	Debug,
+	Default,
+	PartialEq,
+	Eq,
+	Serialize,
+	Deserialize,
+	clap::ValueEnum,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum FootnotePlacement {
+	/// Keep footnote definitions in reading order as endnotes.
+	#[default]
+	#[value(name = "endnotes")]
+	Endnotes,
+	/// Print each footnote at the bottom of the page that references it.
+	#[value(name = "page-bottom")]
+	PageBottom,
+}
+impl FootnotePlacement {
+	pub fn layout(self) -> markview_layout::paginate::FootnotePlacement {
+		match self {
+			Self::Endnotes => {
+				markview_layout::paginate::FootnotePlacement::Endnotes
+			}
+			Self::PageBottom => {
+				markview_layout::paginate::FootnotePlacement::PageBottom
+			}
+		}
+	}
+}
+
 /// Which document an export writes to disk.
 #[derive(
 	Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
@@ -334,6 +369,8 @@ pub struct ExportSettings {
 	/// Stylesheets layered on the bundled print sheet, highest priority first.
 	/// The default names the sheet itself.
 	pub style: Vec<String>,
+	/// PDF footnote placement; the default keeps endnotes in reading order.
+	pub footnotes: FootnotePlacement,
 }
 impl Default for ExportSettings {
 	fn default() -> Self {
@@ -346,6 +383,7 @@ impl Default for ExportSettings {
 			margin: markview_layout::style::PageStyle::DEFAULT_MARGIN_MM,
 			scale: 2.0,
 			style: vec!["print".into()],
+			footnotes: FootnotePlacement::Endnotes,
 		}
 	}
 }

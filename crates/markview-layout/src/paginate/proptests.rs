@@ -366,3 +366,99 @@ proptest! {
 		prop_assert_eq!(seen_bands, (0..band_count).collect::<Vec<_>>());
 	}
 }
+
+proptest! {
+	#![proptest_config(ProptestConfig::with_cases(24))]
+
+	#[test]
+	fn page_bottom_footnotes_conserve_bands_and_never_overlap_body(
+		pre in 0usize..12, post in 0usize..12, words_a in 1usize..260,
+		words_b in 1usize..140, width in 220u16..380, height in 130u16..300,
+	) {
+		let filler = |count: usize| {
+			(0..count)
+				.map(|index| format!("Filler paragraph {index} carries enough words to wrap across several lines. "))
+				.collect::<String>()
+		};
+		let source = format!(
+			"Lead cites alpha[^a].\n\n{}\n\nTail cites beta[^b].\n\n{}\n\n{}\n\n[^a]: {}\n\n[^b]: {}\n",
+			filler(pre),
+			filler(post),
+			"Trailing sentence after both references. ",
+			"Alpha note words wrap onto several lines. ".repeat(words_a),
+			"Beta note words wrap onto several lines. ".repeat(words_b),
+		);
+		let document = markview_commonmark::parse(source);
+		use crate::layout::{LayoutEngine, LayoutOptions};
+		let options = LayoutOptions {
+			width: f32::from(width),
+			codeblock_wrap: true,
+			..Default::default()
+		};
+		let snapshot = LayoutEngine::new().layout(&document, &options);
+		let geometry = geometry(f32::from(height));
+		let pagination = paginate_with(
+			&document,
+			&snapshot,
+			&geometry,
+			FootnotePlacement::PageBottom,
+		);
+		let flat = snapshot.flattened();
+		let (_, content) = geometry.text_px();
+		let expected: Vec<usize> = flat
+			.blocks
+			.iter()
+			.map(|placed| bands(&placed.layout).len())
+			.collect();
+		let note_blocks: Vec<usize> = document
+			.blocks()
+			.iter()
+			.enumerate()
+			.filter_map(|(index, block)| {
+				matches!(block.kind(), crate::document::BlockKind::Footnote { .. })
+					.then_some(index)
+			})
+			.collect();
+		let mut seen = vec![0usize; expected.len()];
+		for (page, (items, notes)) in pagination
+			.pages
+			.iter()
+			.zip(&pagination.footnotes)
+			.enumerate()
+		{
+			let body_bottom = items
+				.iter()
+				.map(|item| item.y + (item.bottom - item.top) * item.scale)
+				.fold(0.0_f32, f32::max);
+			let notes_top = notes
+				.iter()
+				.map(|item| item.y)
+				.fold(f32::INFINITY, f32::min);
+			if !items.is_empty() && !notes.is_empty() {
+				prop_assert!(
+					body_bottom <= notes_top + 0.01,
+					"page {} body {} overlaps notes {}",
+					page,
+					body_bottom,
+					notes_top
+				);
+			}
+			for item in items.iter().chain(notes) {
+				prop_assert!(item.bands.start < item.bands.end);
+				prop_assert_eq!(seen[item.block], item.bands.start);
+				prop_assert_eq!(item.scale, 1.0);
+				seen[item.block] = item.bands.end;
+				let bottom = item.y + (item.bottom - item.top) * item.scale;
+				prop_assert!(bottom <= content + 0.5, "page {} overflows {}", page, bottom);
+			}
+			for item in notes {
+				prop_assert!(note_blocks.contains(&item.block));
+			}
+			for item in items {
+				prop_assert!(!note_blocks.contains(&item.block));
+			}
+		}
+		prop_assert_eq!(seen, expected);
+		prop_assert!(!pagination.pages.is_empty());
+	}
+}

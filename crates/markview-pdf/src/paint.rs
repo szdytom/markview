@@ -217,13 +217,18 @@ impl Renderer {
 			)
 			.context("page size")?;
 			let mut page = document.start_page_with(PageSettings::new(size));
+			let footnotes = input
+				.pagination
+				.footnotes
+				.get(index)
+				.map_or(&[][..], Vec::as_slice);
 			{
 				let mut surface = page.surface();
-				painter.page(&mut surface, index, items);
+				painter.page(&mut surface, index, items, footnotes);
 			}
 			if painter.links {
-				for item in items {
-					for annotation in painter.annotations(item) {
+				for item in items.iter().chain(footnotes) {
+					for annotation in painter.annotations(item, index) {
 						page.add_annotation(annotation);
 					}
 				}
@@ -411,6 +416,7 @@ impl Painter<'_> {
 		surface: &mut Surface<'_>,
 		index: usize,
 		items: &[PageItem],
+		footnotes: &[PageItem],
 	) {
 		let [left, top, width, height] = self.geometry.text_pt();
 		// The sheet first, then everything clipped to the text area, so a wide
@@ -455,6 +461,9 @@ impl Painter<'_> {
 			&FillRule::NonZero,
 		);
 		for item in items {
+			self.item(surface, item);
+		}
+		for item in footnotes {
 			self.item(surface, item);
 		}
 		surface.pop();
@@ -1266,6 +1275,7 @@ impl Painter<'_> {
 	fn annotations(
 		&self,
 		item: &PageItem,
+		page: usize,
 	) -> Vec<krilla::annotation::Annotation> {
 		let placed: &PlacedBlock = &self.snapshot.blocks[item.block];
 		let frame = self.frame(item);
@@ -1293,13 +1303,14 @@ impl Painter<'_> {
 			) else {
 				continue;
 			};
-			if let Some(annotation) = link::annotation(
+			if let Some(annotation) = link::annotation_for_page(
 				page_rect,
 				link_rect.target,
 				link_rect.url,
 				self.outline,
 				self.pagination,
 				self.geometry,
+				Some(page),
 			) {
 				out.push(annotation);
 			}

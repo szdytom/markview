@@ -221,6 +221,9 @@ mod tests {
 			Command::Export(ExportCommand::ExportPaper(1)),
 			Command::Export(ExportCommand::ExportOrientation(true)),
 			Command::Export(ExportCommand::ExportMargin(1)),
+			Command::Export(ExportCommand::ExportFootnotes(
+				crate::settings::FootnotePlacement::PageBottom,
+			)),
 			Command::Export(ExportCommand::ExportScale(1)),
 			Command::Export(ExportCommand::ExportAndWatch),
 			Command::Export(ExportCommand::ExportStyles),
@@ -267,7 +270,7 @@ mod tests {
 	#[test]
 	fn every_flat_command_has_a_unique_scope() {
 		let commands = every_command();
-		assert_eq!(commands.len(), 81);
+		assert_eq!(commands.len(), 82);
 		let mut scopes = std::collections::HashSet::new();
 		for command in &commands {
 			assert!(

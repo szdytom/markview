@@ -64,6 +64,7 @@ pub(crate) struct PdfRequest {
 	pub(crate) output: PathBuf,
 	pub(crate) options: LayoutOptions,
 	pub(crate) geometry: PageGeometry,
+	pub(crate) footnotes: markview_layout::paginate::FootnotePlacement,
 	pub(crate) metadata: MetadataOverrides,
 	pub(crate) links: bool,
 	pub(crate) offline: bool,

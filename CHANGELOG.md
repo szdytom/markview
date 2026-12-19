@@ -29,6 +29,7 @@ at the same level, without `[brackets]`.
 - Number equations continuously across math blocks, skipping manually tagged rows. Follow standalone `$\ref{…}$` and `$\eqref{…}$` links to labeled equations.
 - Choose a code-block syntax-highlighting theme independently in Settings, defaulting to Follow MVSS and saving `codeblock-theme-override` in `settings.toml`; exports and command-line output keep their own stylesheet theme.
 - Style links by target with MVSS conditions `link_local`, `link_web`, `link_anchor`, `link_email`, and `link_other`, and draw solid or dashed underlines with `decoration = ["dashed-underline"]` consistently in the reader and PDF exports.
+- Optionally place PDF footnotes at the bottom of their reference pages, including long notes continuing across pages, while keeping endnotes as the default.
 
 ### Changed
 

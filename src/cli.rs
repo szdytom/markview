@@ -7,7 +7,7 @@ use crate::{
 	export::{MetadataOverrides, PageOverrides, PdfRequest},
 	layout::LayoutOptions,
 	render::Theme,
-	settings::{ExportSettings, Setting},
+	settings::{ExportSettings, FootnotePlacement, Setting},
 };
 use anyhow::{Context, Result, bail};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -128,6 +128,7 @@ pub(crate) struct LaunchOptions {
 	pub(crate) options: LayoutOptions,
 	pub(crate) overrides: Vec<Setting>,
 	pub(crate) page: PageOverrides,
+	pub(crate) footnotes: markview_layout::paginate::FootnotePlacement,
 	pub(crate) metadata: MetadataOverrides,
 	pub(crate) links: bool,
 	pub(crate) watch: bool,
@@ -165,6 +166,7 @@ impl Default for LaunchOptions {
 			options: LayoutOptions::default(),
 			overrides: Vec::new(),
 			page: PageOverrides::default(),
+			footnotes: markview_layout::paginate::FootnotePlacement::Endnotes,
 			metadata: MetadataOverrides::default(),
 			links: true,
 			watch: false,
@@ -262,12 +264,20 @@ pub(crate) struct ExportReading {
 	/// Load an explicit font file; repeats and replaces system discovery.
 	#[arg(long)]
 	font_file: Vec<PathBuf>,
+	/// PDF footnotes: keep endnotes or place them at the page bottom.
+	#[arg(
+		long,
+		value_enum,
+		default_value_t = FootnotePlacement::Endnotes
+	)]
+	footnotes: FootnotePlacement,
 }
 
 impl ExportReading {
 	fn apply(&self, out: &mut LaunchOptions) -> Result<()> {
 		out.export_style_file = self.style_file.clone();
 		out.export_font_files = self.font_file.clone();
+		out.footnotes = self.footnotes.layout();
 		apply_reading(out, &self.reading)
 	}
 }
@@ -1157,6 +1167,7 @@ impl LaunchOptions {
 			options: self.options.clone(),
 			page: self.page.clone(),
 			workspace: self.workspace.clone(),
+			footnotes: self.footnotes,
 			..Default::default()
 		}
 	}
@@ -1581,6 +1592,8 @@ mod tests {
 			"--footer",
 			"{page}/{pages}",
 			"--no-links",
+			"--footnotes",
+			"page-bottom",
 			"--title",
 			"A paper",
 			"--author",
@@ -1622,6 +1635,10 @@ mod tests {
 			Some("{page}/{pages}")
 		);
 		assert!(!args.links);
+		assert_eq!(
+			args.footnotes,
+			markview_layout::paginate::FootnotePlacement::PageBottom
+		);
 		assert_eq!(args.metadata.title.as_deref(), Some("A paper"));
 		assert_eq!(args.metadata.authors, ["Ada", "Grace"]);
 		assert_eq!(args.metadata.subject.as_deref(), Some("Testing"));
@@ -1636,8 +1653,18 @@ mod tests {
 	}
 
 	#[test]
+	fn pdf_footnotes_default_to_endnotes() {
+		let args = parse(&["pdf", "a.md", "-o", "o.pdf"]);
+		assert_eq!(
+			args.pdf_request().unwrap().footnotes,
+			markview_layout::paginate::FootnotePlacement::Endnotes
+		);
+	}
+
+	#[test]
 	fn the_page_flags_are_validated() {
 		for bad in [
+			vec!["pdf", "a.md", "-o", "o.pdf", "--footnotes", "bogus"],
 			vec!["pdf", "a.md", "-o", "o.pdf", "--paper", "huge"],
 			vec!["pdf", "a.md", "-o", "o.pdf", "--margin", "1,2,3"],
 			vec!["pdf", "a.md", "-o", "o.pdf", "--margin", "-4"],

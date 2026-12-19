@@ -470,3 +470,60 @@ fn a_pdf_shows_every_details_body() {
 	assert!(stats.pages > 1, "{} pages", stats.pages);
 	assert!(std::fs::read(&output).unwrap().starts_with(b"%PDF"));
 }
+
+#[test]
+fn footnote_placement_reaches_the_pdf_request_and_export() {
+	let mut settings = settings(ExportFormat::Pdf);
+	settings.footnotes = crate::settings::FootnotePlacement::PageBottom;
+	let request = Config::from_settings(
+		&settings,
+		crate::test_support::fonts(),
+		CjkType::Sc,
+		&[],
+	)
+	.prepare()
+	.unwrap()
+	.pdf_request("doc.md".into(), "doc.pdf".into(), false);
+	assert_eq!(
+		request.footnotes,
+		markview_layout::paginate::FootnotePlacement::PageBottom
+	);
+
+	let dir = crate::test_support::TestDir::new();
+	let path = dir.path().join("doc.md");
+	let output = dir.path().join("doc.pdf");
+	std::fs::write(
+		&path,
+		format!(
+			"BODYMARK cites a note[^a].\n\n{}\n\n[^a]: ALPHANOTE body text.\n",
+			"Filler paragraph words keep the body moving across pages. "
+				.repeat(120)
+		),
+	)
+	.unwrap();
+	let request = Config::from_settings(
+		&settings,
+		crate::test_support::fonts(),
+		CjkType::Sc,
+		&[],
+	)
+	.prepare()
+	.unwrap()
+	.pdf_request(path.clone(), output.clone(), false);
+	let stats = crate::pdf::export_once(&request).unwrap();
+	assert!(stats.pages > 1);
+	let pdf = lopdf::Document::load(&output).unwrap();
+	let mut reference_page = None;
+	let mut note_page = None;
+	for page in 1..=stats.pages as u32 {
+		let text = pdf.extract_text(&[page]).unwrap();
+		if text.contains("BODYMARK") {
+			reference_page = Some(page);
+		}
+		if text.contains("ALPHANOTE") {
+			note_page = Some(page);
+		}
+	}
+	assert_eq!(reference_page, note_page, "footnote stays on its page");
+	assert!(reference_page.is_some());
+}

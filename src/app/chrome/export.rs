@@ -6,7 +6,7 @@ use crate::{
 	export,
 	lang::Lang,
 	layout::{Draw, TextShaper},
-	settings::{ExportFormat, ExportSettings},
+	settings::{ExportFormat, ExportSettings, FootnotePlacement},
 	state::Command,
 };
 use markview_layout::style::ColorField as C;
@@ -140,6 +140,25 @@ fn rows(settings: &ExportSettings, lang: Lang) -> Vec<Row> {
 		),
 	]);
 	if settings.format == ExportFormat::Pdf {
+		rows.push(Row::new(
+			lang.export_footnotes(),
+			vec![
+				action(
+					lang.export_footnotes_endnotes(),
+					settings.footnotes == FootnotePlacement::Endnotes,
+					Command::Export(ExportCommand::ExportFootnotes(
+						FootnotePlacement::Endnotes,
+					)),
+				),
+				action(
+					lang.export_footnotes_page_bottom(),
+					settings.footnotes == FootnotePlacement::PageBottom,
+					Command::Export(ExportCommand::ExportFootnotes(
+						FootnotePlacement::PageBottom,
+					)),
+				),
+			],
+		));
 		rows.push(
 			Row::new(lang.export_document_title(), vec![])
 				.input(crate::state::TextField::ExportTitle),

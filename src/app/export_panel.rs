@@ -2,7 +2,7 @@
 use super::export::{MARGIN_PRESETS, PAPER_PRESETS, SCALE_PRESETS};
 use crate::state::ExportCommand;
 use crate::{
-	settings::{ExportFormat, ExportSettings},
+	settings::{ExportFormat, ExportSettings, FootnotePlacement},
 	state::Command,
 };
 use markview_ui_core::{Component, Invalidation, Update};
@@ -55,6 +55,7 @@ pub enum Message {
 	Paper(u8),
 	Orientation(bool),
 	Margin(u8),
+	Footnotes(FootnotePlacement),
 	Scale(u8),
 }
 impl Message {
@@ -77,6 +78,9 @@ impl Message {
 			}
 			Command::Export(ExportCommand::ExportMargin(value)) => {
 				Self::Margin(value)
+			}
+			Command::Export(ExportCommand::ExportFootnotes(value)) => {
+				Self::Footnotes(value)
 			}
 			Command::Export(ExportCommand::ExportScale(value)) => {
 				Self::Scale(value)
@@ -121,6 +125,7 @@ impl Component for ExportSettings {
 				};
 				self.margin = *margin;
 			}
+			Message::Footnotes(value) => self.footnotes = value,
 			Message::Scale(index) => {
 				let Some((scale, _)) = SCALE_PRESETS.get(index as usize) else {
 					return Update::new(Invalidation::None);

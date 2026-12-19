@@ -435,3 +435,530 @@ fn a_wrapped_heading_and_its_body_fit_without_an_extra_break() {
 	assert_eq!(pagination.pages.len(), 1, "{pagination:?}");
 	assert_fragments_are_sound(&pagination, &geometry);
 }
+
+fn footnote_index(
+	document: &markview_commonmark::MarkdownParse,
+	label: &str,
+) -> usize {
+	document
+		.blocks()
+		.iter()
+		.position(|block| {
+			matches!(
+				block.kind(),
+				crate::document::BlockKind::Footnote { id, .. }
+					if id.as_str() == label
+			)
+		})
+		.expect("the footnote definition")
+}
+
+fn assert_page_footnotes_are_sound(
+	pagination: &Pagination,
+	geometry: &PageGeometry,
+	note: usize,
+	expected_bands: usize,
+) {
+	let (_, content) = geometry.text_px();
+	assert_eq!(pagination.footnotes.len(), pagination.pages.len());
+	let mut next = 0;
+	let mut note_pages = 0;
+	for (page, (items, notes)) in pagination
+		.pages
+		.iter()
+		.zip(&pagination.footnotes)
+		.enumerate()
+	{
+		let body_bottom = items
+			.iter()
+			.map(|item| item.y + (item.bottom - item.top) * item.scale)
+			.fold(0.0_f32, f32::max);
+		let matching: Vec<_> =
+			notes.iter().filter(|item| item.block == note).collect();
+		if !items.is_empty() && !notes.is_empty() {
+			let note_top = notes
+				.iter()
+				.map(|item| item.y)
+				.fold(f32::INFINITY, f32::min);
+			assert!(
+				body_bottom <= note_top + 0.01,
+				"page {page}: body reaches {body_bottom}, footnotes start at {note_top}"
+			);
+		}
+		for item in matching {
+			assert_eq!(item.bands.start, next);
+			assert_eq!(item.scale, 1.0);
+			next = item.bands.end;
+			let bottom = item.y + (item.bottom - item.top) * item.scale;
+			assert!(
+				bottom <= content + 0.5,
+				"page {page}: footnote overflows {bottom} > {content}"
+			);
+			note_pages += 1;
+		}
+	}
+	assert_eq!(next, expected_bands, "every footnote band is kept once");
+	assert!(note_pages > 0);
+}
+
+#[test]
+fn page_bottom_footnotes_are_opt_in_and_leave_endnotes_unchanged() {
+	let source = format!(
+		"Body cites[^a].\n\n{}\n\n[^a]: Note body text.\n",
+		"Filler paragraph text. ".repeat(500)
+	);
+	let (document, snapshot) = layout(&source, 300.0);
+	let geometry = geometry(200.0);
+	let endnotes = paginate(&document, &snapshot, &geometry);
+	let explicit = paginate_with(
+		&document,
+		&snapshot,
+		&geometry,
+		FootnotePlacement::Endnotes,
+	);
+	assert_eq!(endnotes.pages, explicit.pages);
+	assert_eq!(endnotes.anchors, explicit.anchors);
+	assert_eq!(endnotes.targets, explicit.targets);
+	assert!(endnotes.footnotes.is_empty());
+	assert!(endnotes.footnote_targets.is_empty());
+
+	let note = footnote_index(&document, "a");
+	let expected = bands(&snapshot.flattened().blocks[note].layout).len();
+	let page_bottom = paginate_with(
+		&document,
+		&snapshot,
+		&geometry,
+		FootnotePlacement::PageBottom,
+	);
+	assert!(page_bottom.pages.len() > 1);
+	assert!(
+		page_bottom
+			.pages
+			.iter()
+			.flatten()
+			.all(|item| item.block != note),
+		"the definition must leave the endnote flow"
+	);
+	assert_page_footnotes_are_sound(&page_bottom, &geometry, note, expected);
+	let (page, _) = page_bottom
+		.footnote_targets
+		.get(&crate::document::AnchorId::FootnoteDefinition(
+			crate::document::FootnoteId::new("a"),
+		))
+		.expect("the note destination")
+		.first()
+		.expect("a placement")
+		.to_owned();
+	assert!(page < page_bottom.pages.len());
+}
+
+#[test]
+fn several_footnotes_on_one_page_stack_below_the_body() {
+	let source = "First[^a] and second[^b] and first again[^a].\n\n\
+		[^a]: Alpha note body.\n\n[^b]: Beta note body.\n";
+	let (document, snapshot) = layout(source, 400.0);
+	let geometry = geometry(400.0);
+	let pagination = paginate_with(
+		&document,
+		&snapshot,
+		&geometry,
+		FootnotePlacement::PageBottom,
+	);
+	assert_eq!(pagination.pages.len(), 1);
+	let notes = &pagination.footnotes[0];
+	assert_eq!(notes.len(), 2);
+	assert!(notes.windows(2).all(|pair| {
+		pair[0].y + (pair[0].bottom - pair[0].top) * pair[0].scale
+			<= pair[1].y + 0.01
+	}));
+	for label in ["a", "b"] {
+		let note = footnote_index(&document, label);
+		let item = notes
+			.iter()
+			.find(|item| item.block == note)
+			.unwrap_or_else(|| panic!("missing note {label}"));
+		assert!(item.first && item.last);
+		let expected = bands(&snapshot.flattened().blocks[note].layout).len();
+		assert_page_footnotes_are_sound(&pagination, &geometry, note, expected);
+	}
+	let body_bottom = pagination.pages[0]
+		.iter()
+		.map(|item| item.y + (item.bottom - item.top) * item.scale)
+		.fold(0.0_f32, f32::max);
+	let notes_top = notes
+		.iter()
+		.map(|item| item.y)
+		.fold(f32::INFINITY, f32::min);
+	assert!(body_bottom <= notes_top + 0.01);
+}
+
+#[test]
+fn a_long_footnote_continues_on_following_pages_without_losing_text() {
+	let mut note = String::new();
+	for index in 0..90 {
+		note.push_str(&format!(
+			"Footnote line {index} carries enough words to wrap across several lines. "
+		));
+	}
+	let source = format!("A reference[^long].\n\n[^long]: {note}\n");
+	let (document, snapshot) = layout(&source, 300.0);
+	let geometry = geometry(150.0);
+	let pagination = paginate_with(
+		&document,
+		&snapshot,
+		&geometry,
+		FootnotePlacement::PageBottom,
+	);
+	let block = footnote_index(&document, "long");
+	let expected = bands(&snapshot.flattened().blocks[block].layout).len();
+	// Start on the citing page and fill continuation pages before advancing.
+	assert!(
+		pagination.footnotes[0]
+			.iter()
+			.any(|item| item.block == block),
+		"the note must begin on the citing page"
+	);
+	assert!(
+		pagination.footnotes[1][0].bands.len() > 1,
+		"a continuation page has room for multiple lines"
+	);
+	assert!(
+		pagination
+			.footnotes
+			.iter()
+			.filter(|notes| notes.iter().any(|item| item.block == block))
+			.count()
+			> 1,
+		"the long note must continue across pages"
+	);
+	assert_page_footnotes_are_sound(&pagination, &geometry, block, expected);
+	// Every body band survives too, and no page has overlapping fragments.
+	let body_bands: usize = pagination
+		.pages
+		.iter()
+		.flatten()
+		.filter(|item| item.block == 0)
+		.map(|item| item.bands.len())
+		.sum();
+	let expected_body = bands(&snapshot.flattened().blocks[0].layout).len();
+	assert_eq!(body_bands, expected_body);
+}
+
+#[test]
+fn long_footnotes_and_long_body_share_pages_and_both_finish() {
+	let source = format!(
+		"Start[^a].\n\n{}\n\n[^a]: {}\n",
+		"Body words keep filling the column. ".repeat(120),
+		"Footnote words keep filling the note area. ".repeat(120)
+	);
+	let (document, snapshot) = layout(&source, 300.0);
+	let geometry = geometry(160.0);
+	let pagination = paginate_with(
+		&document,
+		&snapshot,
+		&geometry,
+		FootnotePlacement::PageBottom,
+	);
+	let note = footnote_index(&document, "a");
+	let expected = bands(&snapshot.flattened().blocks[note].layout).len();
+	assert!(pagination.pages.len() > 2);
+	assert_page_footnotes_are_sound(&pagination, &geometry, note, expected);
+	let body_bands: usize = pagination
+		.pages
+		.iter()
+		.flatten()
+		.filter(|item| item.block == 0)
+		.map(|item| item.bands.len())
+		.sum();
+	let expected_body = bands(&snapshot.flattened().blocks[0].layout).len();
+	assert_eq!(body_bands, expected_body);
+}
+
+#[test]
+fn repeated_references_share_a_note_on_one_page_and_repeat_it_on_later_pages() {
+	let filler = "Filler paragraph text. ".repeat(500);
+	let source = format!(
+		"First[^a].\n\n{filler}\n\nSecond[^a].\n\n[^a]: Shared note body.\n"
+	);
+	let (document, snapshot) = layout(&source, 300.0);
+	let geometry = geometry(200.0);
+	let pagination = paginate_with(
+		&document,
+		&snapshot,
+		&geometry,
+		FootnotePlacement::PageBottom,
+	);
+	let note = footnote_index(&document, "a");
+	let expected = bands(&snapshot.flattened().blocks[note].layout).len();
+	let id = crate::document::AnchorId::FootnoteDefinition(
+		crate::document::FootnoteId::new("a"),
+	);
+	let placements = &pagination.footnote_targets[&id];
+	assert_eq!(placements.len(), 2, "{placements:?}");
+	assert_ne!(placements[0].0, placements[1].0);
+	for (page, _) in placements {
+		let items: Vec<_> = pagination.footnotes[*page]
+			.iter()
+			.filter(|item| item.block == note)
+			.collect();
+		assert_eq!(items.len(), 1, "one copy per reference page");
+		assert_eq!(items[0].bands.len(), expected);
+	}
+}
+
+fn table_source(with_note: bool) -> String {
+	let mut source = String::from("| Key | Value |\n|---|---|\n");
+	for row in 0..28 {
+		let reference = if with_note && row == 9 { "[^note]" } else { "" };
+		source.push_str(&format!("| k{row:02} | v{row:02}{reference} |\n"));
+	}
+	if with_note {
+		source.push_str("\n[^note]: Table note body.\n");
+	}
+	source
+}
+
+#[test]
+fn opening_page_bottom_footnotes_does_not_change_table_pagination_without_notes()
+ {
+	let (document, snapshot) = layout(&table_source(false), 320.0);
+	let geometry = geometry(140.0);
+	let endnotes = paginate(&document, &snapshot, &geometry);
+	let page_bottom = paginate_with(
+		&document,
+		&snapshot,
+		&geometry,
+		FootnotePlacement::PageBottom,
+	);
+	assert!(endnotes.pages.len() > 2);
+	assert!(
+		endnotes
+			.pages
+			.iter()
+			.any(|items| items.iter().any(|item| item.repeat_header))
+	);
+	assert_eq!(page_bottom.pages, endnotes.pages);
+	assert_eq!(page_bottom.anchors, endnotes.anchors);
+	assert_eq!(page_bottom.targets, endnotes.targets);
+}
+
+#[test]
+fn a_table_reference_keeps_its_footnote_on_the_same_repeated_header_page() {
+	let source = table_source(true);
+	let (document, snapshot) = layout(&source, 320.0);
+	let geometry = geometry(160.0);
+	let flat = snapshot.flattened();
+	let note = footnote_index(&document, "note");
+	let expected = bands(&flat.blocks[note].layout).len();
+	let anchor = flat.blocks[0]
+		.layout
+		.anchors
+		.iter()
+		.find(|anchor| {
+			matches!(
+				anchor.anchor,
+				crate::document::AnchorId::FootnoteReference { .. }
+			)
+		})
+		.expect("the table footnote reference");
+	let band = bands(&flat.blocks[0].layout)
+		.iter()
+		.position(|band| band.bottom > anchor.y)
+		.unwrap_or(0);
+	let pagination = paginate_with(
+		&document,
+		&snapshot,
+		&geometry,
+		FootnotePlacement::PageBottom,
+	);
+	assert!(pagination.pages.len() > 2);
+	assert!(pagination.pages.iter().skip(1).any(|items| {
+		items
+			.iter()
+			.any(|item| item.block == 0 && item.repeat_header)
+	}));
+	let reference_page = pagination
+		.pages
+		.iter()
+		.position(|items| {
+			items.iter().any(|item| {
+				item.block == 0
+					&& !item.repeat_header
+					&& item.bands.contains(&band)
+			})
+		})
+		.expect("the reference page");
+	let note_page = pagination
+		.footnotes
+		.iter()
+		.position(|items| items.iter().any(|item| item.block == note))
+		.expect("the footnote page");
+	assert_eq!(note_page, reference_page);
+	assert_page_footnotes_are_sound(&pagination, &geometry, note, expected);
+}
+
+#[test]
+fn html_table_and_page_bottom_footnote_share_pagination_without_overlap() {
+	let mut source = String::from(
+		"See the note[^note].\n\n<table><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody>",
+	);
+	for row in 0..26 {
+		source.push_str(&format!(
+			"<tr><td>hk{row:02}</td><td>hv{row:02}</td></tr>"
+		));
+	}
+	source.push_str("</tbody></table>\n\n[^note]: HTML table note body.\n");
+	let (document, snapshot) = layout(&source, 320.0);
+	let geometry = geometry(140.0);
+	let flat = snapshot.flattened();
+	let note = footnote_index(&document, "note");
+	let expected_note = bands(&flat.blocks[note].layout).len();
+	let table = document
+		.blocks()
+		.iter()
+		.position(|block| {
+			matches!(block.kind(), crate::document::BlockKind::Table(_))
+		})
+		.expect("the HTML table block");
+	let expected_table = bands(&flat.blocks[table].layout).len();
+	let pagination = paginate_with(
+		&document,
+		&snapshot,
+		&geometry,
+		FootnotePlacement::PageBottom,
+	);
+	assert!(pagination.pages.len() > 2);
+	assert!(
+		pagination
+			.footnotes
+			.iter()
+			.flatten()
+			.any(|item| item.block == note)
+	);
+	let (_, content) = geometry.text_px();
+	let mut next_table = 0;
+	let mut repeated = false;
+	for (page, (items, notes)) in pagination
+		.pages
+		.iter()
+		.zip(&pagination.footnotes)
+		.enumerate()
+	{
+		let body_bottom = items
+			.iter()
+			.map(|item| item.y + (item.bottom - item.top) * item.scale)
+			.fold(0.0_f32, f32::max);
+		for item in notes {
+			assert!(
+				body_bottom <= item.y + 0.01,
+				"page {page}: body {body_bottom} overlaps note {}",
+				item.y
+			);
+		}
+		for item in items.iter().filter(|item| item.block == table) {
+			if item.repeat_header {
+				repeated = true;
+				assert!(page > 0);
+				continue;
+			}
+			assert_eq!(item.bands.start, next_table);
+			next_table = item.bands.end;
+			assert!(
+				item.y + (item.bottom - item.top) * item.scale <= content + 0.5
+			);
+		}
+	}
+	assert_eq!(next_table, expected_table);
+	assert!(repeated, "the HTML table header must repeat");
+	let reference_page = pagination
+		.targets
+		.iter()
+		.find_map(|(anchor, (page, _))| {
+			matches!(
+				anchor,
+				crate::document::AnchorId::FootnoteReference { .. }
+			)
+			.then_some(*page)
+		})
+		.expect("the footnote reference destination");
+	let note_page = pagination
+		.footnotes
+		.iter()
+		.position(|items| items.iter().any(|item| item.block == note))
+		.expect("the note placement");
+	assert_eq!(note_page, reference_page);
+	assert_page_footnotes_are_sound(
+		&pagination,
+		&geometry,
+		note,
+		expected_note,
+	);
+}
+
+#[test]
+fn a_tall_table_row_with_a_long_page_bottom_footnote_terminates() {
+	let long = "word ".repeat(240);
+	let note = "Footnote words keep continuing across pages. ".repeat(90);
+	let source = format!(
+		"| Head | Side |\n|---|---|\n| START {long} END | side[^note] |\n| Tail | Last |\n\n[^note]: {note}\n"
+	);
+	let (document, snapshot) = layout(&source, 300.0);
+	let geometry = geometry(120.0);
+	let flat = snapshot.flattened();
+	let note_block = footnote_index(&document, "note");
+	let expected_note = bands(&flat.blocks[note_block].layout).len();
+	let expected_table = bands(&flat.blocks[0].layout).len();
+	let pagination = paginate_with(
+		&document,
+		&snapshot,
+		&geometry,
+		FootnotePlacement::PageBottom,
+	);
+	assert!(pagination.pages.len() > 2);
+	let mut next_table = 0;
+	for items in &pagination.pages {
+		for item in items.iter().filter(|item| item.block == 0) {
+			if item.repeat_header {
+				continue;
+			}
+			assert_eq!(item.bands.start, next_table);
+			next_table = item.bands.end;
+		}
+	}
+	assert_eq!(next_table, expected_table);
+	assert_page_footnotes_are_sound(
+		&pagination,
+		&geometry,
+		note_block,
+		expected_note,
+	);
+}
+
+#[test]
+fn a_repeated_table_header_carries_its_footnote() {
+	let source = table_source(false).replace("Key", "Key[^head]")
+		+ "\n[^head]: Short header note.\n";
+	let (document, snapshot) = layout(&source, 320.);
+	let pagination = paginate_with(
+		&document,
+		&snapshot,
+		&geometry(240.),
+		FootnotePlacement::PageBottom,
+	);
+	let note = footnote_index(&document, "head");
+	assert!(pagination.pages.len() > 1);
+	for (page, body) in pagination.pages.iter().enumerate() {
+		assert!(
+			body.iter()
+				.any(|item| item.block == 0 && item.bands.contains(&0))
+		);
+		assert_eq!(
+			pagination.footnotes[page]
+				.iter()
+				.filter(|item| item.block == note)
+				.count(),
+			1,
+			"page {page}"
+		);
+	}
+}

@@ -168,3 +168,31 @@ fn panel_buttons_never_overlap() {
 		}
 	}
 }
+
+#[test]
+fn the_pdf_panel_offers_endnotes_and_page_bottom_footnotes() {
+	let pdf = rows(&settings(ExportFormat::Pdf), Lang::En);
+	let row = pdf
+		.iter()
+		.find(|row| row.label == "Footnotes")
+		.expect("footnotes row");
+	assert_eq!(row.actions.len(), 2);
+	assert_eq!(row.actions[0].label, "Endnotes");
+	assert_eq!(row.actions[1].label, "Page bottom");
+	assert!(row.actions[0].active);
+	assert_eq!(
+		row.actions[1].action,
+		Command::Export(ExportCommand::ExportFootnotes(
+			crate::settings::FootnotePlacement::PageBottom
+		))
+	);
+	let selected = ExportSettings {
+		footnotes: crate::settings::FootnotePlacement::PageBottom,
+		..settings(ExportFormat::Pdf)
+	};
+	let pdf = rows(&selected, Lang::En);
+	let row = pdf.iter().find(|row| row.label == "Footnotes").unwrap();
+	assert!(row.actions[1].active && !row.actions[0].active);
+	let png = rows(&settings(ExportFormat::Png), Lang::En);
+	assert!(!png.iter().any(|row| row.label == "Footnotes"));
+}

@@ -35,7 +35,9 @@ Repeat `--style` for bundled or installed PDF templates, highest priority first;
 formats use the template's page geometry. `--cjk-type SC|TC|JP|none` selects the
 CJK convention (default: SC); `--paragraph-indent`, `--left` and `--no-hyphens`
 control paragraph layout. `--font-size` is in logical pixels (default: 16,
-range: 1–200); PNG `--scale` ranges from 0.1 to 8.
+range: 1–200); PNG `--scale` ranges from 0.1 to 8. PDF footnotes default to
+endnotes; `--footnotes page-bottom` moves each cited note to the bottom of its
+reference page.
 
 Repeat `--fonts` for font directories or `--font-file` for explicit font files.
 Reader, file and buffer exports all use downloaded fonts by default.

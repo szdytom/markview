@@ -112,6 +112,8 @@ pub(crate) enum ExportCommand {
 	ExportOrientation(bool),
 	/// Margin preset index.
 	ExportMargin(u8),
+	/// PDF footnote placement.
+	ExportFootnotes(crate::settings::FootnotePlacement),
 	/// PNG scale preset index.
 	ExportScale(u8),
 	/// Export once, then keep re-exporting whenever the document changes.

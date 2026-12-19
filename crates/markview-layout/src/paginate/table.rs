@@ -2,7 +2,7 @@
 //! repeat the header, and fragments end on row boundaries so cell borders and
 //! spanning boxes clip cleanly.
 
-use super::{Band, PageItem, Prepared};
+use super::{Band, PageFlow, PageItem, Prepared};
 use crate::{
 	document::{Block, BlockKind},
 	layout::BlockLayout,
@@ -132,76 +132,82 @@ pub(super) fn plan(
 	})
 }
 
-struct Output<'a> {
+struct Output<'a, 'b, 'h> {
+	flow: &'a mut PageFlow<'b>,
 	block: usize,
 	scale: f32,
 	content: f32,
-	header: Option<&'a HeaderPlan>,
-	pages: &'a mut Vec<Vec<PageItem>>,
-	current: &'a mut Vec<PageItem>,
-	used: &'a mut f32,
+	header: Option<&'h HeaderPlan>,
 	active: Option<usize>,
 	first_fragment: bool,
 }
 
-impl Output<'_> {
+impl Output<'_, '_, '_> {
 	fn break_page(&mut self) {
-		if !self.current.is_empty() {
-			self.pages.push(std::mem::take(self.current));
+		if !self.flow.current.is_empty() {
+			self.flow.close_page();
+		} else {
+			self.flow.used = 0.0;
+			self.flow.refs.clear();
 		}
-		*self.used = 0.0;
 		self.active = None;
+	}
+
+	fn limit_for(&self, bands: &Range<usize>) -> f32 {
+		let refs = self.flow.candidate_for_bands(self.block, bands);
+		self.flow.limit(&refs)
 	}
 
 	fn extend(&mut self, top: f32, bottom: f32, bands: Range<usize>) {
 		let (block, scale) = (self.block, self.scale);
+		let candidate = self.flow.candidate_for_bands(block, &bands);
 		if let Some(index) = self.active {
-			let item = &mut self.current[index];
+			let item = &mut self.flow.current[index];
 			if item.bands.start == item.bands.end {
 				item.bands = bands;
 			} else if bands.start < bands.end {
 				item.bands.end = bands.end;
 			}
 			item.bottom = bottom;
-			*self.used = item.y + (item.bottom - item.top) * scale;
-			return;
-		}
-		let y = if self.first_fragment {
-			*self.used + top * scale
+			self.flow.used = item.y + (item.bottom - item.top) * scale;
 		} else {
-			*self.used
-		};
-		let carry_top = !self.first_fragment
-			&& !self
-				.current
-				.last()
-				.is_some_and(|item| item.block == block && item.repeat_header);
-		let index = self.current.len();
-		self.current.push(PageItem {
-			block,
-			bands,
-			scale,
-			y,
-			top,
-			bottom,
-			first: false,
-			last: false,
-			repeat_header: false,
-			carry_top,
-		});
-		self.active = Some(index);
-		self.first_fragment = false;
-		*self.used = y + (bottom - top) * scale;
+			let y = if self.first_fragment {
+				self.flow.used + top * scale
+			} else {
+				self.flow.used
+			};
+			let carry_top = !self.first_fragment
+				&& !self.flow.current.last().is_some_and(|item| {
+					item.block == block && item.repeat_header
+				});
+			let index = self.flow.current.len();
+			self.flow.current.push(PageItem {
+				block,
+				bands,
+				scale,
+				y,
+				top,
+				bottom,
+				first: false,
+				last: false,
+				repeat_header: false,
+				carry_top,
+			});
+			self.active = Some(index);
+			self.first_fragment = false;
+			self.flow.used = y + (bottom - top) * scale;
+		}
+		self.flow.refs.extend(candidate);
 	}
 
 	fn repeat_header(&mut self, header: &HeaderPlan) {
 		let (block, scale) = (self.block, self.scale);
 		let height = (header.bottom - header.top) * scale;
-		self.current.push(PageItem {
+		self.flow.current.push(PageItem {
 			block,
 			bands: header.bands.clone(),
 			scale,
-			y: *self.used,
+			y: self.flow.used,
 			top: header.top,
 			bottom: header.bottom,
 			first: false,
@@ -209,7 +215,7 @@ impl Output<'_> {
 			repeat_header: true,
 			carry_top: false,
 		});
-		*self.used += height;
+		self.flow.used += height;
 		self.active = None;
 	}
 }
@@ -255,33 +261,47 @@ impl PlanRow {
 	}
 }
 
-impl Output<'_> {
+impl Output<'_, '_, '_> {
 	/// Only repeat a header if the entire next fragment fits below it,
 	/// including the cell padding on the first and last bands.
-	fn next_page(&mut self, required: f32) {
+	fn next_page(&mut self, required: f32, bands: &Range<usize>) {
 		self.break_page();
 		if let Some(header) = self.header
 			&& !self.first_fragment
-			&& (header.bottom - header.top) * self.scale + required
-				<= self.content + 0.5
 		{
-			self.repeat_header(header);
+			let mut refs =
+				self.flow.candidate_for_bands(self.block, &header.bands);
+			let header_count = refs.len();
+			refs.extend(self.flow.candidate_for_bands(self.block, bands));
+			if (header.bottom - header.top) * self.scale + required
+				<= self.flow.limit(&refs) + 0.5
+			{
+				self.flow.refs.extend_from_slice(&refs[..header_count]);
+				self.repeat_header(header);
+			}
 		}
 	}
 
 	fn split_empty_row(&mut self, row: &PlanRow) {
 		let mut source = row.top;
 		while source < row.bottom {
-			let available = self.content - *self.used;
+			let limit = self.limit_for(&row.bands);
+			let mut available = limit - self.flow.used;
 			if available <= 0.5 {
-				self.break_page();
-				continue;
+				if !self.flow.current.is_empty() {
+					self.break_page();
+					continue;
+				}
+				available = self.content - self.flow.used;
+				if available <= 0.5 {
+					break;
+				}
 			}
 			let end = (source + available / self.scale).min(row.bottom);
 			self.extend(source, end, row.bands.clone());
 			source = end;
 			if source < row.bottom {
-				self.next_page(1.0);
+				self.next_page(1.0, &row.bands);
 			}
 		}
 	}
@@ -303,17 +323,25 @@ impl Output<'_> {
 			let top = row.band_top(bands, band);
 			let first = (row.band_bottom(bands, band) - top) * self.scale;
 			let fresh = band != row.bands.start || !follows_header;
-			if !self.current.is_empty()
-				&& (fresh || *self.used + first > self.content + 0.5)
+			let band_bands = band..band + 1;
+			let limit = self.limit_for(&band_bands);
+			if !self.flow.current.is_empty()
+				&& (fresh || self.flow.used + first > limit + 0.5)
 			{
-				self.next_page(first);
+				self.next_page(first, &band_bands);
 			}
 			let mut end = band + 1;
-			while end < row.bands.end
-				&& *self.used + (row.band_bottom(bands, end) - top) * self.scale
-					<= self.content + 0.5
-			{
-				end += 1;
+			while end < row.bands.end {
+				let candidate_bands = band..end + 1;
+				let limit = self.limit_for(&candidate_bands);
+				if self.flow.used
+					+ (row.band_bottom(bands, end) - top) * self.scale
+					<= limit + 0.5
+				{
+					end += 1;
+				} else {
+					break;
+				}
 			}
 			self.extend(top, row.band_bottom(bands, end - 1), band..end);
 			band = end;
@@ -325,22 +353,18 @@ pub(super) fn paginate_table(
 	block: usize,
 	prepared: &Prepared,
 	plan: &TablePlan,
-	content: f32,
-	pages: &mut Vec<Vec<PageItem>>,
-	current: &mut Vec<PageItem>,
-	used: &mut f32,
+	flow: &mut PageFlow<'_>,
 ) {
 	let scale = prepared.scale;
+	let content = flow.content;
 	let mut out = Output {
-		pages,
-		current,
-		used,
-		active: None,
-		first_fragment: true,
+		flow,
 		block,
 		scale,
 		content,
 		header: None,
+		active: None,
+		first_fragment: true,
 	};
 	let rows = &plan.rows;
 	let limit = content + 0.5;
@@ -348,13 +372,23 @@ pub(super) fn paginate_table(
 		rows.iter().take_while(|r| r.role == Role::Header).count();
 	if let Some(header) = &plan.header {
 		let height = (header.bottom - header.top) * scale;
-		let need = rows
+		let first_body = rows
 			.get(header_count)
-			.filter(|r| matches!(r.role, Role::Body | Role::Foot))
+			.filter(|r| matches!(r.role, Role::Body | Role::Foot));
+		let combined = first_body
 			.map(|r| height + (r.bottom - r.top) * scale)
-			.filter(|h| *h <= limit)
-			.unwrap_or(height);
-		if height <= limit && *out.used + need > limit {
+			.filter(|h| *h <= limit);
+		let need = combined.unwrap_or(height);
+		let need_bands = if combined.is_some() {
+			rows[0].bands.start..rows[header_count].bands.end
+		} else {
+			plan.header
+				.as_ref()
+				.map(|header| header.bands.clone())
+				.unwrap_or_default()
+		};
+		let available = out.limit_for(&need_bands);
+		if height <= limit && out.flow.used + need > available + 0.5 {
 			out.break_page();
 		}
 	}
@@ -364,17 +398,32 @@ pub(super) fn paginate_table(
 			.as_ref()
 			.filter(|_| i >= header_count && row.role != Role::Caption);
 		let required = row.required_height(&rows[i + 1..], scale, limit);
+		let height = (row.bottom - row.top) * scale;
+		let required_bands = if required > height + 0.001 {
+			let trailing = rows[i + 1..]
+				.iter()
+				.take_while(|next| {
+					matches!(next.role, Role::Foot | Role::Caption)
+				})
+				.count();
+			row.bands.start..rows[i + trailing].bands.end
+		} else {
+			row.bands.clone()
+		};
 		if required > limit {
 			let follows_header = i == header_count && out.active.is_some();
 			out.split_row(row, &prepared.bands, follows_header);
 		} else {
-			if !out.current.is_empty() && *out.used + required > limit {
-				out.next_page(required);
+			let available = out.limit_for(&required_bands);
+			if !out.flow.current.is_empty()
+				&& out.flow.used + required > available + 0.5
+			{
+				out.next_page(required, &required_bands);
 			}
 			out.extend(row.top, row.bottom, row.bands.clone());
 		}
 	}
-	*out.used += plan.trailing * scale;
+	out.flow.used += plan.trailing * scale;
 }
 
 #[cfg(test)]
@@ -427,22 +476,19 @@ mod tests {
 			keep_with_next: false,
 			table: None,
 		};
-		let mut pages = Vec::new();
-		let mut current = Vec::new();
-		let mut used = 0.;
-		paginate_table(
-			0,
-			&prepared,
-			&plan,
+		let snapshot = crate::layout::LayoutSnapshot::default();
+		let mut flow = PageFlow::new(
+			&snapshot,
+			std::slice::from_ref(&prepared),
 			100.,
-			&mut pages,
-			&mut current,
-			&mut used,
+			crate::paginate::FootnotePlacement::Endnotes,
+			crate::paginate::BodyPlan::endnotes(1),
 		);
-		assert_eq!(pages.len(), 1);
-		assert_eq!(pages[0][0].bands, 0..2);
-		assert_eq!(current.len(), 1);
-		assert_eq!(current[0].bands, 2..3);
-		assert_eq!(used, 85. + plan.trailing);
+		paginate_table(0, &prepared, &plan, &mut flow);
+		assert_eq!(flow.pages.len(), 1);
+		assert_eq!(flow.pages[0][0].bands, 0..2);
+		assert_eq!(flow.current.len(), 1);
+		assert_eq!(flow.current[0].bands, 2..3);
+		assert_eq!(flow.used, 85. + plan.trailing);
 	}
 }

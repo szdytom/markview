@@ -33,6 +33,24 @@ continuation pages; a row taller than the page splits between its lines.
 Oversized content can be scaled or reported on stderr. Inspect the output when
 changing paper size or exporting unusually wide tables.
 
+## Footnotes
+
+PDF footnotes default to **Endnotes**: definitions stay in reading order at the
+end of the document. Choose **Page bottom** in the export panel's Footnotes row,
+pass `--footnotes page-bottom` on the command line, or set the saved preference:
+
+```toml
+[export]
+footnotes = "page-bottom"
+```
+
+Page-bottom footnotes print at the bottom of the page that cites them. Several
+notes on one page stack in citation order; a note referenced more than once is
+printed once per page that cites it. When a note does not fit, it continues on
+following pages without overlapping or dropping body text. Reference links jump
+to the printed note, and its number returns to the reference on that page. Note
+placement affects PDF only; the reading window and PNG export stay unchanged.
+
 ## Resource permissions
 
 Reader exports preserve the document's mode and current grants. PDF fails when
