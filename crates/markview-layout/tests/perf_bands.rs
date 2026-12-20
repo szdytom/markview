@@ -32,6 +32,7 @@ fn culling_preserves_visible_commands_and_absolute_indices() {
 		commands,
 		block.draws().map(|(i, _, p)| (i, p)).collect::<Vec<_>>()
 	);
+	assert!(block.image_commands().next().is_none());
 	for scroll in [0., 513.25, block.height() * 0.5, block.height() - 100.] {
 		let visible = |lo: f32, hi: f32, size: f32, offset: f32| {
 			let y = offset - scroll;

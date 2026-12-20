@@ -520,3 +520,67 @@ fn blocks_at_includes_both_edges_on_inclusive_boundaries_across_many_blocks() {
 		}
 	}
 }
+
+#[test]
+fn pointer_queries_match_full_scans_on_the_same_document() {
+	let mut engine = crate::layout::LayoutEngine::new();
+	let horizontal = HashMap::new();
+	for source in [
+		include_str!("../../../../README.md"),
+		include_str!("../../../../tests/fixtures/long-code-10k.md"),
+		include_str!("../../../../tests/fixtures/details-10k.md"),
+	] {
+		let snapshot = engine
+			.layout(&markview_commonmark::parse(source), &Default::default());
+		let singles: Vec<_> = snapshot
+			.blocks
+			.iter()
+			.map(|block| {
+				let mut block = block.clone();
+				let layout = Arc::make_mut(&mut block.layout);
+				layout.draws.builder_mut();
+				LayoutSnapshot {
+					blocks: vec![block],
+					..Default::default()
+				}
+			})
+			.collect();
+		let mut rects = Vec::new();
+		for (bi, block) in snapshot.blocks.iter().enumerate() {
+			for (_, cluster, _) in block.clusters() {
+				if let Some(rect) =
+					snapshot.text_rect(bi, &cluster, &horizontal)
+				{
+					rects.push((block.y, rect));
+				}
+			}
+		}
+		for i in 0..4096 {
+			let x = (i * 37 % 960) as f32 - 48.;
+			let y = (i * 53 % 672) as f32
+				+ (snapshot.height - 672.).max(0.) * (i / 64) as f32 / 63.;
+			let expected = rects
+				.iter()
+				.any(|(top, rect)| *top <= y && rect.contains(x, y));
+			assert_eq!(
+				snapshot.contains_text(x, y, &horizontal),
+				expected,
+				"{x}, {y}"
+			);
+			assert_eq!(
+				snapshot.link_ref_at(x, y, &horizontal),
+				singles
+					.iter()
+					.find_map(|s| s.link_ref_at(x, y, &horizontal))
+			);
+			assert_eq!(
+				snapshot.image_title_at(x, y, &horizontal),
+				singles
+					.iter()
+					.find_map(|s| s.image_at(x, y, &horizontal))
+					.map(|(_, _, _, title)| title)
+					.filter(|title| !title.is_empty())
+			);
+		}
+	}
+}

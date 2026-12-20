@@ -116,3 +116,45 @@ fn prefix_does_not_run_synchronous_work_beyond_its_last_block() {
 	assert_eq!(calls.load(Ordering::Relaxed), 1);
 	assert_eq!(full.blocks.len(), document.blocks().len());
 }
+
+#[test]
+fn nested_code_uses_the_first_owner_and_shares_its_highlight_budget() {
+	use std::sync::atomic::{AtomicUsize, Ordering};
+	let source = "Intro.\n\n> ```rust\n> let x = 42;\n> ```\n\n\
+		```rust\nlet x = 42;\n```\n\n```rust\nlet y = 17;\n```\n";
+	let document = markview_commonmark::parse(source);
+	let mut options = options();
+	options.limits.highlight_bytes = "let x = 42;\n".len();
+	for threads in [1, 4] {
+		let calls = Arc::new(AtomicUsize::new(0));
+		let counter = calls.clone();
+		let mut engine = LayoutEngine::with_executor(
+			Arc::new(Direct),
+			Arc::new(move || {
+				counter.fetch_add(1, Ordering::Relaxed);
+			}),
+		);
+		engine.set_parallelism(threads).unwrap();
+		for _ in 0..2 {
+			let snapshot = engine.layout(&document, &options);
+			let colors = |index: usize| {
+				snapshot.blocks[index]
+					.draws()
+					.filter_map(|(_, draw, _)| {
+						if let Draw::Glyph(g) = draw
+							&& let Paint::Color(color) = g.paint
+						{
+							Some(color)
+						} else {
+							None
+						}
+					})
+					.collect::<Vec<_>>()
+			};
+			assert!(!colors(1).is_empty());
+			assert_eq!(colors(1), colors(2));
+			assert!(colors(3).is_empty());
+			assert_eq!(calls.load(Ordering::Relaxed), 1);
+		}
+	}
+}
