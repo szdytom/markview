@@ -40,6 +40,7 @@ struct Run {
 }
 #[derive(Debug)]
 pub struct Packed {
+	has_images: bool,
 	bands: Box<[Band]>,
 	runs: Box<[Run]>,
 	glyphs: positions::Positions,
@@ -116,6 +117,18 @@ impl Band {
 	}
 }
 impl DrawBuffer {
+	pub(super) fn may_have_images(&self) -> bool {
+		match self {
+			Self::Packed(p) => p.has_images,
+			Self::Building(v) => {
+				v.iter().any(|d| matches!(d, Draw::Image { .. }))
+			}
+			Self::Pieces(parts) => {
+				parts.iter().any(|p| p.buffer.may_have_images())
+			}
+		}
+	}
+
 	pub(super) fn paint_ranges(
 		&self,
 		range: Range<usize>,
@@ -475,6 +488,7 @@ impl DrawBuffer {
 		}
 		Self::Packed(Arc::new(Packed {
 			bands: bands.into_boxed_slice(),
+			has_images: others.iter().any(|d| matches!(d, Draw::Image { .. })),
 			runs: runs.into_boxed_slice(),
 			glyphs: glyphs.finish(),
 			styles: styles.into_boxed_slice(),

@@ -664,7 +664,7 @@ impl LayoutSnapshot {
 			if y < b.y || y > b.y + b.height() {
 				continue;
 			}
-			for (i, _) in b.draw_commands() {
+			for (i, _) in b.image_commands() {
 				let Some(d) = b.other_draw(i) else {
 					continue;
 				};

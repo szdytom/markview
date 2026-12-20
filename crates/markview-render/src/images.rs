@@ -263,7 +263,7 @@ impl ImageTextures {
 				if block.y > end {
 					break;
 				}
-				for (command, position) in block.draw_commands() {
+				for (command, position) in block.image_commands() {
 					let Some(draw) = block.other_draw(command) else {
 						continue;
 					};

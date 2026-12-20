@@ -1028,6 +1028,15 @@ impl PlacedBlock {
 			.get(&command)
 			.or_else(|| self.layout.draws.other(command))
 	}
+	/// Commands that may contain a direct image, in visible paint order.
+	pub fn image_commands(&self) -> impl Iterator<Item = (usize, [f32; 2])> {
+		self.draw_commands()
+			.take(if self.layout.draws.may_have_images() {
+				usize::MAX
+			} else {
+				0
+			})
+	}
 	pub fn draw_commands(&self) -> impl Iterator<Item = (usize, [f32; 2])> {
 		let retained =
 			self.flow.spans.iter().flat_map(move |(commands, offset)| {
