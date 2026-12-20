@@ -177,6 +177,8 @@ pub struct TextShaper {
 	/// memo.
 	fallbacks: HashMap<(u8, u16), HashMap<String, Option<Face>>>,
 	bounds: HashMap<metrics::BoundsKey, Option<metrics::GlyphBounds>>,
+	/// One advance shared by adjacent paragraphs in the same text style.
+	hyphen: Option<(TextAppearance, u32, f32)>,
 }
 impl Default for TextShaper {
 	fn default() -> Self {
@@ -333,6 +335,7 @@ impl TextShaper {
 			warned_fallbacks: HashSet::new(),
 			fallbacks: HashMap::new(),
 			bounds: HashMap::new(),
+			hyphen: None,
 		}
 	}
 
@@ -358,6 +361,7 @@ impl TextShaper {
 			self.fonts = None;
 			self.faces.clear();
 			self.font_sets.clear();
+			self.hyphen = None;
 			self.fallbacks.clear();
 			self.bounds.clear();
 		}
@@ -387,6 +391,7 @@ impl TextShaper {
 	pub fn set_stylesheet(&mut self, stylesheet: Arc<Stylesheet>) {
 		self.faces.clear();
 		self.font_sets.clear();
+		self.hyphen = None;
 		self.appearance =
 			stylesheet.text(&TextAppearance::default(), Condition::Body);
 		self.stylesheet = stylesheet;

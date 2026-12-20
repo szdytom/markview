@@ -379,12 +379,11 @@ impl BlockContext<'_> {
 		// Where a word may be split, and how many characters would be left on
 		// either side, which decides how much the break costs.
 		let hyphens = hyphenation_candidates(p, hyphenate);
-		let hyphen_width: f32 = self
-			.shaper
-			.measure("-", &[], size)
-			.iter()
-			.map(|c| c.width)
-			.sum();
+		let hyphen_width = if hyphens.is_empty() && !p.text.contains('\u{ad}') {
+			0.
+		} else {
+			self.shaper.hyphen_width(size)
+		};
 		microtype::space_mixed_measurements(
 			&mut clusters,
 			&p.text,

@@ -36,6 +36,18 @@ impl AsMut<ClusterMetrics> for Cluster {
 }
 
 impl TextShaper {
+	pub(crate) fn hyphen_width(&mut self, size: f32) -> f32 {
+		if let Some((appearance, bits, width)) = &self.hyphen
+			&& *bits == size.to_bits()
+			&& *appearance == self.appearance
+		{
+			return *width;
+		}
+		let width = self.measure("-", &[], size).iter().map(|c| c.width).sum();
+		self.hyphen = Some((self.appearance.clone(), size.to_bits(), width));
+		width
+	}
+
 	pub(crate) fn measure(
 		&mut self,
 		text: &str,
@@ -85,3 +97,19 @@ impl TextShaper {
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn hyphen_width_tracks_style_and_size() {
+	let mut shaper = TextShaper::new();
+	for size in [10., 18., 18., 32.] {
+		for weight in [400, 400, 700] {
+			shaper.appearance.weight = weight;
+			let expected: f32 =
+				shaper.measure("-", &[], size).iter().map(|c| c.width).sum();
+			assert_eq!(shaper.hyphen_width(size).to_bits(), expected.to_bits());
+			assert_eq!(shaper.hyphen_width(size).to_bits(), expected.to_bits());
+		}
+	}
+	shaper.set_stylesheet(shaper.stylesheet.clone());
+	assert!(shaper.hyphen.is_none());
+}
