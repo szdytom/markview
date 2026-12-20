@@ -8,6 +8,7 @@ identifies the saved text, not a new measurement run.
 | Record | Use |
 | --- | --- |
 | [Performance baselines](performance-baselines.md) | Provenance of historical headline figures |
+| [Layout and rendering experiments](layout-frontier.md) | First viewport, repeated layout, code shaping and mask sampling |
 | [Latency and memory](performance-analysis.md) | Earlier latency diagnosis and optimization evidence |
 | [Windows startup](windows-startup.md) | Stage timings, scanning and allocator experiments |
 | [Document memory](document-memory.md) | Representation tradeoffs and allocation measurements |
