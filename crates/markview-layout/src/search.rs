@@ -217,6 +217,7 @@ impl crate::layout::LayoutSnapshot {
 			if block.y > visible.end {
 				break;
 			}
+			let origin = block.plain_text_origin();
 			for (ni, node) in block.layout.text.iter().enumerate() {
 				if !block.text_visible(ni) {
 					continue;
@@ -224,8 +225,8 @@ impl crate::layout::LayoutSnapshot {
 				let Some(field) = node.search_field else {
 					continue;
 				};
-				// Image placeholders can put later clusters above earlier ones.
-				for cluster in &node.clusters {
+				for i in node.clusters.in_y_range(visible.clone(), origin) {
+					let cluster = node.clusters.at(i);
 					let Some(rect) = self.text_rect(bi, &cluster, horizontal)
 					else {
 						continue;

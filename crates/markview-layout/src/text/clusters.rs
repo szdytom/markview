@@ -266,13 +266,27 @@ impl ClusterBuffer {
 		y: f32,
 		origin: Option<f32>,
 	) -> std::ops::Range<usize> {
+		self.in_y_range(y..y, origin)
+	}
+
+	/// Include both boundaries. Unordered or displaced rows need exact clipping.
+	pub(crate) fn in_y_range(
+		&self,
+		visible: std::ops::Range<f32>,
+		origin: Option<f32>,
+	) -> std::ops::Range<usize> {
 		let (Storage::Packed(p, true), Some(origin)) = (&self.storage, origin)
 		else {
 			return 0..self.len();
 		};
+		if visible.start.is_nan() || visible.end.is_nan() {
+			return 0..self.len();
+		}
 		let h = p.rows[0][1];
-		let first = p.rows.partition_point(|r| r[0] + origin + h < y);
-		let end = p.rows.partition_point(|r| r[0] + origin <= y);
+		let first = p
+			.rows
+			.partition_point(|r| r[0] + origin + h < visible.start);
+		let end = p.rows.partition_point(|r| r[0] + origin <= visible.end);
 		p.clusters.before_row(first)..p.clusters.before_row(end)
 	}
 
