@@ -21,6 +21,10 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+### Changed
+
+- Large documents respond faster to pointer movement and repeated layout. Long code blocks scroll more smoothly and can use multiple cores to lay out their lines.
+
 ## 0.8.0 - 2026-12-20
 
 This release adds support for HTML tables with merged cells in Markdown, continuous equation numbering with clickable references, and optional preview tabs in the file tree. PDF exports now repeat table headers across pages and can place footnotes at the bottom of the page where they’re cited. Other quality-of-life tweaks include smoother paging and a separate theme setting for code blocks.
