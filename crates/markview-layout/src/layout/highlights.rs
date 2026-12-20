@@ -148,8 +148,12 @@ impl Highlights {
 								line_bytes,
 							));
 						}
-						(!cancel.load(Ordering::Relaxed))
-							.then(|| Arc::new(colored))
+						(!cancel.load(Ordering::Relaxed)
+							&& colored
+								.iter()
+								.flatten()
+								.any(|(_, color)| color.is_some()))
+						.then(|| Arc::new(colored))
 					}),
 				)
 				.ok()
@@ -413,6 +417,156 @@ mod tests {
 		);
 		assert!(highlights.cache.is_empty());
 	}
+	#[test]
+	fn unpainted_highlights_skip_reflow_and_resubmission_across_edits() {
+		let woke = Arc::new(AtomicBool::new(false));
+		let flag = woke.clone();
+		let executor = Arc::new(Controlled::default());
+		let mut highlights = Highlights::new(
+			executor.clone(),
+			Arc::new(move || flag.store(true, Ordering::Relaxed)),
+		);
+		let options = LayoutOptions::default();
+		let doc =
+			markview_commonmark::parse("```unknownlang\nplain source\n```\n");
+		highlights.prepare(
+			doc.document.content_key().get(),
+			doc.blocks(),
+			&options,
+		);
+		let key = *highlights.current.iter().next().unwrap();
+		let mut tasks = std::mem::take(&mut *executor.tasks.lock().unwrap());
+		assert_eq!(tasks.len(), 1);
+		tasks.remove(0).run();
+		assert!(woke.load(Ordering::Relaxed));
+		assert!(!highlights.settle());
+		assert!(highlights.cache.is_empty());
+		assert!(highlights.finished.contains(&key));
+		assert!(highlights.inflight.is_empty());
+		highlights.prepare(
+			doc.document.content_key().get(),
+			doc.blocks(),
+			&options,
+		);
+		assert!(executor.tasks.lock().unwrap().is_empty());
+		assert!(highlights.pending.is_empty());
+		assert!(highlights.cache.is_empty());
+
+		let edited =
+			markview_commonmark::parse("```unknownlang\nedited source\n```\n");
+		highlights.prepare(
+			edited.document.content_key().get(),
+			edited.blocks(),
+			&options,
+		);
+		let new_key = *highlights.current.iter().next().unwrap();
+		assert_ne!(new_key, key);
+		let mut tasks = std::mem::take(&mut *executor.tasks.lock().unwrap());
+		assert_eq!(tasks.len(), 1);
+		tasks.remove(0).run();
+		assert!(!highlights.poll());
+		assert!(highlights.cache.is_empty());
+		assert!(highlights.finished.contains(&new_key));
+	}
+
+	#[test]
+	fn mixed_painted_and_overlong_lines_keep_their_regions() {
+		let executor = Arc::new(Controlled::default());
+		let mut highlights = Highlights::new(executor.clone(), Arc::new(|| {}));
+		let source = "```rust\nlet x = 1;\nlet y = 222222222222222222222222222222;\n```\n";
+		let doc = markview_commonmark::parse(source);
+		let options = LayoutOptions {
+			limits: crate::limits::Limits {
+				highlight_line_bytes: 12,
+				..Default::default()
+			},
+			..Default::default()
+		};
+		highlights.prepare(
+			doc.document.content_key().get(),
+			doc.blocks(),
+			&options,
+		);
+		let key = *highlights.current.iter().next().unwrap();
+		let mut tasks = std::mem::take(&mut *executor.tasks.lock().unwrap());
+		assert_eq!(tasks.len(), 1);
+		tasks.remove(0).run();
+		assert!(highlights.poll());
+		let result = highlights.cache.get(&key).unwrap();
+		assert_eq!(result.len(), 2);
+		assert!(
+			result[0].iter().any(|(_, color)| color.is_some()),
+			"the short line keeps its syntax colors"
+		);
+		assert_eq!(result[1], vec![(0..39, None)]);
+		highlights.prepare(
+			doc.document.content_key().get(),
+			doc.blocks(),
+			&options,
+		);
+		assert!(executor.tasks.lock().unwrap().is_empty());
+		assert_eq!(highlights.cache.len(), 1);
+	}
+
+	#[test]
+	fn unknown_language_budget_then_rust_does_not_resubmit_or_starve() {
+		let executor = Arc::new(Controlled::default());
+		let mut highlights = Highlights::new(executor.clone(), Arc::new(|| {}));
+		let doc = markview_commonmark::parse(
+			"```unknownlang\nplain source\n```\n\n```rust\nlet y = 2;\n```\n",
+		);
+		let base = LayoutOptions::default();
+		let mut candidates = Vec::new();
+		collect(
+			doc.blocks(),
+			resolved_theme(&base).as_deref(),
+			base.limits.highlight_line_bytes,
+			&mut candidates,
+		);
+		assert_eq!(candidates.len(), 2);
+		let options = LayoutOptions {
+			limits: crate::limits::Limits {
+				highlight_bytes: candidates[0].2.len(),
+				..base.limits
+			},
+			..base
+		};
+		highlights.prepare(
+			doc.document.content_key().get(),
+			doc.blocks(),
+			&options,
+		);
+		assert_eq!(highlights.current.len(), 1);
+		let unknown_key = *highlights.current.iter().next().unwrap();
+		let mut tasks = std::mem::take(&mut *executor.tasks.lock().unwrap());
+		assert_eq!(tasks.len(), 1);
+		tasks.remove(0).run();
+		assert!(!highlights.poll());
+		assert!(highlights.cache.is_empty());
+		assert!(highlights.finished.contains(&unknown_key));
+		highlights.prepare(
+			doc.document.content_key().get(),
+			doc.blocks(),
+			&options,
+		);
+		assert!(executor.tasks.lock().unwrap().is_empty());
+		assert!(highlights.pending.is_empty());
+
+		let edited = markview_commonmark::parse("```rust\nlet y = 2;\n```\n");
+		highlights.prepare(
+			edited.document.content_key().get(),
+			edited.blocks(),
+			&options,
+		);
+		let rust_key = *highlights.current.iter().next().unwrap();
+		let mut tasks = std::mem::take(&mut *executor.tasks.lock().unwrap());
+		assert_eq!(tasks.len(), 1);
+		tasks.remove(0).run();
+		assert!(highlights.poll());
+		assert!(highlights.cache.contains_key(&rust_key));
+		assert_eq!(highlights.cache.len(), 1);
+	}
+
 	#[test]
 	fn backpressure_retains_inputs_and_failed_work_settles() {
 		let executor = Arc::new(Controlled::default());
