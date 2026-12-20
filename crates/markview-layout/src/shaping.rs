@@ -50,6 +50,14 @@ struct FontSet {
 }
 type FaceChoice = Option<(usize, usize)>;
 type FaceChoices = Vec<(Range<usize>, FaceChoice, (bool, bool))>;
+/// A measured paragraph layout, owned by the scope that measured it so it can
+/// paint a paragraph that stays on one line without shaping it again.
+pub(crate) struct MeasuredLayout {
+	layout: parley::Layout<usize>,
+	appearances: Vec<TextAppearance>,
+	choices: FaceChoices,
+	base: TextAppearance,
+}
 impl FontSet {
 	fn choose(&mut self, text: &str) -> Option<usize> {
 		if let Some(choice) = self.choices.get(text) {
@@ -919,12 +927,6 @@ impl TextShaper {
 		(layout, appearances, choices)
 	}
 
-	#[cfg_attr(
-		any(),
-		markview::allow_complexity(
-			reason = "Keep coordinated ink-bound and glyph passes with ligature merging and RTL reordering; shared cluster indices determine selection and decoration geometry."
-		)
-	)]
 	pub(crate) fn shape(
 		&mut self,
 		text: &str,
@@ -932,13 +934,52 @@ impl TextShaper {
 		size: f32,
 		_sans: bool,
 	) -> ShapedText {
-		let mut glyph_styles = crate::scene::GlyphStyles::default();
 		if text.is_empty() {
 			return ShapedText::default();
 		}
 		let base = self.appearance.clone();
-		let (mut layout, appearances, choices) =
+		let (layout, appearances, choices) =
 			self.build_layout(text, spans, size, &base);
+		self.finish_measured(
+			text,
+			spans,
+			size,
+			MeasuredLayout {
+				layout,
+				appearances,
+				choices,
+				base,
+			},
+		)
+	}
+
+	/// Returns a measured layout to the shaper's scratch storage when unused.
+	pub(crate) fn discard_measured(&mut self, mut measured: MeasuredLayout) {
+		measured.layout.clear();
+		self.layout = measured.layout;
+	}
+
+	#[cfg_attr(
+		any(),
+		markview::allow_complexity(
+			reason = "Keep coordinated ink-bound and glyph passes with ligature merging and RTL reordering; shared cluster indices determine selection and decoration geometry."
+		)
+	)]
+	pub(crate) fn finish_measured(
+		&mut self,
+		text: &str,
+		spans: &[Span],
+		size: f32,
+		measured: MeasuredLayout,
+	) -> ShapedText {
+		let MeasuredLayout {
+			mut layout,
+			appearances,
+			choices,
+			base,
+		} = measured;
+		let base = &base;
+		let mut glyph_styles = crate::scene::GlyphStyles::default();
 		let has_synthetic = choices
 			.iter()
 			.any(|(_, _, synthetic)| synthetic.0 || synthetic.1);
@@ -983,7 +1024,7 @@ impl TextShaper {
 						for g in c.glyphs() {
 							if appearances
 								.get(index)
-								.unwrap_or(&base)
+								.unwrap_or(base)
 								.uses_bounds()
 								&& self
 									.glyph_bounds(
@@ -1037,7 +1078,7 @@ impl TextShaper {
 					let blank =
 						needs_bounds && metrics::blank(&text[range.clone()]);
 					let index = c.style().brush;
-					let appearance = appearances.get(index).unwrap_or(&base);
+					let appearance = appearances.get(index).unwrap_or(base);
 					let style = spans.get(index).map(|s| &s.style);
 					let shift = run.font_size() * appearance.baseline
 						- if style.is_some_and(|s| s.superscript) {
@@ -1533,3 +1574,5 @@ fn matching_synthetic_style(
 
 #[cfg(test)]
 mod cache_tests;
+#[cfg(test)]
+mod measured_tests;

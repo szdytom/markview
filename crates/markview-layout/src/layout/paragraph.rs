@@ -9,7 +9,7 @@ use crate::{
 	document::{CellAlign, Inline, InlineKind},
 	linebreak, microtype,
 	scene::{BlockLayout, HeadingAnchor, Rect},
-	shaping::ShapedText,
+	shaping::{MeasuredLayout, ShapedText},
 	style::Condition,
 	text::TextNode,
 };
@@ -115,14 +115,37 @@ impl ParagraphLayout<'_> {
 		})
 	}
 
+	#[cfg(test)]
 	fn shape(
 		&self,
 		context: &mut BlockContext<'_>,
 		units: &[linebreak::Unit],
 		line: &linebreak::Line,
 	) -> ShapedLine {
+		let mut measured = None;
+		self.shape_with_measured(context, units, line, &mut measured)
+	}
+
+	fn shape_with_measured(
+		&self,
+		context: &mut BlockContext<'_>,
+		units: &[linebreak::Unit],
+		line: &linebreak::Line,
+		measured: &mut Option<MeasuredLayout>,
+	) -> ShapedLine {
 		let range = units[line.units.start].source.start
 			..units[line.units.end - 1].source.end;
+		let whole = !line.hyphen
+			&& range.start == 0
+			&& range.end == self.prepared.text.len();
+		let reuse = if whole {
+			measured.take()
+		} else {
+			if let Some(measured) = measured.take() {
+				context.shaper.discard_measured(measured);
+			}
+			None
+		};
 		let clusters = context.line_clusters(
 			self.prepared,
 			range,
@@ -131,6 +154,7 @@ impl ParagraphLayout<'_> {
 			self.sans,
 			self.width,
 			self.opts.typography(),
+			reuse,
 		);
 		ShapedLine::new(
 			clusters,
@@ -150,7 +174,28 @@ impl ParagraphLayout<'_> {
 		lines: &mut VecDeque<linebreak::Line>,
 		line_width: f32,
 	) -> ShapedLine {
-		let mut shaped = self.shape(context, units, line);
+		let mut measured = None;
+		self.reshape_to_fit_with_measured(
+			context,
+			units,
+			line,
+			lines,
+			line_width,
+			&mut measured,
+		)
+	}
+
+	fn reshape_to_fit_with_measured(
+		&self,
+		context: &mut BlockContext<'_>,
+		units: &[linebreak::Unit],
+		line: &mut linebreak::Line,
+		lines: &mut VecDeque<linebreak::Line>,
+		line_width: f32,
+		measured: &mut Option<MeasuredLayout>,
+	) -> ShapedLine {
+		let mut shaped =
+			self.shape_with_measured(context, units, line, measured);
 		let mut tail_start = None;
 		loop {
 			let target = line_width + shaped.overhang;
@@ -195,7 +240,7 @@ impl ParagraphLayout<'_> {
 			}
 			line.hyphen = br.hyphen_width > 0.;
 			line.last = br.forced;
-			shaped = self.shape(context, units, line);
+			shaped = self.shape_with_measured(context, units, line, measured);
 			tail_start = Some(end);
 		}
 		// Intermediate tails are discarded while the current boundary still moves.
@@ -421,16 +466,17 @@ impl BlockContext<'_> {
 			0.0
 		};
 		let first_width = (width - indent).max(1.0);
-		let units = crate::profile::span(crate::profile::Stage::Units, || {
-			self.units(
-				&p,
-				size,
-				sans,
-				opts.hyphenate && !sans,
-				width,
-				opts.typography(),
-			)
-		});
+		let (units, mut measured) =
+			crate::profile::span(crate::profile::Stage::Units, || {
+				self.units_measured(
+					&p,
+					size,
+					sans,
+					opts.hyphenate && !sans,
+					width,
+					opts.typography(),
+				)
+			});
 		// Height stays local so cached paragraphs can move without changing it.
 		let mut paragraph_height = 0.;
 		let mut anchor_index = 0;
@@ -484,8 +530,13 @@ impl BlockContext<'_> {
 			};
 			first_line = false;
 			let line_start = units[line.units.start].source.start;
-			let mut shaped = paragraph.reshape_to_fit(
-				self, &units, &mut line, &mut lines, line_width,
+			let mut shaped = paragraph.reshape_to_fit_with_measured(
+				self,
+				&units,
+				&mut line,
+				&mut lines,
+				line_width,
+				&mut measured,
 			);
 			if let Some(max_lines) = max_lines
 				&& drawn + 1 == max_lines
@@ -517,6 +568,9 @@ impl BlockContext<'_> {
 			paragraph_height +=
 				self.emit_line(&paragraph, node, shaped, geometry, out);
 			drawn += 1;
+		}
+		if let Some(measured) = measured {
+			self.shaper.discard_measured(measured);
 		}
 		if only_images && p.images.len() == 1 {
 			paragraph_height = self.image_caption(

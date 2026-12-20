@@ -54,11 +54,27 @@ impl TextShaper {
 		spans: &[Span],
 		size: f32,
 	) -> Vec<ClusterMetrics> {
+		let (clusters, measured) = self.measure_with_layout(text, spans, size);
+		if let Some(measured) = measured {
+			self.discard_measured(measured);
+		}
+		clusters
+	}
+
+	/// Measures a paragraph and keeps its layout for a caller that may paint
+	/// the whole paragraph as one line.
+	pub(crate) fn measure_with_layout(
+		&mut self,
+		text: &str,
+		spans: &[Span],
+		size: f32,
+	) -> (Vec<ClusterMetrics>, Option<super::MeasuredLayout>) {
 		if text.is_empty() {
-			return Vec::new();
+			return (Vec::new(), None);
 		}
 		let base = self.appearance.clone();
-		let (mut layout, _, _) = self.build_layout(text, spans, size, &base);
+		let (layout, appearances, choices) =
+			self.build_layout(text, spans, size, &base);
 		let mut clusters: Vec<ClusterMetrics> = Vec::new();
 		for line in layout.lines() {
 			for run in line.runs() {
@@ -89,9 +105,15 @@ impl TextShaper {
 				}
 			}
 		}
-		layout.clear();
-		self.layout = layout;
-		clusters
+		(
+			clusters,
+			Some(super::MeasuredLayout {
+				layout,
+				appearances,
+				choices,
+				base,
+			}),
+		)
 	}
 }
 

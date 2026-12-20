@@ -5,7 +5,7 @@ use crate::{
 	linebreak::{Break, Unit},
 	microtype,
 	scene::{BlockLayout, LinkId},
-	shaping::{ShapedText, Span},
+	shaping::{MeasuredLayout, ShapedText, Span},
 	style::Condition,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -368,9 +368,26 @@ impl BlockContext<'_> {
 		available: f32,
 		typo: microtype::Typography,
 	) -> Vec<Unit> {
-		let mut clusters =
+		let (units, measured) =
+			self.units_measured(p, size, _sans, hyphenate, available, typo);
+		if let Some(measured) = measured {
+			self.shaper.discard_measured(measured);
+		}
+		units
+	}
+
+	pub(super) fn units_measured(
+		&mut self,
+		p: &Prepared,
+		size: f32,
+		_sans: bool,
+		hyphenate: bool,
+		available: f32,
+		typo: microtype::Typography,
+	) -> (Vec<Unit>, Option<MeasuredLayout>) {
+		let (mut clusters, measured) =
 			crate::profile::span(crate::profile::Stage::ShapeClusters, || {
-				self.shaper.measure(&p.text, &p.spans, size)
+				self.shaper.measure_with_layout(&p.text, &p.spans, size)
 			});
 		clusters.sort_by_key(|c| c.range.start);
 		let segmenter =
@@ -488,7 +505,7 @@ impl BlockContext<'_> {
 				after,
 			});
 		}
-		units
+		(units, measured)
 	}
 
 	#[expect(
@@ -504,83 +521,81 @@ impl BlockContext<'_> {
 		sans: bool,
 		available: f32,
 		typo: microtype::Typography,
+		measured: Option<MeasuredLayout>,
 	) -> ShapedText {
 		crate::profile::span(crate::profile::Stage::LineClusters, || {
-			self.line_clusters_inner(
-				p, range, hyphen, size, sans, available, typo,
-			)
+			let mut clusters = if let Some(measured) = measured {
+				self.shaper
+					.finish_measured(&p.text, &p.spans, size, measured)
+			} else {
+				let mut text = p.text[range.clone()].to_string();
+				if hyphen {
+					text.push('-');
+				}
+				let first =
+					p.spans.partition_point(|s| s.range.end <= range.start);
+				let mut spans: Vec<Span> = p.spans[first..]
+					.iter()
+					.take_while(|s| s.range.start < range.end)
+					.filter_map(|s| {
+						let start = s.range.start.max(range.start);
+						let end = s.range.end.min(range.end);
+						(start < end).then(|| Span {
+							range: start - range.start..end - range.start,
+							style: s.style.clone(),
+							link: s.link.clone(),
+							math_error: s.math_error,
+							footnote_ref: s.footnote_ref,
+						})
+					})
+					.collect();
+				if hyphen && let Some(s) = spans.last_mut() {
+					s.range.end = text.len();
+				}
+				crate::profile::span(
+					crate::profile::Stage::ShapeClusters,
+					|| self.shaper.shape(&text, &spans, size, sans),
+				)
+			};
+			for c in &mut clusters {
+				c.range = (c.range.start + range.start).min(range.end)
+					..(c.range.end + range.start).min(range.end);
+				if let Some(image) = p.images.get(&c.range.start) {
+					self.shape_image(c, image, available, size);
+				}
+				if let Some(m) = p.math.get(&c.range.start) {
+					c.width = m.width;
+					c.ascent = m.ascent;
+					c.descent = m.descent;
+					c.background = (m.ascent, m.descent);
+					c.baseline_shift = 0.;
+					c.glyphs.end = c.glyphs.start;
+				}
+				if p.text.get(c.range.clone()) == Some("\u{ad}") {
+					c.width = 0.0;
+					c.glyphs.end = c.glyphs.start;
+				}
+			}
+			// Mixed CJK and Latin spacing needs both neighbours, so a gap that a
+			// line break separates is never inserted, and the punctuation at the
+			// two ends of this line is compressed against the measure.
+			microtype::space_mixed_scripts(
+				&mut clusters,
+				&p.text,
+				&p.spans,
+				size,
+			);
+			microtype::compress_line_edges(
+				&mut clusters,
+				&p.text,
+				size,
+				typo.cjk,
+			);
+			// The chip's horizontal padding widens the run and insets its glyphs,
+			// while its vertical padding only expands the decoration.
+			apply_line_code_padding(p, &mut clusters);
+			clusters
 		})
-	}
-
-	#[expect(
-		clippy::too_many_arguments,
-		reason = "Text style and block geometry are independent layout inputs"
-	)]
-	fn line_clusters_inner(
-		&mut self,
-		p: &Prepared,
-		range: Range<usize>,
-		hyphen: bool,
-		size: f32,
-		sans: bool,
-		available: f32,
-		typo: microtype::Typography,
-	) -> ShapedText {
-		let mut text = p.text[range.clone()].to_string();
-		if hyphen {
-			text.push('-');
-		}
-		let first = p.spans.partition_point(|s| s.range.end <= range.start);
-		let mut spans: Vec<Span> = p.spans[first..]
-			.iter()
-			.take_while(|s| s.range.start < range.end)
-			.filter_map(|s| {
-				let start = s.range.start.max(range.start);
-				let end = s.range.end.min(range.end);
-				(start < end).then(|| Span {
-					range: start - range.start..end - range.start,
-					style: s.style.clone(),
-					link: s.link.clone(),
-					math_error: s.math_error,
-					footnote_ref: s.footnote_ref,
-				})
-			})
-			.collect();
-		if hyphen && let Some(s) = spans.last_mut() {
-			s.range.end = text.len();
-		}
-		let mut clusters =
-			crate::profile::span(crate::profile::Stage::ShapeClusters, || {
-				self.shaper.shape(&text, &spans, size, sans)
-			});
-		for c in &mut clusters {
-			c.range = (c.range.start + range.start).min(range.end)
-				..(c.range.end + range.start).min(range.end);
-			if let Some(image) = p.images.get(&c.range.start) {
-				self.shape_image(c, image, available, size);
-			}
-			if let Some(m) = p.math.get(&c.range.start) {
-				c.width = m.width;
-				c.ascent = m.ascent;
-				c.descent = m.descent;
-				c.background = (m.ascent, m.descent);
-				c.baseline_shift = 0.;
-				c.glyphs.end = c.glyphs.start;
-			}
-			if p.text.get(c.range.clone()) == Some("\u{ad}") {
-				c.width = 0.0;
-				c.glyphs.end = c.glyphs.start;
-			}
-		}
-		// Mixed CJK and Latin spacing needs both neighbours, so a gap that a
-		// line break separates is never inserted, and the punctuation at the
-		// two ends of this line is compressed against the measure.
-		microtype::space_mixed_scripts(&mut clusters, &p.text, &p.spans, size);
-		microtype::compress_line_edges(&mut clusters, &p.text, size, typo.cjk);
-		// The chip's horizontal padding widens the run and insets its glyphs,
-		// while its vertical padding only expands the decoration.
-		apply_line_code_padding(p, &mut clusters);
-		clusters
 	}
 }
 
