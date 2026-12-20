@@ -162,6 +162,14 @@ pub(crate) struct Cluster {
 	pub(crate) baseline_shift: f32,
 	pub(crate) glyphs: Range<usize>,
 }
+/// Per-worker contextual shaping for code blocks laid out on one thread.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+#[derive(Default)]
+struct LineWorkers {
+	threads: usize,
+	pool: Option<rayon::ThreadPool>,
+	workers: Vec<std::sync::Mutex<Option<TextShaper>>>,
+}
 /// Reusable shaping context for UI labels and document text.
 pub struct TextShaper {
 	/// Built on first use. Discovering system fonts is the expensive part of
@@ -187,6 +195,8 @@ pub struct TextShaper {
 	bounds: HashMap<metrics::BoundsKey, Option<metrics::GlyphBounds>>,
 	/// One advance shared by adjacent paragraphs in the same text style.
 	hyphen: Option<(TextAppearance, u32, f32)>,
+	#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+	line_workers: LineWorkers,
 }
 impl Default for TextShaper {
 	fn default() -> Self {
@@ -344,6 +354,8 @@ impl TextShaper {
 			fallbacks: HashMap::new(),
 			bounds: HashMap::new(),
 			hyphen: None,
+			#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+			line_workers: LineWorkers::default(),
 		}
 	}
 
@@ -358,6 +370,108 @@ impl TextShaper {
 		fork.fonts = Some(fonts.clone());
 		fork.set_stylesheet(self.stylesheet.clone());
 		fork
+	}
+
+	/// Selects threads for independent code lines; one keeps shaping serial.
+	#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+	pub(crate) fn set_line_threads(&mut self, threads: usize) {
+		let threads = threads.max(1);
+		if self.line_workers.threads != threads {
+			self.line_workers = LineWorkers {
+				threads,
+				..Default::default()
+			};
+		}
+	}
+
+	/// Shapes independent lines with one plain span over each line's bytes.
+	pub(crate) fn shape_independent(
+		&mut self,
+		lines: &[&str],
+		span: &Span,
+		size: f32,
+	) -> Vec<ShapedText> {
+		let spans = |line: &str| {
+			let mut spans = [span.clone()];
+			spans[0].range = 0..line.len();
+			spans
+		};
+		#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+		if self.line_workers.threads > 1 && lines.len() >= 8 {
+			let mut line_workers = std::mem::take(&mut self.line_workers);
+			let shaped = self.shape_lines_parallel(
+				&mut line_workers,
+				lines,
+				&spans,
+				size,
+			);
+			self.line_workers = line_workers;
+			return shaped;
+		}
+		lines
+			.iter()
+			.map(|line| self.shape(line, &spans(line), size, false))
+			.collect()
+	}
+
+	#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+	fn shape_lines_parallel(
+		&mut self,
+		state: &mut LineWorkers,
+		lines: &[&str],
+		spans: &(impl Fn(&str) -> [Span; 1] + Sync),
+		size: f32,
+	) -> Vec<ShapedText> {
+		if state.pool.is_none() {
+			match rayon::ThreadPoolBuilder::new()
+				.num_threads(state.threads)
+				.thread_name(|i| format!("markview-shape-{i}"))
+				.stack_size(8 * 1024 * 1024)
+				.build()
+			{
+				Ok(pool) => state.pool = Some(pool),
+				Err(error) => {
+					log::warn!(
+						"Code shaping workers unavailable: {error}; continuing serially"
+					);
+					return lines
+						.iter()
+						.map(|line| self.shape(line, &spans(line), size, false))
+						.collect();
+				}
+			}
+		}
+		if state.workers.len() != state.threads {
+			state.workers = (0..state.threads)
+				.map(|_| std::sync::Mutex::new(None))
+				.collect();
+		}
+		for slot in &state.workers {
+			let mut guard = slot.lock().unwrap();
+			let current = guard.as_ref().is_some_and(|worker| {
+				Arc::ptr_eq(&worker.stylesheet, &self.stylesheet)
+					&& worker.font_config == self.font_config
+					&& worker.appearance == self.appearance
+			});
+			if !current {
+				let mut worker = self.fork();
+				worker.appearance = self.appearance.clone();
+				*guard = Some(worker);
+			}
+		}
+		let pool = state.pool.as_ref().unwrap();
+		pool.install(|| {
+			use rayon::prelude::*;
+			lines
+				.par_iter()
+				.map(|line| {
+					let index = pool.current_thread_index().unwrap();
+					let mut slot = state.workers[index].lock().unwrap();
+					let worker = slot.as_mut().unwrap();
+					worker.shape(line, &spans(line), size, false)
+				})
+				.collect()
+		})
 	}
 
 	/// Replaces the font sources, dropping every face resolved from the old

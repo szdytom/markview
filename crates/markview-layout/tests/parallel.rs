@@ -397,3 +397,35 @@ fn viewport_coverage_precedes_workers_even_after_a_warm_reflow() {
 		cfg!(all(feature = "parallel", not(target_arch = "wasm32")))
 	);
 }
+
+#[test]
+fn code_block_line_parallelism_matches_serial_shaping() {
+	let mut lines = vec![
+		"fn main() {".to_owned(),
+		"\tlet mixed = \"مرحبا بالعالم 中文 e\u{301} 🚀\";".to_owned(),
+		String::new(),
+		"    let very_long_line = \"abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz\";"
+			.to_owned(),
+	];
+	for i in 0..260 {
+		lines.push(format!("let value_{i} = {i};"));
+	}
+	lines.push("}".to_owned());
+	let document = markview_commonmark::parse(format!(
+		"```rust\n{}\n```\n",
+		lines.join("\n")
+	));
+	let mut opts = options();
+	opts.width = 240.;
+	let mut serial = engine(1);
+	let mut parallel = engine(4);
+	equivalent(
+		&serial.layout(&document, &opts),
+		&parallel.layout(&document, &opts),
+	);
+	opts.width = 450.;
+	equivalent(
+		&serial.layout(&document, &opts),
+		&parallel.layout(&document, &opts),
+	);
+}

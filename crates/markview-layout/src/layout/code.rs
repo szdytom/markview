@@ -91,88 +91,100 @@ impl BlockContext<'_> {
 			.get(&highlight_key)
 			.cloned()
 			.unwrap_or_else(|| Arc::new(vec![Vec::new(); lines.len()]));
-		for (line_index, line) in lines.iter().enumerate() {
-			let original = line;
-			let line_offset = text.substr_range(original).unwrap().start;
-			let (line, offsets) = expand_tabs_mapped(line, 4);
-			// Syntax colors are applied after shaping. Keeping the shaper input
-			// plain means highlighting cannot affect font selection, shaping,
-			// line breaking, or any geometry used by selection.
-			let spans = [Span {
+		// Syntax colors are applied after shaping. Keeping the shaper input
+		// plain means highlighting cannot affect font selection, shaping,
+		// line breaking, or any geometry used by selection.
+		const BATCH: usize = 256;
+		for (batch_index, batch) in lines.chunks(BATCH).enumerate() {
+			let expanded: Vec<_> = batch
+				.iter()
+				.map(|line| expand_tabs_mapped(line, 4))
+				.collect();
+			let text_lines: Vec<_> =
+				expanded.iter().map(|(line, _)| line.as_str()).collect();
+			let span = Span {
 				link: None,
-				range: 0..line.len(),
+				range: 0..0,
 				style: TextStyle::default(),
 				math_error: false,
 				footnote_ref: false,
-			}];
-			let clusters = self.shaper.shape(&line, &spans, size, false);
-			let (line_ascent, line_descent) = if clusters.is_empty() {
-				self.shaper.empty_metrics(size)
-			} else {
-				(
-					clusters.iter().map(|c| c.ascent).fold(0., f32::max),
-					clusters.iter().map(|c| c.descent).fold(0., f32::max),
-				)
 			};
-			let line_height = (size * self.shaper.appearance.line_height)
-				.max(line_ascent + line_descent);
-			let baseline_at = |top: f32| {
-				top + (line_height - line_ascent - line_descent) * 0.5
-					+ line_ascent
-			};
-			let mut left = x;
-			let mut baseline = baseline_at(y + height);
-			for c in &clusters {
-				// Clusters wider than the whole column stay on their own line
-				// rather than wrapping forever.
-				if wrap && left > x && left + c.width > x + width {
-					height += line_height;
-					left = x;
-					baseline = baseline_at(y + height);
-				}
-				let colors = &highlighted[line_index];
-				let color = interval::containing(
-					colors,
-					c.range.start,
-					|(range, _)| range,
-				)
-				.and_then(|i| colors[i].1);
-				let start = offsets[c.range.start];
-				let end = offsets[c.range.end];
-				let end = if start == end {
-					start
-						+ original[start..]
-							.chars()
-							.next()
-							.map_or(0, char::len_utf8)
+			let mut shaped =
+				self.shaper.shape_independent(&text_lines, &span, size);
+			for (i, (original, (_, offsets))) in
+				batch.iter().zip(expanded.iter()).enumerate()
+			{
+				let line_index = batch_index * BATCH + i;
+				let line_offset = text.substr_range(original).unwrap().start;
+				let clusters = std::mem::take(&mut shaped[i]);
+				let (line_ascent, line_descent) = if clusters.is_empty() {
+					self.shaper.empty_metrics(size)
 				} else {
-					end
+					(
+						clusters.iter().map(|c| c.ascent).fold(0., f32::max),
+						clusters.iter().map(|c| c.descent).fold(0., f32::max),
+					)
 				};
-				out.text[node].push(TextCluster {
-					mixed_spacing: (0.0, 0.0),
-					range: line_offset + start..line_offset + end,
-					rect: Rect {
-						x: left,
-						y: y + height,
-						w: c.width.max(1.0),
-						h: line_height,
-					},
-					rtl: c.rtl,
-					atomic: false,
-					command: out.draws.len(),
-				});
-				for mut g in clusters.glyphs.iter(c.glyphs.clone()) {
-					if let Some(color) = color {
-						styles.repaint(&mut g, Paint::Color(color));
+				let line_height = (size * self.shaper.appearance.line_height)
+					.max(line_ascent + line_descent);
+				let baseline_at = |top: f32| {
+					top + (line_height - line_ascent - line_descent) * 0.5
+						+ line_ascent
+				};
+				let mut left = x;
+				let mut baseline = baseline_at(y + height);
+				for c in &clusters {
+					// Clusters wider than the whole column stay on their own line
+					// rather than wrapping forever.
+					if wrap && left > x && left + c.width > x + width {
+						height += line_height;
+						left = x;
+						baseline = baseline_at(y + height);
 					}
-					g.x += left;
-					g.y += baseline;
-					out.draws.push(Draw::Glyph(g));
+					let colors = &highlighted[line_index];
+					let color = interval::containing(
+						colors,
+						c.range.start,
+						|(range, _)| range,
+					)
+					.and_then(|i| colors[i].1);
+					let start = offsets[c.range.start];
+					let end = offsets[c.range.end];
+					let end = if start == end {
+						start
+							+ original[start..]
+								.chars()
+								.next()
+								.map_or(0, char::len_utf8)
+					} else {
+						end
+					};
+					out.text[node].push(TextCluster {
+						mixed_spacing: (0.0, 0.0),
+						range: line_offset + start..line_offset + end,
+						rect: Rect {
+							x: left,
+							y: y + height,
+							w: c.width.max(1.0),
+							h: line_height,
+						},
+						rtl: c.rtl,
+						atomic: false,
+						command: out.draws.len(),
+					});
+					for mut g in clusters.glyphs.iter(c.glyphs.clone()) {
+						if let Some(color) = color {
+							styles.repaint(&mut g, Paint::Color(color));
+						}
+						g.x += left;
+						g.y += baseline;
+						out.draws.push(Draw::Glyph(g));
+					}
+					left += c.metrics.width;
 				}
-				left += c.metrics.width;
+				natural = natural.max(left - x);
+				height += line_height;
 			}
-			natural = natural.max(left - x);
-			height += line_height;
 		}
 		out.text[node].codeblock = Some(Rect {
 			x,

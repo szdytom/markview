@@ -415,7 +415,9 @@ impl LayoutEngine {
 					None
 				};
 			}
-			self.parallel.as_ref().map_or(1, |p| p.threads())
+			let threads = self.parallel.as_ref().map_or(1, |p| p.threads());
+			self.shaper.set_line_threads(threads);
+			threads
 		}
 		#[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
 		{
