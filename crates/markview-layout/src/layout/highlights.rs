@@ -240,12 +240,18 @@ fn resolved_theme(options: &LayoutOptions) -> Option<Arc<str>> {
 		.map(Arc::from)
 }
 pub(super) fn key(
-	language: &str,
-	text: &str,
+	block: &Block,
 	theme: Option<&str>,
 	line_bytes: usize,
 ) -> u64 {
-	crate::document::fingerprint(&(language, text, theme, line_bytes))
+	// Sealing already hashed the language and source. Anchors and embeds
+	// affect geometry identity but must not consume a second highlight budget.
+	let code = if block.anchors().is_empty() && block.note_embed().is_none() {
+		block.content_key()
+	} else {
+		crate::document::semantic_key(block.kind())
+	};
+	crate::document::fingerprint(&(code, theme, line_bytes))
 }
 fn collect<'a>(
 	blocks: &'a [Block],
@@ -254,8 +260,8 @@ fn collect<'a>(
 	out: &mut Vec<(u64, &'a str, &'a str)>,
 ) {
 	for block in blocks {
-		block.for_each_code_block(&mut |language, text| {
-			out.push((key(language, text, theme, line_bytes), language, text))
+		block.for_each_code_leaf(&mut |leaf, language, text| {
+			out.push((key(leaf, theme, line_bytes), language, text))
 		});
 	}
 }
@@ -417,5 +423,40 @@ mod tests {
 		assert_eq!(executor.tasks.lock().unwrap().len(), 1);
 		highlights.clear();
 		assert!(highlights.pending.is_empty());
+	}
+}
+
+#[cfg(test)]
+mod key_tests {
+	use super::*;
+	use crate::document::{BlockKind, DocumentBuilder, DocumentRevision};
+	#[test]
+	fn highlight_identity_ignores_anchors_but_tracks_language_and_syntax_inputs()
+	 {
+		let mut builder = DocumentBuilder::new(DocumentRevision::new(1));
+		let mut blocks = Vec::new();
+		for (anchors, language, text) in [
+			(vec![], "rust", "code"),
+			(vec!["fragment".to_owned()], "rust", "code"),
+			(vec![], "python", "code"),
+			(vec![], "rust", "edit"),
+		] {
+			blocks.push(builder.block(
+				anchors,
+				BlockKind::Code {
+					language: language.into(),
+					text: text.into(),
+				},
+			));
+		}
+		let doc = builder.finish(blocks);
+		let mut found = Vec::new();
+		collect(doc.blocks(), None, 100, &mut found);
+		let first = found[0].0;
+		assert_eq!(first, found[1].0);
+		assert_ne!(first, found[2].0);
+		assert_ne!(first, found[3].0);
+		assert_ne!(first, key(&doc.blocks()[0], Some("dark"), 100));
+		assert_ne!(first, key(&doc.blocks()[0], None, 99));
 	}
 }

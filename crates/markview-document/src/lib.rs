@@ -956,40 +956,48 @@ impl Block {
 		&'a self,
 		visit: &mut impl FnMut(&'a str, &'a str),
 	) {
+		self.for_each_code_leaf(&mut |_, language, text| visit(language, text));
+	}
+
+	/// Visits each code block with its source and owning semantic block.
+	pub fn for_each_code_leaf<'a>(
+		&'a self,
+		visit: &mut impl FnMut(&'a Block, &'a str, &'a str),
+	) {
 		match &self.kind {
-			BlockKind::Code { language, text } => visit(language, text),
+			BlockKind::Code { language, text } => visit(self, language, text),
 			BlockKind::Quote { blocks, .. }
 			| BlockKind::Footnote { blocks, .. }
 			| BlockKind::Details { blocks, .. }
 			| BlockKind::FrontMatter { blocks, .. } => {
 				for b in blocks {
-					b.for_each_code_block(visit);
+					b.for_each_code_leaf(visit);
 				}
 			}
 			BlockKind::List { items, .. } => {
 				for item in items {
 					for b in &item.blocks {
-						b.for_each_code_block(visit);
+						b.for_each_code_leaf(visit);
 					}
 				}
 			}
 			BlockKind::Table(table) => {
 				for b in table.cell_blocks() {
-					b.for_each_code_block(visit);
+					b.for_each_code_leaf(visit);
 				}
 			}
 			BlockKind::DefinitionList(items) => {
 				for item in items {
 					for blocks in &item.definitions {
 						for b in blocks {
-							b.for_each_code_block(visit);
+							b.for_each_code_leaf(visit);
 						}
 					}
 				}
 			}
 			BlockKind::Figure { blocks, .. } => {
 				for b in blocks {
-					b.for_each_code_block(visit);
+					b.for_each_code_leaf(visit);
 				}
 			}
 			BlockKind::Paragraph(_)

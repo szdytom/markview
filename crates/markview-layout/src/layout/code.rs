@@ -16,6 +16,7 @@ impl BlockContext<'_> {
 	)]
 	pub(super) fn code(
 		&mut self,
+		block: &crate::document::Block,
 		language: &str,
 		text: &str,
 		x: f32,
@@ -80,8 +81,7 @@ impl BlockContext<'_> {
 			.theme
 			.as_deref());
 		let highlight_key = super::highlights::key(
-			language,
-			text,
+			block,
 			theme,
 			opts.limits.highlight_line_bytes,
 		);

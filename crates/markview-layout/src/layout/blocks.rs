@@ -768,7 +768,8 @@ impl BlockContext<'_> {
 			}
 			BlockKind::Code { language, text } => {
 				let node = out.text.len();
-				let h = self.code(language, text, x, y, width, size, opts, out);
+				let h = self
+					.code(block, language, text, x, y, width, size, opts, out);
 				out.text[node].search_field = self.fields.next(block.id());
 				out.text[node].search_ranges =
 					vec![(0..text.len(), 0..text.len())].into();

@@ -74,7 +74,11 @@ fn external_key(
 	let mut specs = Vec::new();
 	block.images(&mut specs);
 	let mut code = Vec::new();
-	block.code_blocks(&mut code);
+	block.for_each_code_leaf(&mut |leaf, _, _| {
+		let key =
+			highlights::key(leaf, theme, options.limits.highlight_line_bytes);
+		code.push((key, highlights.contains_key(&key)));
+	});
 	// Disclosure identities bind summary targets; presentation overrides do
 	// not belong to the geometry key.
 	let mut disclosures = Vec::new();
@@ -97,17 +101,7 @@ fn external_key(
 				)
 			})
 			.collect::<Vec<_>>(),
-		code.iter()
-			.map(|(language, text)| {
-				let key = highlights::key(
-					language,
-					text,
-					theme,
-					options.limits.highlight_line_bytes,
-				);
-				(key, highlights.contains_key(&key))
-			})
-			.collect::<Vec<_>>(),
+		code,
 		disclosures,
 		front_matter,
 	))
