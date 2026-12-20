@@ -49,6 +49,7 @@ pub(super) fn plan(
 ) -> Option<TablePlan> {
 	if !matches!(block?.kind(), BlockKind::Table(_))
 		|| layout.table_rows.is_empty()
+		|| bands.is_empty()
 	{
 		return None;
 	}
@@ -108,6 +109,18 @@ pub(super) fn plan(
 			role: Role::Caption,
 		});
 	}
+	// Empty rows have no bands to paginate. Keep their vertical space with
+	// the preceding row, or with the first populated row for leading gaps.
+	rows.dedup_by(|row, previous| {
+		if previous.bands.is_empty() {
+			previous.bands = row.bands.clone();
+			previous.role = row.role;
+		} else if !row.bands.is_empty() {
+			return false;
+		}
+		previous.bottom = row.bottom;
+		true
+	});
 	let header_count = rows
 		.iter()
 		.take_while(|row| row.role == Role::Header)
@@ -429,6 +442,86 @@ pub(super) fn paginate_table(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::{
+		document::{
+			DocumentBuilder, DocumentRevision, Table, TableColumn, TableGroup,
+			TableGroupKind, TableRow as DocumentTableRow,
+		},
+		scene::{Draw, Paint, Rect, TableRow},
+	};
+
+	fn empty_table(rows: usize) -> Block {
+		let mut builder = DocumentBuilder::new(DocumentRevision::new(1));
+		builder.block(
+			Vec::new(),
+			BlockKind::Table(Table {
+				caption: None,
+				columns: vec![TableColumn { align: None }],
+				groups: vec![TableGroup {
+					kind: TableGroupKind::Body,
+					rows: (0..rows)
+						.map(|_| DocumentTableRow { cells: Vec::new() })
+						.collect(),
+				}],
+			}),
+		)
+	}
+
+	fn synthetic_table() -> (Block, BlockLayout) {
+		let block = empty_table(5);
+		let mut layout = BlockLayout::default();
+		for (top, bottom) in
+			[(0., 10.), (10., 20.), (20., 30.), (30., 40.), (40., 50.)]
+		{
+			layout.table_rows.push(TableRow {
+				top,
+				bottom,
+				kind: TableRowKind::Body,
+			});
+		}
+		for y in [10., 30.] {
+			layout.draws.push(Draw::Rect(
+				Rect {
+					x: 0.,
+					y,
+					w: 20.,
+					h: 5.,
+				},
+				Paint::Text,
+			));
+		}
+		layout.height = 50.;
+		(block, layout)
+	}
+
+	#[test]
+	fn rows_without_bands_fold_into_their_neighbors() {
+		let (block, layout) = synthetic_table();
+		let bands = super::super::bands(&layout);
+		let plan = plan(Some(&block), &layout, &bands).unwrap();
+		assert_eq!(plan.rows.len(), 2);
+		assert_eq!(plan.rows[0].top, 0.);
+		assert_eq!(plan.rows[0].bottom, 30.);
+		assert_eq!(plan.rows[0].bands, 0..1);
+		assert_eq!(plan.rows[1].top, 30.);
+		assert_eq!(plan.rows[1].bottom, 50.);
+		assert_eq!(plan.rows[1].bands, 1..2);
+	}
+
+	#[test]
+	fn table_without_any_bands_uses_the_generic_paginator() {
+		let block = empty_table(2);
+		let mut layout = BlockLayout::default();
+		for _ in 0..2 {
+			layout.table_rows.push(TableRow {
+				top: 0.,
+				bottom: 0.,
+				kind: TableRowKind::Body,
+			});
+		}
+		assert!(super::super::bands(&layout).is_empty());
+		assert!(plan(Some(&block), &layout, &[]).is_none());
+	}
 
 	#[test]
 	fn tall_row_skips_repeated_header_when_only_the_unpadded_band_fits() {
