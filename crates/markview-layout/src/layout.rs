@@ -305,6 +305,8 @@ struct BlockContext<'a> {
 	table_depth: usize,
 }
 pub struct LayoutEngine {
+	/// The immutable sheet last fingerprinted by this engine.
+	sheet_key: Option<(Arc<crate::style::Stylesheet>, u64)>,
 	equations: equations::Cache,
 	shaper: TextShaper,
 	math: MathEngine,
@@ -375,6 +377,7 @@ impl LayoutEngine {
 		wake: crate::background::Wake,
 	) -> Self {
 		Self {
+			sheet_key: None,
 			shaper: TextShaper::new(),
 			math: MathEngine::default(),
 			equations: Default::default(),

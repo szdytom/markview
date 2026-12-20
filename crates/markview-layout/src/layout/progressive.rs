@@ -111,6 +111,17 @@ impl ProgressiveLayout {
 }
 
 impl LayoutEngine {
+	fn sheet_key(&mut self, sheet: &Arc<crate::style::Stylesheet>) -> u64 {
+		if let Some((last, key)) = &self.sheet_key
+			&& Arc::ptr_eq(last, sheet)
+		{
+			return *key;
+		}
+		let key = sheet.layout_key();
+		self.sheet_key = Some((sheet.clone(), key));
+		key
+	}
+
 	/// Lays out a document prefix covering `height`, with nested cancellation.
 	pub fn layout_prefix_cancellable(
 		&mut self,
@@ -239,7 +250,7 @@ impl LayoutEngine {
 			.first()
 			.map(|_| {
 				crate::document::fingerprint(&(
-					options.stylesheet.layout_key(),
+					self.sheet_key(&options.stylesheet),
 					&options.fonts,
 					options.limits,
 				))

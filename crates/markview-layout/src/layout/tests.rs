@@ -5355,3 +5355,25 @@ fn formula_punctuation_uses_document_advances_and_respects_font_changes() {
 		assert!(!Arc::ptr_eq(&formula, &layout(&mut engine, &opts)));
 	}
 }
+
+#[test]
+fn replacing_the_sheet_after_a_cached_pass_remeasures_geometry() {
+	let doc = markview_commonmark::parse("A paragraph.");
+	let mut engine = LayoutEngine::new();
+	let mut options = LayoutOptions::default();
+	let original = engine.layout(&doc, &options);
+	assert_eq!(engine.layout(&doc, &options).reused, 1);
+	let change = crate::style::Stylesheet::parse(
+		"format_version=4\nversion=1\n[[rule]]\nwhen=['p']\nsize=2.5",
+	)
+	.unwrap();
+	Arc::make_mut(&mut options.stylesheet).merge(&change);
+	let changed = engine.layout(&doc, &options);
+	assert_eq!(changed.reused, 0);
+	assert_ne!(changed.height, original.height);
+	assert_eq!(
+		changed.height,
+		LayoutEngine::new().layout(&doc, &options).height
+	);
+	assert_eq!(engine.layout(&doc, &options).reused, 1);
+}
