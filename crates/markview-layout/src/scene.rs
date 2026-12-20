@@ -643,6 +643,18 @@ impl LayoutSnapshot {
 			anchor.to_owned(),
 		))
 	}
+	// Edges are inclusive. Multiple blocks can meet at a zero-height anchor.
+	fn blocks_at(&self, y: f32) -> impl Iterator<Item = (usize, &PlacedBlock)> {
+		let start = self
+			.blocks
+			.partition_point(|b| b.y + b.height() < y.next_down());
+		self.blocks
+			.iter()
+			.enumerate()
+			.skip(start)
+			.take_while(move |(_, b)| b.y <= y)
+	}
+
 	pub fn image_title_at(
 		&self,
 		x: f32,
@@ -660,7 +672,7 @@ impl LayoutSnapshot {
 		y: f32,
 		horizontal: &HashMap<(usize, usize), f32>,
 	) -> Option<(&str, u64, ImagePlacement, &str)> {
-		for (bi, b) in self.blocks.iter().enumerate() {
+		for (bi, b) in self.blocks_at(y) {
 			if y < b.y || y > b.y + b.height() {
 				continue;
 			}
@@ -717,7 +729,7 @@ impl LayoutSnapshot {
 		y: f32,
 		horizontal: &HashMap<(usize, usize), f32>,
 	) -> Option<LinkRef<'_>> {
-		for (bi, block) in self.blocks.iter().enumerate() {
+		for (bi, block) in self.blocks_at(y) {
 			let y = y - block.y;
 			if y < 0.0 || y > block.height() {
 				continue;

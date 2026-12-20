@@ -452,3 +452,71 @@ fn page_queries_only_viewport_rows_in_a_long_code_block() {
 	let previous = snapshot.page_scroll_offset(next, viewport, false);
 	assert!(previous < next);
 }
+
+#[test]
+fn blocks_at_includes_both_edges_on_inclusive_boundaries_across_many_blocks() {
+	let source = (0..128)
+		.map(|i| format!("[link {i}](https://example.com/{i})\n\n"))
+		.collect::<String>();
+	let mut snapshot = crate::layout::LayoutEngine::new().layout(
+		&markview_commonmark::parse(source),
+		&crate::layout::LayoutOptions {
+			width: 600.0,
+			..Default::default()
+		},
+	);
+	assert_eq!(snapshot.blocks.len(), 128);
+	let mut y = 0.;
+	for block in &mut snapshot.blocks {
+		block.y = y;
+		y += block.height();
+	}
+	for y in [
+		0.,
+		snapshot.blocks.last().unwrap().y
+			+ snapshot.blocks.last().unwrap().height(),
+	] {
+		assert!(!snapshot.blocks_at(y).collect::<Vec<_>>().is_empty());
+	}
+	for (i, block) in snapshot.blocks.iter().enumerate() {
+		let top = block.y;
+		let bottom = block.y + block.height();
+		for y in [top, (top + bottom) * 0.5, bottom] {
+			let expected: Vec<_> = snapshot
+				.blocks
+				.iter()
+				.enumerate()
+				.filter(|(_, b)| b.y <= y && y <= b.y + b.height())
+				.map(|(bi, _)| bi)
+				.collect();
+			let actual: Vec<_> =
+				snapshot.blocks_at(y).map(|(bi, _)| bi).collect();
+			assert!(
+				expected.iter().all(|bi| actual.contains(bi)),
+				"block {i} at y={y}: expected {expected:?}, got {actual:?}"
+			);
+			assert!(actual.contains(&i));
+		}
+		let (_, rect) = block.links().next().unwrap();
+		let x = rect.x + rect.w * 0.5;
+		for edge in [block.y + rect.y, block.y + rect.y + rect.h] {
+			for y in [edge.next_down(), edge, edge.next_up()] {
+				// Match the original local-coordinate test even when subtraction rounds.
+				let full = snapshot.blocks.iter().find_map(|b| {
+					let local = y - b.y;
+					if local < 0. || local > b.height() {
+						return None;
+					}
+					b.links()
+						.find(|(_, rect)| rect.contains(x, local))
+						.map(|(link, _)| link.url.as_ref())
+				});
+				assert_eq!(
+					snapshot.link_at(x, y, &HashMap::new()),
+					full,
+					"block {i} at y={y}"
+				);
+			}
+		}
+	}
+}
