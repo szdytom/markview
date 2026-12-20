@@ -30,6 +30,7 @@ class AndroidBuildTest(unittest.TestCase):
     def prepare_sources(self, root):
         (root / "android").mkdir()
         shutil.copy2(build.ROOT / "android/AndroidManifest.xml", root / "android/AndroidManifest.xml")
+        shutil.copy2(build.ROOT / "android/r8.pro", root / "android/r8.pro")
         (root / "Cargo.toml").write_text(
             '[workspace.package]\nversion = "0.2.0-beta.1"\n'
             '[workspace.metadata.android]\nversion-code = 196\nrust-version = "1.99.0"\n'
@@ -92,7 +93,7 @@ class AndroidBuildTest(unittest.TestCase):
                             output.write_text(json.dumps({"crates": [{"package": {"name": "fixture", "version": "1.0.0", "manifest_path": str(root / "dependency/Cargo.toml")}}]}))
                         else:
                             output.write_text("Test dependency license text")
-                    elif tool == "d8":
+                    elif tool in ("d8", "java"):
                         (Path(args[args.index("--output") + 1]) / "classes.dex").write_bytes(b"dex")
                     elif tool == "aapt2":
                         with zipfile.ZipFile(args[args.index("-o") + 1], "w"):
@@ -146,6 +147,16 @@ class AndroidBuildTest(unittest.TestCase):
                 self.assertEqual(align[1:6], ["-f", "-P", "16", "4", str(root / "target/android/markview-android-unaligned.apk")])
                 javac = next(args for args in commands if args[0] == "javac")
                 self.assertEqual(javac[javac.index("--release") + 1], "21")
+                dexer, = [args for args in commands if Path(args[0]).name in ("d8", "java")]
+                if release:
+                    self.assertEqual(dexer[:2], ["java", "-cp"])
+                    self.assertTrue(dexer[2].endswith("/build-tools/36.0.0/lib/d8.jar"))
+                    self.assertEqual(dexer[3:5], ["com.android.tools.r8.R8", "--release"])
+                    self.assertEqual(dexer[dexer.index("--pg-conf") + 1], str(root / "android/r8.pro"))
+                else:
+                    self.assertTrue(dexer[0].endswith("/build-tools/36.0.0/d8"))
+                self.assertEqual(dexer[dexer.index("--min-api") + 1], "30")
+                self.assertTrue(dexer[dexer.index("--lib") + 1].endswith("/platforms/android-35/android.jar"))
                 if unsigned:
                     self.assertFalse(any(Path(args[0]).name in ("keytool", "apksigner") for args in commands))
                     self.assertFalse((root / "target/android/debug.keystore").exists())
@@ -197,7 +208,7 @@ class AndroidBuildTest(unittest.TestCase):
                     library.write_bytes(b"native library")
                 elif args[:3] == ("cargo", "+1.99.0", "about"):
                     raise subprocess.CalledProcessError(1, args)
-                elif Path(args[0]).name == "d8":
+                elif Path(args[0]).name == "d8" or (Path(args[0]).name == "java" and "com.android.tools.r8.R8" in args):
                     (output / "dex/classes.dex").write_bytes(b"dex")
 
             with patch.object(build, "ROOT", root), patch.object(sys, "argv", ["build.py", "--release"]), patch.object(build, "run", side_effect=run), self.assertRaises(subprocess.CalledProcessError):

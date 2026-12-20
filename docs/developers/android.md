@@ -20,8 +20,12 @@ Local builds, instrumentation builds and CI read these values through
 Application Java sources, instrumentation tests and host JVM tests target Java 17.
 The minimum Android version remains Android 11 (API 30). Java APIs must be
 available on API 30 or guarded by a platform version check; `--release 17`
-does not enforce Android API availability. The build invokes D8 directly and
-does not configure core library desugaring to backport newer Java APIs.
+does not enforce Android API availability. Debug builds invoke D8 directly;
+release builds invoke R8 from the pinned Build Tools `lib/d8.jar` through its
+`com.android.tools.r8.R8` entry point, without Gradle or downloaded R8
+dependencies. Neither profile configures core library desugaring to backport
+newer Java APIs. The build assumes the pinned Build Tools package keeps that
+jar layout and `java` is on `PATH`; it fails instead of fetching another R8.
 
 The current script supports Linux and macOS build hosts. Install SDK command
 line tools, accept the SDK licences, then install:
@@ -46,9 +50,13 @@ On NixOS, run the official NDK in an FHS environment or patch its host executabl
 interpreter and library paths for Nix. This host setup is separate from the APK
 build; the official F-Droid build environment uses Debian.
 
-`--release` enables Rust optimizations, disables Android debugging and writes
-`target/android/markview-android-release.apk`. Unless `--unsigned` is set, builds
-without `--keystore` use a local development key in `target/android`.
+`--release` enables Rust optimizations, runs R8 shrinking, optimization and
+obfuscation on the Java classes, disables Android debugging and writes
+`target/android/markview-android-release.apk`.
+[`android/r8.pro`](../../android/r8.pro) keeps manifest components,
+`MarkviewActivity` methods called from Rust, `MarkviewActivity$NativePanic`,
+and native JNI symbols. Unless `--unsigned` is set, builds without `--keystore`
+use a local development key in `target/android`.
 The APK version name follows the workspace version in `Cargo.toml`.
 The Android update counter defaults to `[workspace.metadata.android].version-code`
 in `Cargo.toml`; increment it for every tagged release, including prereleases.

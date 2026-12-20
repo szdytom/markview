@@ -53,6 +53,14 @@ tags are checked automatically; prerelease tags are excluded. `UpdateCheckData`
 reads the version code directly from `Cargo.toml` and the version name from the
 tag. The tag must match the workspace version, as required by cargo-dist.
 
+Release R8 runs offline from the already-installed pinned Build Tools package:
+`android/build.py` invokes `java -cp <build-tools>/lib/d8.jar
+com.android.tools.r8.R8` with the tracked [`android/r8.pro`](../../android/r8.pro)
+rules. The build step downloads no Gradle distribution, R8 jar, or Maven
+artifact. It assumes Build Tools 35.0.0 keeps R8 inside `lib/d8.jar`, that a
+JDK 17+ `java` is on `PATH`, and that the SDK, NDK, Rust and `cargo-about`
+remain the pinned packages installed by `prebuild`.
+
 For validation, use the official build image and a separate `fdroiddata` checkout:
 
 ```sh

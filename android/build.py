@@ -39,6 +39,25 @@ def license_files(build, cargo, abis):
     return files
 
 
+def build_dex(build, config, tools, android, *, release):
+    classes = build / "classes"
+    shutil.rmtree(classes, ignore_errors=True)
+    classes.mkdir()
+    run("javac", "--release", config["java-version"], "-Xlint:deprecation", "-classpath", android, "-d", classes, *sorted((ROOT / "android/java").rglob("*.java")))
+    dex = build / "dex"
+    shutil.rmtree(dex, ignore_errors=True)
+    dex.mkdir()
+    class_files = sorted(classes.rglob("*.class"))
+    if release:
+        # The SDK bundles R8 in `d8.jar` for offline builds.
+        run("java", "-cp", tools / "lib/d8.jar", "com.android.tools.r8.R8", "--release",
+            "--min-api", config["min-sdk"], "--lib", android, "--pg-conf", ROOT / "android/r8.pro",
+            "--output", dex, *class_files)
+    else:
+        run(tools / "d8", "--min-api", config["min-sdk"], "--lib", android, "--output", dex, *class_files)
+    return dex / "classes.dex"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--abi", choices=[*TARGETS, "all"], help="APK architectures (default: arm64-v8a for release, all for debug)")
@@ -91,13 +110,7 @@ def main():
             shutil.copy2(ROOT / "target" / target / profile / "libmarkview.so", library)
             run(llvm / "llvm-strip", "--strip-debug", library)
             libs[abi] = library
-        classes = build / "classes"
-        shutil.rmtree(classes, ignore_errors=True)
-        classes.mkdir()
-        run("javac", "--release", config["java-version"], "-Xlint:deprecation", "-classpath", android, "-d", classes, *sorted((ROOT / "android/java").rglob("*.java")))
-        dex = build / "dex"
-        dex.mkdir(exist_ok=True)
-        run(tools / "d8", "--min-api", config["min-sdk"], "--lib", android, "--output", dex, *sorted(classes.rglob("*.class")))
+        dex = build_dex(build, config, tools, android, release=args.release)
         licenses = license_files(build, cargo, abis)
         resources = build / "resources.zip"
         run(tools / "aapt2", "compile", "--dir", ROOT / "android/res", "-o", resources)
@@ -112,7 +125,7 @@ def main():
         tree.write(manifest, encoding="unicode")
         run(tools / "aapt2", "link", "-I", android, "--manifest", manifest, "-o", unaligned, resources)
         with zipfile.ZipFile(unaligned, "a", compression=zipfile.ZIP_DEFLATED) as apk:
-            apk.write(dex / "classes.dex", "classes.dex")
+            apk.write(dex, "classes.dex")
             for abi, library in libs.items():
                 apk.write(library, f"lib/{abi}/libmarkview.so")
             for file in sorted((ROOT / "android/assets").rglob("*")):
