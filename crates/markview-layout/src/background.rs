@@ -26,12 +26,19 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// Rejected tasks remain owned by the caller, including their inputs.
 pub trait Executor: Send + Sync {
 	fn try_submit(&self, task: Task) -> Result<(), Task>;
+	/// Every task is accepted and finished on the submitting thread.
+	fn synchronous(&self) -> bool {
+		false
+	}
 	/// Registers a callback for newly available queue space.
 	fn on_available(&self, _wake: Wake) {}
 }
 
 pub struct Direct;
 impl Executor for Direct {
+	fn synchronous(&self) -> bool {
+		true
+	}
 	fn try_submit(&self, task: Task) -> Result<(), Task> {
 		task.run();
 		Ok(())

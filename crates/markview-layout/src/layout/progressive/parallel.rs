@@ -70,6 +70,7 @@ impl LayoutEngine {
 			if cancelled() || has_math(block) {
 				break;
 			}
+			self.highlights.activate(block);
 			let job = layout.pass.job(
 				block,
 				visible_index,

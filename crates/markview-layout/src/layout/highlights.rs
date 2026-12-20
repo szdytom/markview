@@ -2,7 +2,7 @@
 use super::{LayoutOptions, expand_tabs_mapped};
 use crate::{
 	background::{Executor, Task, Wake},
-	document::Block,
+	document::{Block, BlockId},
 	style::Condition,
 };
 use std::{
@@ -28,6 +28,8 @@ pub(super) struct Highlights {
 	current: HashSet<u64>,
 	inflight: HashSet<u64>,
 	finished: HashSet<u64>,
+	/// Synchronous jobs wait for the first top-level block that uses them.
+	deferred: HashMap<BlockId, Vec<(u64, Task)>>,
 	pending: VecDeque<(u64, Task)>,
 	pending_keys: HashSet<u64>,
 	epoch: u64,
@@ -47,6 +49,7 @@ impl Highlights {
 			current: HashSet::new(),
 			inflight: HashSet::new(),
 			finished: HashSet::new(),
+			deferred: HashMap::new(),
 			pending: VecDeque::new(),
 			pending_keys: HashSet::new(),
 			epoch: 0,
@@ -64,6 +67,7 @@ impl Highlights {
 		self.cancel = Arc::new(AtomicBool::new(false));
 		self.epoch += 1;
 		self.identity = None;
+		self.deferred.clear();
 		self.pending.clear();
 		self.pending_keys.clear();
 		self.inflight.clear();
@@ -92,6 +96,8 @@ impl Highlights {
 			self.cache = cache;
 			self.identity = Some(identity);
 		}
+		self.deferred.clear();
+		let synchronous = self.executor.synchronous();
 		let mut candidates = Vec::new();
 		collect(blocks, theme.as_deref(), line_bytes, &mut candidates);
 		let mut seen = HashSet::new();
@@ -99,13 +105,13 @@ impl Highlights {
 		let mut bytes = 0usize;
 		self.current = candidates
 			.iter()
-			.filter_map(|(key, _, text)| {
+			.filter_map(|(key, _, text, _)| {
 				bytes = bytes.saturating_add(text.len());
 				(bytes <= options.limits.highlight_bytes).then_some(*key)
 			})
 			.collect();
 		self.cache.retain(|key, _| self.current.contains(key));
-		for (key, language, text) in candidates {
+		for (key, language, text, block) in candidates {
 			if !self.current.contains(&key)
 				|| self.cache.contains_key(&key)
 				|| self.finished.contains(&key)
@@ -151,10 +157,21 @@ impl Highlights {
 				let _ = tx.send((epoch, key, result));
 				wake();
 			});
-			self.pending_keys.insert(key);
-			self.pending.push_back((key, task));
+			if synchronous {
+				self.deferred.entry(block).or_default().push((key, task));
+			} else {
+				self.pending_keys.insert(key);
+				self.pending.push_back((key, task));
+			}
 		}
 		self.submit();
+	}
+	pub(super) fn activate(&mut self, block: &Block) {
+		if let Some(tasks) = self.deferred.remove(&block.id()) {
+			self.pending.extend(tasks);
+			self.submit();
+			self.poll();
+		}
 	}
 	fn submit(&mut self) {
 		while let Some((key, task)) = self.pending.pop_front() {
@@ -257,11 +274,11 @@ fn collect<'a>(
 	blocks: &'a [Block],
 	theme: Option<&str>,
 	line_bytes: usize,
-	out: &mut Vec<(u64, &'a str, &'a str)>,
+	out: &mut Vec<(u64, &'a str, &'a str, BlockId)>,
 ) {
 	for block in blocks {
 		block.for_each_code_leaf(&mut |leaf, language, text| {
-			out.push((key(leaf, theme, line_bytes), language, text))
+			out.push((key(leaf, theme, line_bytes), language, text, block.id()))
 		});
 	}
 }

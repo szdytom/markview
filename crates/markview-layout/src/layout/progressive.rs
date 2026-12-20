@@ -230,11 +230,7 @@ impl LayoutEngine {
 				options,
 			)
 		});
-		// A host with no threads colors `prepare`'s jobs in that very call, so
-		// their results are already waiting here; a host with threads leaves
-		// this a no-op and picks them up on a later pass. Without this the
-		// blocks measured below would miss the colors that just arrived, and
-		// edited code would stay uncolored until the next update.
+		// Pick up any async results already available before the first job.
 		self.poll_highlights();
 		let codeblock_theme =
 			options.codeblock_theme_override.clone().or_else(|| {
@@ -437,6 +433,7 @@ impl LayoutEngine {
 		_prefetch: bool,
 	) {
 		let block = &layout.selected_blocks(document)[layout.index];
+		self.highlights.activate(block);
 		let job = layout.pass.job(
 			block,
 			layout.visible_index,
