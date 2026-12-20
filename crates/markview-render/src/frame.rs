@@ -693,13 +693,17 @@ impl Renderer {
 		if let Some([x, y, w, h]) = viewport {
 			pass.set_viewport(x, y, w, h, 0.0, 1.0);
 		}
+		let mask = match mask_sampling(viewport) {
+			MaskSampling::Nearest => self.raster.bind_group(),
+			MaskSampling::Linear => self.raster.preview_bind_group(),
+		};
 		pass.set_pipeline(&self.pipeline);
-		pass.set_bind_group(0, self.raster.bind_group(), &[]);
+		pass.set_bind_group(0, mask, &[]);
 		pass.set_vertex_buffer(0, self.geometry.buffer().slice(..));
 		let mut cursor = 0;
 		for (range, key) in self.images.runs() {
 			pass.set_pipeline(&self.pipeline);
-			pass.set_bind_group(0, self.raster.bind_group(), &[]);
+			pass.set_bind_group(0, mask, &[]);
 			pass.draw(cursor..range.start, 0..1);
 			pass.set_pipeline(&self.images.pipeline);
 			pass.set_bind_group(
@@ -714,7 +718,7 @@ impl Renderer {
 			cursor = range.end;
 		}
 		pass.set_pipeline(&self.pipeline);
-		pass.set_bind_group(0, self.raster.bind_group(), &[]);
+		pass.set_bind_group(0, mask, &[]);
 		pass.draw(cursor..self.geometry.len(), 0..1);
 	}
 }
@@ -723,6 +727,22 @@ impl Renderer {
 enum Clear {
 	Frame,
 	Keep,
+}
+
+/// Main-frame quads land on the device grid, so nearest mask sampling is exact;
+/// preview viewports scale the scene and need linear minification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MaskSampling {
+	Nearest,
+	Linear,
+}
+
+fn mask_sampling(viewport: Option<[f32; 4]>) -> MaskSampling {
+	if viewport.is_some() {
+		MaskSampling::Linear
+	} else {
+		MaskSampling::Nearest
+	}
 }
 
 /// The scene view and destination viewport a preview is composed with.
@@ -804,6 +824,12 @@ mod tests {
 		let (view, _, _) = preview_view(&preview, 1.0, (0.0, 0.0));
 		// The slice is 800 px, so the old clamp moved the top to 2,200 px.
 		assert_eq!(view.scroll, 2_500.0);
+	}
+
+	#[test]
+	fn main_frames_sample_masks_nearest_and_previews_linear() {
+		assert_eq!(mask_sampling(None), MaskSampling::Nearest);
+		assert_eq!(mask_sampling(Some([0.0; 4])), MaskSampling::Linear);
 	}
 
 	/// Host UI is drawn at the safe-area origin, so the composed scene's

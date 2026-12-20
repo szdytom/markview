@@ -106,7 +106,10 @@ pub struct RasterStats {
 
 pub(super) struct RasterCache {
 	atlas: wgpu::Texture,
+	/// Nearest sampler for device-aligned main-frame quads.
 	bind_group: wgpu::BindGroup,
+	/// Linear sampler for scaled preview viewports.
+	preview_bind_group: wgpu::BindGroup,
 	mask_size: u32,
 	color_size: u32,
 	cache: HashMap<RasterKey, Entry>,
@@ -128,11 +131,41 @@ pub(super) struct RasterCache {
 	bitmap_order: VecDeque<RasterKey>,
 	bitmap_bytes: usize,
 }
+fn mask_bind_group(
+	device: &wgpu::Device,
+	pipeline: &wgpu::RenderPipeline,
+	atlas: &wgpu::Texture,
+	filter: wgpu::FilterMode,
+) -> wgpu::BindGroup {
+	let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+		label: None,
+		mag_filter: filter,
+		min_filter: filter,
+		..Default::default()
+	});
+	device.create_bind_group(&wgpu::BindGroupDescriptor {
+		label: None,
+		layout: &pipeline.get_bind_group_layout(0),
+		entries: &[
+			wgpu::BindGroupEntry {
+				binding: 0,
+				resource: wgpu::BindingResource::TextureView(
+					&atlas.create_view(&Default::default()),
+				),
+			},
+			wgpu::BindGroupEntry {
+				binding: 1,
+				resource: wgpu::BindingResource::Sampler(&sampler),
+			},
+		],
+	})
+}
+
 fn atlas_texture(
 	device: &wgpu::Device,
 	pipeline: &wgpu::RenderPipeline,
 	size: u32,
-) -> (wgpu::Texture, wgpu::BindGroup) {
+) -> (wgpu::Texture, wgpu::BindGroup, wgpu::BindGroup) {
 	let atlas = device.create_texture(&wgpu::TextureDescriptor {
 		label: Some("glyph mask atlas"),
 		size: wgpu::Extent3d {
@@ -148,29 +181,13 @@ fn atlas_texture(
 			| wgpu::TextureUsages::COPY_DST,
 		view_formats: &[],
 	});
-	let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-		label: None,
-		mag_filter: wgpu::FilterMode::Linear,
-		min_filter: wgpu::FilterMode::Linear,
-		..Default::default()
-	});
-	let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-		label: None,
-		layout: &pipeline.get_bind_group_layout(0),
-		entries: &[
-			wgpu::BindGroupEntry {
-				binding: 0,
-				resource: wgpu::BindingResource::TextureView(
-					&atlas.create_view(&Default::default()),
-				),
-			},
-			wgpu::BindGroupEntry {
-				binding: 1,
-				resource: wgpu::BindingResource::Sampler(&sampler),
-			},
-		],
-	});
-	(atlas, bind_group)
+	// Main-frame quads land on whole device pixels, so each fragment samples
+	// one texel center and nearest filtering returns the exact stored mask.
+	let bind_group =
+		mask_bind_group(device, pipeline, &atlas, wgpu::FilterMode::Nearest);
+	let preview_bind_group =
+		mask_bind_group(device, pipeline, &atlas, wgpu::FilterMode::Linear);
+	(atlas, bind_group, preview_bind_group)
 }
 impl RasterCache {
 	pub(super) fn new(
@@ -178,10 +195,12 @@ impl RasterCache {
 		queue: &wgpu::Queue,
 		pipeline: &wgpu::RenderPipeline,
 	) -> Self {
-		let (atlas, bind_group) = atlas_texture(device, pipeline, ATLAS_SIZE);
+		let (atlas, bind_group, preview_bind_group) =
+			atlas_texture(device, pipeline, ATLAS_SIZE);
 		let cache = Self {
 			atlas,
 			bind_group,
+			preview_bind_group,
 			mask_size: ATLAS_SIZE,
 			color_size: COLOR_ATLAS_SIZE,
 			cache: HashMap::new(),
@@ -222,7 +241,8 @@ impl RasterCache {
 		}
 		self.mask_size = mask;
 		self.color_size = color;
-		(self.atlas, self.bind_group) = atlas_texture(device, pipeline, mask);
+		(self.atlas, self.bind_group, self.preview_bind_group) =
+			atlas_texture(device, pipeline, mask);
 		self.cache.clear();
 		self.shelf = (2, 0, 2);
 		self.mask_full = false;
@@ -298,8 +318,13 @@ impl RasterCache {
 				.min(100) as u8,
 		}
 	}
+	/// Main-frame masks sample at exact texel centers.
 	pub(super) fn bind_group(&self) -> &wgpu::BindGroup {
 		&self.bind_group
+	}
+	/// Preview viewports scale the scene, so masks need linear minification.
+	pub(super) fn preview_bind_group(&self) -> &wgpu::BindGroup {
+		&self.preview_bind_group
 	}
 	pub(super) fn color_bind_group(&self) -> &wgpu::BindGroup {
 		&self
