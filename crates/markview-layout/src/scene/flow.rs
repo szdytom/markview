@@ -992,6 +992,19 @@ impl PlacedBlock {
 		}
 	}
 
+	/// A plain block needs no per-command vertical translation or clipping.
+	pub(crate) fn plain_text_origin(&self) -> Option<f32> {
+		(self.layout.overflow.is_empty()
+			&& self.flow.nodes.len() <= 1
+			&& self.flow.marker_offsets.is_empty()
+			&& self
+				.flow
+				.nodes
+				.iter()
+				.all(|p| p.is_some_and(|p| p.offset[1] == 0.)))
+		.then_some(self.y)
+	}
+
 	pub fn command_offset(&self, command: usize) -> Option<[f32; 2]> {
 		self.placement(self.layout.scene.owner(command, |span| &span.draws))
 			.map(|offset| self.flow.offset(command, offset))

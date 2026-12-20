@@ -106,9 +106,11 @@ impl LayoutSnapshot {
 				if block.y > y {
 					return false;
 				}
+				let origin = block.plain_text_origin();
 				block.layout.text.iter().enumerate().any(|(ni, node)| {
 					block.text_visible(ni)
-						&& node.clusters.iter().any(|cluster| {
+						&& node.clusters.at_y(y, origin).any(|i| {
+							let cluster = node.clusters.at(i);
 							self.text_rect(bi, &cluster, horizontal)
 								.is_some_and(|rect| rect.contains(x, y))
 						})

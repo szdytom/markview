@@ -57,6 +57,17 @@ impl Records {
 			Self::Narrow { clusters, .. } => clusters.len(),
 		}
 	}
+	pub(super) fn before_row(&self, row: usize) -> usize {
+		match self {
+			Self::Wide(v) => v.partition_point(|c| (c.row as usize) < row),
+			Self::Narrow {
+				clusters,
+				row_shift,
+			} => clusters.partition_point(|c| {
+				((u32::from(c.row_flags) >> row_shift) as usize) < row
+			}),
+		}
+	}
 	pub(super) fn get(&self, index: usize) -> Option<CompactCluster> {
 		match self {
 			Self::Wide(clusters) => clusters.get(index).copied(),

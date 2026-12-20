@@ -22,7 +22,7 @@ pub struct PackedClusters {
 #[derive(Clone, Debug)]
 enum Storage {
 	Building(GeometryArray<TextCluster>),
-	Packed(Arc<PackedClusters>),
+	Packed(Arc<PackedClusters>, bool),
 }
 /// Logical command placement is independent of the immutable cluster allocation.
 #[derive(Clone, Debug)]
@@ -54,7 +54,7 @@ impl ClusterBuffer {
 	pub fn len(&self) -> usize {
 		match &self.storage {
 			Storage::Building(v) => v.len(),
-			Storage::Packed(p) => p.clusters.len(),
+			Storage::Packed(p, _) => p.clusters.len(),
 		}
 	}
 	pub fn is_empty(&self) -> bool {
@@ -63,13 +63,13 @@ impl ClusterBuffer {
 	pub fn capacity(&self) -> usize {
 		match &self.storage {
 			Storage::Building(v) => v.capacity(),
-			Storage::Packed(_) => self.len(),
+			Storage::Packed(..) => self.len(),
 		}
 	}
 	pub fn get(&self, i: usize) -> Option<TextCluster> {
 		let mut c = match &self.storage {
 			Storage::Building(v) => v.get(i)?.clone(),
-			Storage::Packed(p) => {
+			Storage::Packed(p, _) => {
 				let c = p.clusters.get(i)?;
 				let [y, h] = p.rows[c.row as usize];
 				let [left, right] = p.spacing[(c.flags_spacing >> 2) as usize];
@@ -228,6 +228,12 @@ impl ClusterBuffer {
 				}
 				rows = sorted;
 			}
+			// Row sorting alone does not guarantee paint order (inline images).
+			let ordered_height = rows.first().map(|r| r[1]).filter(|&h| {
+				rows.iter()
+					.all(|r| h >= 0. && r[1] == h && r[0].is_finite())
+					&& clusters.is_sorted_by_key(|c| c.row)
+			});
 			let packed = PackedClusters {
 				clusters: records::Records::new(clusters, spacing.len()),
 				rows: rows.into_boxed_slice(),
@@ -243,7 +249,8 @@ impl ClusterBuffer {
 					+ size_of::<Vec<TextCluster>>()
 					+ 16
 			{
-				self.storage = Storage::Packed(Arc::new(packed));
+				self.storage =
+					Storage::Packed(Arc::new(packed), ordered_height.is_some());
 				self.origin = 0;
 				self.placement = 0;
 			} else if let Storage::Building(v) = &mut self.storage
@@ -253,6 +260,22 @@ impl ClusterBuffer {
 			}
 		}
 	}
+	/// Restrict a point query to rows with uniform height in paint order.
+	pub(super) fn at_y(
+		&self,
+		y: f32,
+		origin: Option<f32>,
+	) -> std::ops::Range<usize> {
+		let (Storage::Packed(p, true), Some(origin)) = (&self.storage, origin)
+		else {
+			return 0..self.len();
+		};
+		let h = p.rows[0][1];
+		let first = p.rows.partition_point(|r| r[0] + origin + h < y);
+		let end = p.rows.partition_point(|r| r[0] + origin <= y);
+		p.clusters.before_row(first)..p.clusters.before_row(end)
+	}
+
 	/// Calls `visit` with each row box whose top lies in `start..=end`.
 	pub(crate) fn visit_rows_in(
 		&self,
@@ -261,7 +284,7 @@ impl ClusterBuffer {
 		mut visit: impl FnMut(f32, f32),
 	) {
 		match &self.storage {
-			Storage::Packed(p) => {
+			Storage::Packed(p, _) => {
 				let first = p.rows.partition_point(|row| row[0] < start);
 				for &[y, h] in &p.rows[first..] {
 					if y > end {
@@ -287,7 +310,7 @@ impl ClusterBuffer {
 					+ size_of::<Vec<TextCluster>>()
 					+ 16
 			}
-			Storage::Packed(p) => {
+			Storage::Packed(p, _) => {
 				size_of::<PackedClusters>()
 					+ 16
 					+ p.clusters.storage_bytes()
@@ -299,7 +322,7 @@ impl ClusterBuffer {
 	pub fn as_ptr(&self) -> *const () {
 		match &self.storage {
 			Storage::Building(v) => v.storage_id(),
-			Storage::Packed(p) => Arc::as_ptr(p).cast(),
+			Storage::Packed(p, _) => Arc::as_ptr(p).cast(),
 		}
 	}
 }
@@ -356,7 +379,7 @@ impl ClusterBuffer {
 		use crate::scene::memory::allocation;
 		match &self.storage {
 			Storage::Building(v) => v.visit_storage("clusters", visit),
-			Storage::Packed(p) => {
+			Storage::Packed(p, _) => {
 				visit(
 					Arc::as_ptr(p) as usize,
 					"clusters",
@@ -431,7 +454,7 @@ mod tests {
 		assert_eq!(placed.at(0).command, 900);
 		placed.iter_mut().next().unwrap().rect.x = 88.;
 		assert_eq!(buffer.at(0).rect.x.to_bits(), 0f32.to_bits());
-		let Storage::Packed(p) = &buffer.storage else {
+		let Storage::Packed(p, _) = &buffer.storage else {
 			panic!("packed")
 		};
 		let weak = Arc::downgrade(p);
@@ -520,5 +543,38 @@ mod row_tests {
 			middle.push((top, bottom));
 		});
 		assert_eq!(middle, vec![(10.0, 14.0), (20.0, 26.0)]);
+	}
+}
+
+#[cfg(test)]
+mod point_tests {
+	use super::*;
+	use proptest::prelude::*;
+
+	proptest! {
+		#[test]
+		fn row_query_matches_full_scan(
+			rows in prop::collection::vec(0u16..100, 32..120),
+			height in 1u16..40,
+			origin in 0u32..20_000_000,
+			point in 0u16..140,
+			ordered in any::<bool>(),
+		) {
+			let mut rows = rows;
+			if ordered {rows.sort_unstable();}
+			let mut buffer: ClusterBuffer = rows.iter().enumerate().map(|(i, &row)| TextCluster {
+				range:i..i+1, command:i, rect:Rect { x:0.,y:row as f32,w:1.,h:height as f32 },
+				mixed_spacing:(0.,0.),rtl:false,atomic:false,
+			}).collect();
+			buffer.seal();
+			let origin = origin as f32;
+			let y = origin + point as f32;
+			let hits = |range:std::ops::Range<usize>| range.filter(|&i| {
+				let mut rect = buffer.at(i).rect;
+				rect.y += origin;
+				rect.contains(0.5,y)
+			}).collect::<Vec<_>>();
+			prop_assert_eq!(hits(buffer.at_y(y,Some(origin))), hits(0..buffer.len()));
+		}
 	}
 }
