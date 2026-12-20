@@ -40,6 +40,7 @@ struct Run {
 }
 #[derive(Debug)]
 pub struct Packed {
+	bands: Box<[Band]>,
 	runs: Box<[Run]>,
 	glyphs: positions::Positions,
 	styles: Box<[Arc<GlyphStyle>]>,
@@ -77,7 +78,84 @@ impl FromIterator<Draw> for DrawBuffer {
 		Vec::from_iter(iter).into()
 	}
 }
+// Only glyph-only groups can be rejected before expanding the paint stream.
+const BAND: usize = 256;
+#[derive(Debug, Clone, Copy)]
+struct Band {
+	min_y: f32,
+	max_y: f32,
+	size: f32,
+}
+impl Band {
+	fn allocate(len: usize) -> Vec<Self> {
+		if len < BAND * 4 {
+			return Vec::new();
+		}
+		vec![
+			Self {
+				min_y: f32::INFINITY,
+				max_y: f32::NEG_INFINITY,
+				size: 0.
+			};
+			len.div_ceil(BAND)
+		]
+	}
+
+	fn record(bands: &mut [Self], command: usize, draw: &Draw) {
+		let Some(band) = bands.get_mut(command / BAND) else {
+			return;
+		};
+		match draw {
+			Draw::Glyph(g) if g.y.is_finite() && g.size.is_finite() => {
+				band.min_y = band.min_y.min(g.y);
+				band.max_y = band.max_y.max(g.y);
+				band.size = band.size.max(g.size);
+			}
+			_ => band.size = f32::INFINITY,
+		}
+	}
+}
 impl DrawBuffer {
+	pub(super) fn paint_ranges(
+		&self,
+		range: Range<usize>,
+		visible: impl Fn(f32, f32, f32) -> bool,
+	) -> impl Iterator<Item = Range<usize>> {
+		// Sealed scene spans own independent buffers with local band indices.
+		let (base, buffer) = if let Self::Pieces(p) = self
+			&& let Ok(i) =
+				p.binary_search_by_key(&range.start, |piece| piece.start)
+			&& p[i].buffer.len() == range.len()
+		{
+			(range.start, &p[i].buffer)
+		} else {
+			(0, self)
+		};
+		let bands = match buffer {
+			Self::Packed(p) => &*p.bands,
+			_ => &[],
+		};
+		let mut start = range.start;
+		std::iter::from_fn(move || {
+			while start < range.end {
+				let first = start;
+				let Some(band) = bands.get((first - base) / BAND) else {
+					start = range.end;
+					return Some(first..start);
+				};
+				start = range
+					.end
+					.min(first.saturating_add(BAND - (first - base) % BAND));
+				if band.size.is_infinite()
+					|| visible(band.min_y, band.max_y, band.size)
+				{
+					return Some(first..start);
+				}
+			}
+			None
+		})
+	}
+
 	pub fn len(&self) -> usize {
 		match self {
 			Self::Building(v) => v.len(),
@@ -312,6 +390,7 @@ impl DrawBuffer {
 			return draws.map(|d| d.borrow().clone()).collect();
 		}
 		let mut runs: Vec<Run> = Vec::new();
+		let mut bands = Band::allocate(len);
 		let mut glyphs = positions::Builder::default();
 		let mut others = Vec::new();
 		let mut styles = Vec::new();
@@ -319,6 +398,7 @@ impl DrawBuffer {
 		let mut shared = GlyphStyles::default();
 		let mut last: Option<(Arc<GlyphStyle>, GlyphStyleId)> = None;
 		for (start, item) in draws.enumerate() {
+			Band::record(&mut bands, start, item.borrow());
 			match item.borrow() {
 				Draw::Rect(r, Paint::Text)
 					if [r.x, r.y, r.w, r.h].map(f32::to_bits) == [0; 4] =>
@@ -394,6 +474,7 @@ impl DrawBuffer {
 			return Self::from(others);
 		}
 		Self::Packed(Arc::new(Packed {
+			bands: bands.into_boxed_slice(),
 			runs: runs.into_boxed_slice(),
 			glyphs: glyphs.finish(),
 			styles: styles.into_boxed_slice(),
@@ -440,6 +521,7 @@ impl DrawBuffer {
 			Self::Packed(p) => {
 				size_of::<Packed>()
 					+ 16
+					+ size_of_val(&*p.bands)
 					+ std::mem::size_of_val(&*p.runs)
 					+ p.glyphs.storage_bytes()
 					+ std::mem::size_of_val(&*p.styles)
@@ -607,6 +689,7 @@ impl DrawBuffer {
 					0,
 					0,
 				);
+				allocation(&p.bands, p.bands.len(), "draw_runs", visit);
 				allocation(&p.runs, p.runs.len(), "draw_runs", visit);
 				p.glyphs.visit_storage(visit);
 				allocation(

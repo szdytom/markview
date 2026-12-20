@@ -1043,39 +1043,51 @@ impl PlacedBlock {
 		retained.chain((0..len).map(|command| (command, [0., 0.])))
 	}
 	pub fn draws(&self) -> impl Iterator<Item = (usize, Draw, [f32; 2])> {
-		let retained =
-			self.flow.spans.iter().flat_map(move |(commands, offset)| {
-				let start = commands.start;
-				self.layout
-					.draws
-					.iter_range(commands.clone())
-					.unwrap()
-					.enumerate()
-					.map(move |(i, draw)| {
-						let command = start + i;
-						(
-							command,
-							self.flow
-								.draws
-								.get(&command)
-								.cloned()
-								.unwrap_or(draw),
-							self.flow.offset(command, *offset),
-						)
-					})
-			});
+		self.draws_filtered(|_, _, _, _| true)
+	}
+
+	/// Cull groups of glyphs by minimum and maximum baseline, maximum
+	/// font size and vertical placement. Command indices remain absolute.
+	pub fn draws_filtered(
+		&self,
+		visible: impl Fn(f32, f32, f32, f32) -> bool + Copy,
+	) -> impl Iterator<Item = (usize, Draw, [f32; 2])> {
 		let identity = self
 			.layout
-			.draws
-			.iter()
-			.enumerate()
-			.take(if self.layout.scene.nodes.is_empty() {
-				self.layout.draws.len()
-			} else {
-				0
-			})
-			.map(|(command, draw)| (command, draw, [0., 0.]));
-		retained.chain(identity)
+			.scene
+			.nodes
+			.is_empty()
+			.then(|| (0..self.layout.draws.len(), [0., 0.]));
+		self.flow.spans.iter().cloned().chain(identity).flat_map(
+			move |(commands, offset)| {
+				self.layout
+					.draws
+					.paint_ranges(commands, move |lo, hi, size| {
+						!self.flow.marker_offsets.is_empty()
+							|| visible(lo, hi, size, offset[1])
+					})
+					.flat_map(move |range| {
+						let start = range.start;
+						self.layout
+							.draws
+							.iter_range(range)
+							.unwrap()
+							.enumerate()
+							.map(move |(i, draw)| {
+								let command = start + i;
+								(
+									command,
+									self.flow
+										.draws
+										.get(&command)
+										.cloned()
+										.unwrap_or(draw),
+									self.flow.offset(command, offset),
+								)
+							})
+					})
+			},
+		)
 	}
 
 	pub fn anchor_positions(

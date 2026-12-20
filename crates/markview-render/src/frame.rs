@@ -194,7 +194,14 @@ impl Renderer {
 			if dy > clip.y + clip.h {
 				break;
 			}
-			for (i, draw, position) in block.draws() {
+			// Reject only groups whose every glyph would fail the vertical
+			// test in `glyph_quad`. Preserve its floating-point addition order.
+			for (i, draw, position) in
+				block.draws_filtered(|lo, hi, size, offset| {
+					let y = dy + offset;
+					!(hi + y + size < clip.y
+						|| lo + y - size * 2. > clip.y + clip.h)
+				}) {
 				let hovered = view.hovered_link.is_some_and(|link| {
 					link.block == block.id
 						&& block.layout.link_hovered(i, link.url, link.id)
