@@ -102,10 +102,8 @@ impl LayoutSnapshot {
 			.iter()
 			.enumerate()
 			.skip(start)
+			.take_while(|(_, block)| block.y <= y)
 			.any(|(bi, block)| {
-				if block.y > y {
-					return false;
-				}
 				let origin = block.plain_text_origin();
 				block.layout.text.iter().enumerate().any(|(ni, node)| {
 					block.text_visible(ni)
