@@ -219,6 +219,7 @@ CHECKS = (
         ("cargo", "run", "-p", "xtask", "--locked", "--", "icons", "--check"),
         "assets",
     ),
+    Check("build metadata", python("scripts/test_build_metadata.py"), "compile"),
     Check(
         "cargo check",
         ("cargo", "check", "--workspace", "--locked", "--all-targets"),

@@ -17,6 +17,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install native libraries
         run: bash scripts/ci_install_packages.sh libfontconfig1-dev libxkbcommon-dev libwayland-dev
+      - name: Build metadata follows the active revision
+        run: python3 scripts/test_build_metadata.py
       - run: cargo check --workspace --locked --all-targets
 
   static:

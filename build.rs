@@ -43,22 +43,30 @@ fn git(args: &[&str]) -> Option<String> {
 		.then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+fn watch_git_path(name: &str) -> bool {
+	let Some(path) = git(&["rev-parse", "--git-path", name])
+		.filter(|p| std::path::Path::new(p).exists())
+	else {
+		return false;
+	};
+	println!("cargo:rerun-if-changed={path}");
+	true
+}
+
 fn build_metadata() {
 	for path in ["src", "crates", "assets", "Cargo.toml", "Cargo.lock"] {
 		println!("cargo:rerun-if-changed={path}");
 	}
-	for name in ["HEAD", "packed-refs", "refs"] {
-		if let Some(path) = git(&["rev-parse", "--git-path", name])
-			&& std::path::Path::new(&path).exists()
-		{
-			println!("cargo:rerun-if-changed={path}");
-		}
-	}
+	watch_git_path("HEAD");
 	if let Some(reference) = git(&["symbolic-ref", "-q", "HEAD"])
-		&& let Some(path) = git(&["rev-parse", "--git-path", &reference])
-		&& std::path::Path::new(&path).exists()
+		&& (!watch_git_path(&reference)
+			|| git(&["symbolic-ref", "--no-recurse", "-q", "HEAD"]).as_deref()
+				!= Some(&reference))
 	{
-		println!("cargo:rerun-if-changed={path}");
+		// A packed branch can gain a loose ref on the next commit. Nested
+		// symbolic refs can also change their target without touching `HEAD`.
+		watch_git_path("packed-refs");
+		watch_git_path("refs");
 	}
 	let commit = git(&["rev-parse", "HEAD"])
 		.unwrap_or_else(|| "Unknown (source archive)".into());
