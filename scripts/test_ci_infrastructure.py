@@ -161,10 +161,11 @@ class CiInfrastructureTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             args = self.calls("podman")[-1]["args"]
             downloads = self.directory / "cache/markview/render" / digest / "cargo"
-            target = root / "target/render" / digest
             self.assertIn(f"{downloads}:/cargo", args)
-            self.assertIn(f"{target}:/target", args)
-            self.assertTrue(target.is_dir())
+            self.assertIn(f"{root}:/workspace", args)
+            self.assertIn(f"CARGO_TARGET_DIR=/workspace/target/render/{digest}", args)
+            self.assertFalse(any(arg.endswith(":/target") for arg in args))
+            self.assertFalse((root / "target").exists())
 
     def test_render_container_preserves_update_intent_ownership_and_failures(self):
         root = self.directory / "reader source"
