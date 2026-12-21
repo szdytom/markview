@@ -347,3 +347,28 @@ fn box_colors_follow_the_same_context_as_geometry() {
 		"{boxes:?}"
 	);
 }
+
+#[test]
+fn shared_stylesheets_still_compare_fonts_and_limits() {
+	let original = LayoutOptions::default();
+	let mut options = original.clone();
+	assert!(Arc::ptr_eq(&options.stylesheet, &original.stylesheet));
+	assert_eq!(options, original);
+	options.fonts.revision += 1;
+	assert_ne!(options, original);
+	options.fonts = original.fonts.clone();
+	options.limits.linebreak_evaluations = 0;
+	assert_ne!(options, original);
+}
+
+#[test]
+fn distinct_stylesheets_still_compare_by_content() {
+	let original = LayoutOptions::default();
+	let mut options = original.clone();
+	Arc::make_mut(&mut options.stylesheet);
+	assert!(!Arc::ptr_eq(&options.stylesheet, &original.stylesheet));
+	assert_eq!(options, original);
+	Arc::make_mut(&mut options.stylesheet)
+		.set_cjk_type(crate::style::CjkType::Jp);
+	assert_ne!(options, original);
+}

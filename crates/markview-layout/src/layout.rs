@@ -263,18 +263,24 @@ impl PartialEq for LayoutOptions {
 				== (other.hard_breaks, other.highlight_marks, other.ofm, other.grid_tables, other.math_dollars_block)
 			&& self.front_matter_label == other.front_matter_label
 			&& self.hide_front_matter == other.hide_front_matter
-			// A diagram theme is pixels, not geometry, but a new one must
-			// reach the image scheduler, which recognizes work by these
-			// options. Its key follows the font definitions the table names,
-			// so changing one of those is a new request too.
-			&& (self.stylesheet.layout_key(), self.stylesheet.diagram_key())
-				== (other.stylesheet.layout_key(), other.stylesheet.diagram_key())
+			&& self.same_stylesheet(other)
 			&& self.fonts == other.fonts
 			&& self.limits == other.limits
 	}
 }
 
 impl LayoutOptions {
+	/// A new diagram theme must reach the image scheduler even when
+	/// the stylesheet leaves text geometry unchanged.
+	fn same_stylesheet(&self, other: &Self) -> bool {
+		Arc::ptr_eq(&self.stylesheet, &other.stylesheet)
+			|| (self.stylesheet.layout_key(), self.stylesheet.diagram_key())
+				== (
+					other.stylesheet.layout_key(),
+					other.stylesheet.diagram_key(),
+				)
+	}
+
 	/// The typographic choices the microtype passes work from. The CJK
 	/// convention comes from the stylesheet, which is also what selects the
 	/// `[cjk]` font definition, so the two can never disagree.
