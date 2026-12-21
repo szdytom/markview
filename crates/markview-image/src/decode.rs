@@ -263,6 +263,37 @@ fn initial_bitmap_target(intrinsic: (u32, u32), column: f32) -> (u32, u32) {
 	)
 }
 
+fn premultiplied_rgba(bitmap: image::DynamicImage) -> image::RgbaImage {
+	let has_alpha = bitmap.has_alpha();
+	let mut rgba = bitmap.into_rgba8();
+	if !has_alpha {
+		return rgba;
+	}
+	for p in rgba.as_mut().as_chunks_mut::<4>().0 {
+		let a = u32::from(p[3]);
+		if a == 255 {
+			continue;
+		}
+		for c in &mut p[..3] {
+			*c = (u32::from(*c) * a / 255) as u8;
+		}
+	}
+	rgba
+}
+
+fn unpremultiply(rgba: &mut image::RgbaImage) {
+	for p in rgba.as_mut().as_chunks_mut::<4>().0 {
+		let a = u32::from(p[3]);
+		if a == 255 {
+			continue;
+		}
+		for c in &mut p[..3] {
+			*c = ((u32::from(*c) * 255 + a / 2).checked_div(a).unwrap_or(0))
+				.min(255) as u8;
+		}
+	}
+}
+
 fn decode_bitmap(
 	bytes: &[u8],
 	format: image::ImageFormat,
@@ -293,28 +324,14 @@ fn decode_bitmap(
 		if (width, height) != intrinsic {
 			// `imageops` filters premultiplied channels. Convert to straight
 			// alpha again before the pixels enter the renderer.
-			let mut rgba = bitmap.into_rgba8();
-			for p in rgba.as_mut().as_chunks_mut::<4>().0 {
-				let a = u32::from(p[3]);
-				for c in &mut p[..3] {
-					*c = (u32::from(*c) * a / 255) as u8;
-				}
-			}
+			let rgba = premultiplied_rgba(bitmap);
 			let mut resized = image::imageops::resize(
 				&rgba,
 				width,
 				height,
 				image::imageops::FilterType::Triangle,
 			);
-			for p in resized.as_mut().as_chunks_mut::<4>().0 {
-				let a = u32::from(p[3]);
-				for c in &mut p[..3] {
-					*c = ((u32::from(*c) * 255 + a / 2)
-						.checked_div(a)
-						.unwrap_or(0))
-					.min(255) as u8;
-				}
-			}
+			unpremultiply(&mut resized);
 			bitmap = image::DynamicImage::ImageRgba8(resized);
 		}
 	}
