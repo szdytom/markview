@@ -10,7 +10,7 @@ use markview_document::{
 	BlockId, BlockSource, DocumentBuilder, DocumentRevision, SourceMap,
 	visit_blocks,
 };
-use std::{collections::HashSet, ops::Range, sync::Arc};
+use std::{ops::Range, sync::Arc};
 
 /// The document that `source` describes, reusing `previous`'s blocks where the
 /// edit did not touch them, or `None` when the change or the document is
@@ -191,38 +191,39 @@ pub fn parse_prefix_with(
 		}
 	}
 	let parsed = prefix_blocks(source, end, body_start, dialect)?;
-	let kept: Vec<&Block> = parsed
-		.document
-		.blocks()
-		.iter()
-		.filter(|block| {
-			block_range(&parsed.map, block.id())
-				.is_some_and(|range| range.start < end)
-		})
-		.filter(|block| {
-			end >= source.len()
-				|| !matches!(block.kind(), BlockKind::Footnote { .. })
-		})
-		.collect();
-	// A kept container clones its children, so the map entries of those
-	// children must stay too: keeping only the top-level ids dropped them.
-	let mut keep: HashSet<BlockId> = HashSet::new();
-	for block in &kept {
-		visit_blocks(block, &mut |block| {
-			keep.insert(block.id());
+	let keep = |block: &Block| {
+		block_range(&parsed.map, block.id())
+			.is_some_and(|range| range.start < end)
+			&& (end >= source.len()
+				|| !matches!(block.kind(), BlockKind::Footnote { .. }))
+	};
+	// A complete prefix is already sealed and indexed. Only appended
+	// definitions, detached map entries or withheld notes require trimming.
+	if parsed.document.blocks().iter().all(keep)
+		&& parsed
+			.map
+			.blocks()
+			.iter()
+			.all(|entry| parsed.document.block(entry.block).is_some())
+	{
+		return Some(MarkdownParse {
+			source: source.clone(),
+			..parsed
 		});
 	}
-	let blocks: Vec<Block> = kept.into_iter().cloned().collect();
-	let map: Vec<BlockSource> = parsed
+	let mut blocks = parsed.document.into_blocks();
+	blocks.retain(keep);
+	let revision = DocumentRevision::fresh();
+	let document = DocumentBuilder::new(revision).finish(blocks);
+	let map = parsed
 		.map
 		.blocks()
 		.iter()
-		.filter(|entry| keep.contains(&entry.block))
+		.filter(|entry| document.block(entry.block).is_some())
 		.cloned()
 		.collect();
-	let revision = DocumentRevision::fresh();
 	Some(MarkdownParse {
-		document: DocumentBuilder::new(revision).finish(blocks),
+		document,
 		source: source.clone(),
 		map: SourceMap::new(revision, map),
 		dialect,
