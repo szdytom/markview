@@ -75,7 +75,11 @@ The Dockerfile also records the base image digest and Rust archive checksum.
 The wrapper mounts the checkout at `/workspace`, with the caller's user and
 group IDs so generated files remain editable. Cargo downloads and build outputs
 live under `${XDG_CACHE_HOME:-$HOME/.cache}/markview/render/<image-digest>/`,
-separate from native builds and other rendering images. Host networking lets
+separate from native builds and other rendering images. Linked Git worktrees
+share the downloads and keep build outputs in their own
+`target/render/<image-digest>/`. This keeps Cargo from reusing another worktree's
+binary at the same container path. Removing the worktree also removes those
+outputs. Host networking lets
 Cargo use local proxy settings; no GPU devices or host libraries are shared.
 The image prints its CPU model, Rust, native-library and Vulkan driver versions
 on each run.

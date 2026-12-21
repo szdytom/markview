@@ -144,6 +144,28 @@ class CiInfrastructureTest(unittest.TestCase):
                     self.assertEqual(calls[1]["args"], ["test", "-p", "markview", "--locked",
                                                       "--lib", "rendering_baselines", "--", "--nocapture"])
 
+    def test_linked_render_checkouts_only_share_downloads(self):
+        self.env["XDG_CACHE_HOME"] = str(self.directory / "cache")
+        self.env["MARKVIEW_CONTAINER_ENGINE"] = str(self.directory / "bin/podman")
+        image = (ROOT / "ci/render/image").read_text().strip()
+        digest = image.split("@sha256:")[1]
+        for name in ("tree A", "tree B"):
+            root = self.directory / name
+            (root / "scripts").mkdir(parents=True)
+            (root / "ci/render").mkdir(parents=True)
+            (root / ".git").write_text(f"gitdir: /checkout/.git/worktrees/{name}\n")
+            (root / "ci/render/image").write_text(image + "\n")
+            script = root / "scripts/render-env.sh"
+            shutil.copyfile(ROOT / "scripts/render-env.sh", script)
+            result = self.run_script(script)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            args = self.calls("podman")[-1]["args"]
+            downloads = self.directory / "cache/markview/render" / digest / "cargo"
+            target = root / "target/render" / digest
+            self.assertIn(f"{downloads}:/cargo", args)
+            self.assertIn(f"{target}:/target", args)
+            self.assertTrue(target.is_dir())
+
     def test_render_container_preserves_update_intent_ownership_and_failures(self):
         root = self.directory / "reader source"
         (root / "scripts").mkdir(parents=True)
