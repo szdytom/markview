@@ -513,3 +513,58 @@ fn eager_reshape_to_fit(
 	}
 	(shaped, corrections)
 }
+
+#[test]
+fn repeated_cell_probes_match_fresh_measurements_after_rewrapping() {
+	let doc = markview_commonmark::parse(concat!(
+		"Mixed **weight** and `code`，标点、中文。「中文」 \n\n",
+		"extraordinary un\u{ad}breakable w————ide é e\u{301} سلام\n",
+		"![wrap image](picture.png) and $x^2$\n\n",
+		"![caption](picture.png)\n\n",
+		"A [link](file.md), *words* and a long token that can overflow.",
+	));
+	for greedy in [false, true] {
+		let opts = LayoutOptions {
+			greedy,
+			..options()
+		};
+		with_context(&opts, |context| {
+			let mut cache = CellProbes::default();
+			for widths in [
+				[310., 140.],
+				[38., 180.],
+				[200., 29.],
+				[19., 28.5],
+				[420., 88.],
+				[145., 144.99],
+			] {
+				for (index, block) in doc.blocks().iter().enumerate() {
+					let crate::document::BlockKind::Paragraph(text) =
+						block.kind()
+					else {
+						unreachable!()
+					};
+					let metrics = cache.measure(
+						context,
+						(index, 0),
+						text,
+						widths,
+						18.,
+						&opts,
+					);
+					for (width, got) in widths.into_iter().zip(metrics) {
+						let [want] = context.measure_cell_paragraph(
+							text,
+							[width],
+							18.,
+							&opts,
+						);
+						assert_eq!(got.height, want.height);
+						assert_eq!(got.overflows, want.overflows);
+						assert_eq!(got.image_gain, want.image_gain);
+					}
+				}
+			}
+		});
+	}
+}

@@ -1,6 +1,6 @@
 mod measure;
 mod paint;
-pub(super) use measure::ParagraphMetrics;
+pub(super) use measure::{CellProbes, ParagraphMetrics};
 #[cfg(test)]
 mod tests;
 

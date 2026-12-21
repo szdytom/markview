@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
 	document::{BlockKind, Inline, InlineKind},
-	layout::paragraph::ParagraphMetrics,
+	layout::paragraph::{CellProbes, ParagraphMetrics},
 };
 use std::{
 	collections::HashMap,
@@ -30,6 +30,7 @@ pub(super) struct TableProbe<'a> {
 struct Measurements {
 	content: Vec<u64>,
 	values: HashMap<(u64, u32), ParagraphMetrics>,
+	paragraphs: CellProbes,
 }
 
 impl Measurements {
@@ -61,6 +62,7 @@ impl Measurements {
 		Self {
 			content,
 			values: HashMap::new(),
+			paragraphs: CellProbes::default(),
 		}
 	}
 
@@ -80,13 +82,17 @@ impl Measurements {
 		if self.values.len() + misses > MEASUREMENT_BUDGET {
 			return None;
 		}
-		let cell = &probe.cells[cell];
 		let metrics = if misses == N {
-			probe.measure(context, cell, widths)
+			probe.measure(context, &mut self.paragraphs, cell, widths)
 		} else {
 			std::array::from_fn(|i| {
 				cached[i].unwrap_or_else(|| {
-					probe.measure(context, cell, [widths[i]])[0]
+					probe.measure(
+						context,
+						&mut self.paragraphs,
+						cell,
+						[widths[i]],
+					)[0]
 				})
 			})
 		};
@@ -186,9 +192,12 @@ impl TableProbe<'_> {
 	fn measure<const N: usize>(
 		&self,
 		context: &mut BlockContext<'_>,
-		cell: &PlacedCell,
+		paragraphs: &mut CellProbes,
+		index: usize,
 		widths: [f32; N],
 	) -> [ParagraphMetrics; N] {
+		let cell = &self.cells[index];
+		let mut part_index = 0;
 		let opts = self.opts;
 		context.shaper.appearance = cell_appearance(
 			self.appearance,
@@ -214,9 +223,16 @@ impl TableProbe<'_> {
 				text.chunk_by(|a, b| !display_math(a) && !display_math(b))
 			{
 				let display = display_math(&part[0]);
-				for (measure, part) in paragraph.iter_mut().zip(
-					context.measure_cell_paragraph(part, widths, size, opts),
-				) {
+				part_index += 1;
+				for (measure, part) in
+					paragraph.iter_mut().zip(paragraphs.measure(
+						context,
+						(index, part_index),
+						part,
+						widths,
+						size,
+						opts,
+					)) {
 					if display {
 						measure.height += size * 0.5;
 					}

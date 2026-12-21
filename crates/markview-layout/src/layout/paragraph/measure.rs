@@ -1,9 +1,15 @@
-use super::{BlockContext, LayoutOptions, ParagraphLayout, figure_alignment};
+use super::{
+	BlockContext, LayoutOptions, ParagraphLayout, Prepared, figure_alignment,
+};
 use crate::{
 	document::{CellAlign, Inline, InlineKind, TextStyle},
+	linebreak::Unit,
 	scene::{BlockLayout, Rect},
 };
-use std::{borrow::Cow, collections::VecDeque};
+use std::{
+	borrow::Cow,
+	collections::{HashMap, VecDeque},
+};
 
 #[derive(Clone, Copy, Default)]
 pub(in crate::layout) struct ParagraphMetrics {
@@ -20,8 +26,49 @@ impl std::ops::AddAssign for ParagraphMetrics {
 	}
 }
 
+/// A table search revisits the same paragraph parts at different widths.
+#[derive(Default)]
+pub(in crate::layout) struct CellProbes {
+	parts: HashMap<(usize, usize), Box<CellPart>>,
+	units: usize,
+}
+
+struct CellPart {
+	prepared: Prepared,
+	units: Vec<Unit>,
+}
+
+impl CellProbes {
+	pub(in crate::layout) fn measure<const N: usize>(
+		&mut self,
+		context: &mut BlockContext<'_>,
+		key: (usize, usize),
+		rich: &[Inline],
+		widths: [f32; N],
+		size: f32,
+		opts: &LayoutOptions,
+	) -> [ParagraphMetrics; N] {
+		if let Some(part) = self.parts.get(&key) {
+			return context.measure_part(part, rich, widths, size, opts);
+		}
+		let part = context.cell_part(rich, size, opts);
+		let metrics = context.measure_part(&part, rich, widths, size, opts);
+		// Limit retention across the whole table. Images fit each width separately.
+		if self.parts.len() < 256
+			&& self.units + part.units.len() <= 16_384
+			&& rich.len() <= 32
+			&& part.prepared.text.len() <= 4096
+			&& rich.iter().all(|i| {
+				matches!(i.kind, InlineKind::Text(_) | InlineKind::LineBreak(_))
+			}) {
+			self.units += part.units.len();
+			self.parts.insert(key, Box::new(part));
+		}
+		metrics
+	}
+}
+
 impl BlockContext<'_> {
-	/// Reuses source preparation and cluster advances across a cell's probes.
 	pub(in crate::layout) fn measure_cell_paragraph<const N: usize>(
 		&mut self,
 		rich: &[Inline],
@@ -29,7 +76,41 @@ impl BlockContext<'_> {
 		size: f32,
 		opts: &LayoutOptions,
 	) -> [ParagraphMetrics; N] {
+		let part = self.cell_part(rich, size, opts);
+		self.measure_part(&part, rich, widths, size, opts)
+	}
+
+	fn cell_part(
+		&mut self,
+		rich: &[Inline],
+		size: f32,
+		opts: &LayoutOptions,
+	) -> CellPart {
 		let prepared = self.prepare(rich, size, &mut BlockLayout::default());
+		let units = if prepared.text.is_empty() {
+			Vec::new()
+		} else {
+			self.units(
+				&prepared,
+				size,
+				false,
+				opts.hyphenate,
+				f32::MAX,
+				opts.typography(),
+			)
+		};
+		CellPart { prepared, units }
+	}
+
+	fn measure_part<const N: usize>(
+		&mut self,
+		part: &CellPart,
+		rich: &[Inline],
+		widths: [f32; N],
+		size: f32,
+		opts: &LayoutOptions,
+	) -> [ParagraphMetrics; N] {
+		let CellPart { prepared, units } = part;
 		if prepared.text.is_empty() {
 			let height =
 				if rich.iter().all(|i| matches!(i.kind, InlineKind::Anchor(_)))
@@ -43,14 +124,6 @@ impl BlockContext<'_> {
 				..Default::default()
 			}; N];
 		}
-		let units = self.units(
-			&prepared,
-			size,
-			false,
-			opts.hyphenate,
-			f32::MAX,
-			opts.typography(),
-		);
 		let images: Vec<_> = units
 			.iter()
 			.enumerate()
@@ -69,7 +142,7 @@ impl BlockContext<'_> {
 				}
 			}
 			let paragraph = ParagraphLayout {
-				prepared: &prepared,
+				prepared,
 				size,
 				sans: false,
 				width,
