@@ -9,7 +9,8 @@ mod make;
 mod parse;
 mod rich;
 pub use incremental::{
-	parse_incremental, parse_prefix, parse_prefix_with, reparse, reparse_with,
+	parse_incremental, parse_prefix, parse_prefix_with, parse_preview_with,
+	reparse, reparse_with,
 };
 use markview_document as document;
 use markview_document::Anchors;

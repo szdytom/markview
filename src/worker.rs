@@ -462,7 +462,7 @@ impl Worker {
 											.sequence
 											.load(Ordering::Relaxed) == request
 											.version && let Some(prefix) =
-											markview_commonmark::parse_prefix_with(
+											markview_commonmark::parse_preview_with(
 												&source,
 												PREFIX_BYTES,
 												dialect,

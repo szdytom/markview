@@ -153,14 +153,31 @@ pub fn parse_prefix_with(
 	bytes: usize,
 	dialect: Dialect,
 ) -> Option<MarkdownParse> {
+	parse_bounded(source, bytes, dialect, false)
+}
+
+/// A reader preview can be displayed before the full parse resolves links
+/// and closes containers. Withhold the trailing block and decline documents
+/// that may supply definitions outside it.
+pub fn parse_preview_with(
+	source: &Arc<str>,
+	bytes: usize,
+	dialect: Dialect,
+) -> Option<MarkdownParse> {
+	parse_bounded(source, bytes, dialect, true)
+}
+
+/// The prefix body, excluding front matter and ending on a group boundary.
+fn prefix_body(
+	source: &str,
+	bytes: usize,
+	dialect: Dialect,
+) -> Option<Range<usize>> {
 	if bytes == 0 || bytes >= source.len() || needs_full_parse(source, dialect)
 	{
 		return None;
 	}
-	let mut at = bytes;
-	while !source.is_char_boundary(at) {
-		at -= 1;
-	}
+	let at = source.floor_char_boundary(bytes);
 	let lines = line_ranges(source);
 	let end = group_end(source, &lines, at);
 	if end == 0 {
@@ -188,10 +205,36 @@ pub fn parse_prefix_with(
 			at = open + 4;
 		}
 	}
-	let parsed = prefix_blocks(source, end, body_start, dialect)?;
+	Some(body_start..end)
+}
+
+fn parse_bounded(
+	source: &Arc<str>,
+	bytes: usize,
+	dialect: Dialect,
+	preview: bool,
+) -> Option<MarkdownParse> {
+	let body = prefix_body(source, bytes, dialect)?;
+	let end = body.end;
+	if preview && (end == source.len() || !definition_free(source)) {
+		return None;
+	}
+	let parsed = if preview {
+		super::parse::parse_complete_prefix(Arc::from(&source[..end]), dialect)?
+	} else {
+		prefix_blocks(source, end, body.start, dialect)?
+	};
+	// Blank lines can appear inside lists and code fences. Their final
+	// contents, maps and image requests depend on the unread part.
+	let withheld = if preview {
+		Some(parsed.blocks().last()?.id())
+	} else {
+		None
+	};
 	let keep = |block: &Block| {
-		block_range(&parsed.map, block.id())
-			.is_some_and(|range| range.start < end)
+		Some(block.id()) != withheld
+			&& block_range(&parsed.map, block.id())
+				.is_some_and(|range| range.start < end)
 			&& (end >= source.len()
 				|| !matches!(block.kind(), BlockKind::Footnote { .. }))
 	};
@@ -211,6 +254,9 @@ pub fn parse_prefix_with(
 	}
 	let mut blocks = parsed.document.into_blocks();
 	blocks.retain(keep);
+	if preview && blocks.is_empty() {
+		return None;
+	}
 	let revision = DocumentRevision::fresh();
 	let document = DocumentBuilder::new(revision).finish(blocks);
 	let map = parsed
