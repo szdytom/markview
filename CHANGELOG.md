@@ -30,6 +30,8 @@ at the same level, without `[brackets]`.
 ### Fixed
 
 - Update the window title when switching back to a cached tab.
+- Keep the reader at the end of the document when images finish loading after you press End.
+- Avoid briefly showing incomplete lists, code blocks, or unresolved links while opening a large Markdown file.
 
 ## 0.8.0 - 2026-12-20
 
