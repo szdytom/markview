@@ -70,6 +70,7 @@ mod proptests;
 /// documents can show completed blocks without waiting for a full viewport.
 struct PrefixPublication {
 	large: bool,
+	opening: bool,
 	blocks: usize,
 	target: f32,
 	at: Duration,
@@ -78,6 +79,7 @@ impl PrefixPublication {
 	fn new(bytes: usize) -> Self {
 		Self {
 			large: bytes >= 32 * 1024,
+			opening: false,
 			blocks: 0,
 			target: -1.,
 			at: Duration::ZERO,
@@ -91,7 +93,11 @@ impl PrefixPublication {
 		elapsed: Duration,
 	) -> bool {
 		let overdue = elapsed >= Duration::from_millis(32);
-		if blocks == 0 || (!self.large && !overdue) {
+		// A new file can fill the screen well before the last block is
+		// ready. Keep the time gate for reflows and subsequent batches.
+		let first_screen =
+			self.opening && self.blocks == 0 && target > 0. && height >= target;
+		if blocks == 0 || (!self.large && !overdue && !first_screen) {
 			return false;
 		}
 		let ready =
@@ -376,6 +382,7 @@ impl Worker {
 					if last.as_ref().is_some_and(|last| last.options != request.options) {
 						counted = None;
 					}
+					let opening = last.as_ref().is_none_or(|last| last.path != request.path);
 					last = Some(request.clone());
 					images.set_workspace(request.workspace.clone());
 					images.set_standalone_image(
@@ -606,8 +613,7 @@ impl Worker {
 								&request.options.stylesheet,
 								&request.options.fonts,
 							);
-							// Small documents publish on completion; avoid starting workers
-							// before that first readable snapshot. A web page has no source
+							// Keep small documents serial. A web page has no source
 							// text, so the estimate comes from its semantic text.
 							let size = document.size();
 							engine.set_parallel_start(if size < 32 * 1024 {
@@ -617,6 +623,7 @@ impl Worker {
 							});
 							let mut publication =
 								PrefixPublication::new(size);
+							publication.opening = opening;
 							let layout = engine
 								.layout_progressive_cancellable(
 									&document,
@@ -1071,6 +1078,17 @@ mod tests {
 			matches!(received.recv_timeout(Duration::from_secs(10)).unwrap(),
 			Observed::Published(3, 2, text) if text.contains("New embedded content"))
 		);
+	}
+
+	#[test]
+	fn opening_a_short_document_can_publish_a_covered_view_immediately() {
+		let mut p = PrefixPublication::new(8000);
+		p.opening = true;
+		assert!(!p.publish(1, 80., 0., Duration::ZERO));
+		assert!(!p.publish(2, 599., 600., Duration::ZERO));
+		assert!(p.publish(3, 600., 600., Duration::ZERO));
+		assert!(!p.publish(4, 820., 800., Duration::from_millis(1)));
+		assert!(p.publish(6, 1000., 800., Duration::from_millis(32)));
 	}
 
 	#[test]
