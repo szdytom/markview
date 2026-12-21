@@ -576,25 +576,15 @@ impl Stylesheet {
 	}
 	/// Named rules resolved for the native reader environment.
 	pub fn named_rules(id: &str) -> Option<Arc<Self>> {
-		static SHEETS: OnceLock<Vec<(&str, Arc<Stylesheet>)>> = OnceLock::new();
-		SHEETS
-			.get_or_init(|| {
-				Self::bundled_ids()
-					.map(|id| {
-						(
-							id,
-							Arc::new(
-								StylesheetSource::named_rules(id)
-									.unwrap()
-									.resolve(MediaContext::default()),
-							),
-						)
-					})
-					.collect()
-			})
-			.iter()
-			.find(|(name, _)| *name == id)
-			.map(|(_, sheet)| sheet.clone())
+		let entry = source::named(id)?;
+		Some(
+			entry
+				.resolved
+				.get_or_init(|| {
+					Arc::new(entry.source.resolve(MediaContext::default()))
+				})
+				.clone(),
+		)
 	}
 
 	pub fn bundled_rules(dark: bool) -> Arc<Self> {

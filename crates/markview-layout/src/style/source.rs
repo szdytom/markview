@@ -2,7 +2,7 @@
 use std::{
 	collections::BTreeMap,
 	ops::Deref,
-	sync::{Arc, OnceLock},
+	sync::{Arc, LazyLock, OnceLock},
 };
 
 use super::{
@@ -10,6 +10,52 @@ use super::{
 };
 
 type RuleLayer = Arc<[(ConditionSet, u32, Rule)]>;
+
+/// Named sheets share declarations across media contexts. Loading one
+/// theme need not parse the rest or build any unused rule indexes.
+pub(super) struct NamedSheet {
+	pub(super) source: Arc<StylesheetSource>,
+	pub(super) resolved: OnceLock<Arc<Stylesheet>>,
+}
+
+pub(super) fn named(id: &str) -> Option<&'static NamedSheet> {
+	macro_rules! sheets {
+		($($name:literal),+ $(,)?) => {
+			match id {
+				$($name => {
+					static SHEET: LazyLock<NamedSheet> = LazyLock::new(|| {
+						let text = include_str!(concat!("../../styles/", $name, ".mvss.toml"));
+						NamedSheet {
+							source: Arc::new(StylesheetSource::parse(text).expect($name)),
+							resolved: OnceLock::new(),
+						}
+					});
+					Some(&*SHEET)
+				},)+
+				_ => None,
+			}
+		};
+	}
+	sheets!(
+		"light",
+		"dark",
+		"celadon",
+		"blueprint",
+		"rosewood",
+		"8-bit",
+		"print",
+		"monochrome",
+		"qibaishi",
+		"vangogh",
+		"mondrian",
+		"underlined-links",
+		"hide-code-language",
+		"caption-from-title",
+		"right-align-list-numbers",
+		"italic-emphasis",
+		"booktabs",
+	)
+}
 
 /// Validated stylesheet declarations before media selection and cascading.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -41,82 +87,7 @@ impl StylesheetSource {
 
 	/// Raw declarations only; merging these never reintroduces fallback fields.
 	pub fn named_rules(id: &str) -> Option<Arc<Self>> {
-		static SHEETS: OnceLock<Vec<(&str, Arc<StylesheetSource>)>> =
-			OnceLock::new();
-		SHEETS
-			.get_or_init(|| {
-				[
-					("light", include_str!("../../styles/light.mvss.toml")),
-					("dark", include_str!("../../styles/dark.mvss.toml")),
-					("celadon", include_str!("../../styles/celadon.mvss.toml")),
-					(
-						"blueprint",
-						include_str!("../../styles/blueprint.mvss.toml"),
-					),
-					(
-						"rosewood",
-						include_str!("../../styles/rosewood.mvss.toml"),
-					),
-					("8-bit", include_str!("../../styles/8-bit.mvss.toml")),
-					("print", include_str!("../../styles/print.mvss.toml")),
-					(
-						"monochrome",
-						include_str!("../../styles/monochrome.mvss.toml"),
-					),
-					(
-						"qibaishi",
-						include_str!("../../styles/qibaishi.mvss.toml"),
-					),
-					("vangogh", include_str!("../../styles/vangogh.mvss.toml")),
-					(
-						"mondrian",
-						include_str!("../../styles/mondrian.mvss.toml"),
-					),
-					(
-						"underlined-links",
-						include_str!("../../styles/underlined-links.mvss.toml"),
-					),
-					(
-						"hide-code-language",
-						include_str!(
-							"../../styles/hide-code-language.mvss.toml"
-						),
-					),
-					(
-						"caption-from-title",
-						include_str!(
-							"../../styles/caption-from-title.mvss.toml"
-						),
-					),
-					(
-						"right-align-list-numbers",
-						include_str!(
-							"../../styles/right-align-list-numbers.mvss.toml"
-						),
-					),
-					(
-						"italic-emphasis",
-						include_str!("../../styles/italic-emphasis.mvss.toml"),
-					),
-					(
-						"booktabs",
-						include_str!("../../styles/booktabs.mvss.toml"),
-					),
-				]
-				.into_iter()
-				.map(|(id, source)| {
-					(
-						id,
-						Arc::new(
-							Self::parse(source).expect("bundled stylesheet"),
-						),
-					)
-				})
-				.collect()
-			})
-			.iter()
-			.find(|(name, _)| *name == id)
-			.map(|(_, sheet)| sheet.clone())
+		named(id).map(|entry| Arc::clone(&entry.source))
 	}
 
 	/// Merge declarations without selecting media or building a lookup index.
