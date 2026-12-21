@@ -101,7 +101,7 @@ macro_rules! settings_schema {
 		}
 		impl Default for Config {
 			fn default() -> Self {
-				let settings = ReaderSettings::default();
+				let settings = ReaderSettings::without_stylesheet();
 				Self {
 					version: 1,
 					$(
@@ -114,7 +114,12 @@ macro_rules! settings_schema {
 		}
 		impl Config {
 			pub(super) fn reader_settings(&self) -> ReaderSettings {
-				let mut settings = ReaderSettings::default();
+				self.reader_settings_over(ReaderSettings::default())
+			}
+			pub(super) fn reader_settings_over(
+				&self,
+				mut settings: ReaderSettings,
+			) -> ReaderSettings {
 				$(
 					decode_assign!($variant, self, settings, $field, $kind, $config);
 				)*

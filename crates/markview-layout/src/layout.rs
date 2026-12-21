@@ -211,6 +211,13 @@ pub struct LayoutOptions {
 }
 impl Default for LayoutOptions {
 	fn default() -> Self {
+		Self::with_stylesheet(crate::style::Stylesheet::bundled(false))
+	}
+}
+
+impl LayoutOptions {
+	/// Default geometry and typography with a caller-supplied stylesheet.
+	pub fn with_stylesheet(stylesheet: Arc<crate::style::Stylesheet>) -> Self {
 		Self {
 			width: 760.0,
 			preview: false,
@@ -232,7 +239,7 @@ impl Default for LayoutOptions {
 			force_open: false,
 			front_matter_label: "Frontmatter".into(),
 			hide_front_matter: false,
-			stylesheet: crate::style::Stylesheet::bundled(false),
+			stylesheet,
 			fonts: crate::fonts::FontConfig::default(),
 			limits: crate::limits::Limits::default(),
 		}

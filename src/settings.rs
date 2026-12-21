@@ -185,8 +185,10 @@ pub struct ReaderSettings {
 	pub link_preview: PreviewSize,
 	pub preview_delay_ms: u64,
 }
-impl Default for ReaderSettings {
-	fn default() -> Self {
+impl ReaderSettings {
+	fn with_stylesheet(
+		stylesheet: std::sync::Arc<markview_layout::style::Stylesheet>,
+	) -> Self {
 		Self {
 			window_border: WindowBorder::System,
 			theme: Theme::default(),
@@ -195,7 +197,7 @@ impl Default for ReaderSettings {
 			user_agent: None,
 			accept_language: None,
 			fontdef_overrides: Vec::new(),
-			stylesheet: markview_layout::style::Stylesheet::bundled(false),
+			stylesheet,
 			font_size: 18.0,
 			width: 760.0,
 			folder_width: 260.0,
@@ -224,6 +226,18 @@ impl Default for ReaderSettings {
 			link_preview: PreviewSize::Medium,
 			preview_delay_ms: PreviewDelay::Medium as u64,
 		}
+	}
+
+	/// Defaults for decoding saved fields. The stylesheet is not serialized.
+	fn without_stylesheet() -> Self {
+		Self::with_stylesheet(Default::default())
+	}
+}
+impl Default for ReaderSettings {
+	fn default() -> Self {
+		Self::with_stylesheet(markview_layout::style::Stylesheet::bundled(
+			false,
+		))
 	}
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

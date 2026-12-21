@@ -133,8 +133,8 @@ pub(crate) struct LaunchOptions {
 	pub(crate) links: bool,
 	pub(crate) watch: bool,
 }
-impl Default for LaunchOptions {
-	fn default() -> Self {
+impl LaunchOptions {
+	fn with_options(options: LayoutOptions) -> Self {
 		Self {
 			security: crate::security::Security::local(
 				crate::security::Trust::Trusted,
@@ -163,7 +163,7 @@ impl Default for LaunchOptions {
 			export_style_file: None,
 			export_font_files: Vec::new(),
 			iterations: 100,
-			options: LayoutOptions::default(),
+			options,
 			overrides: Vec::new(),
 			page: PageOverrides::default(),
 			footnotes: markview_layout::paginate::FootnotePlacement::Endnotes,
@@ -171,6 +171,11 @@ impl Default for LaunchOptions {
 			links: true,
 			watch: false,
 		}
+	}
+}
+impl Default for LaunchOptions {
+	fn default() -> Self {
+		Self::with_options(LayoutOptions::default())
 	}
 }
 
@@ -672,7 +677,15 @@ fn parse_arguments(
 			&& matches.get_flag("background_child"),
 		new_window: markview_platform::desktop_cli()
 			&& matches.get_flag("new_window"),
-		..LaunchOptions::default()
+		// A forwarded launch never draws. A local window selects its
+		// sheet in `configure_reading` before constructing the app.
+		..if cli.command.is_none() {
+			LaunchOptions::with_options(LayoutOptions::with_stylesheet(
+				Default::default(),
+			))
+		} else {
+			LaunchOptions::default()
+		}
 	};
 	out.path = cli.file;
 	apply_screen_reading(&mut out, &cli.reading)?;
@@ -1930,6 +1943,19 @@ mod tests {
 				.origin
 				.trust(),
 			Trust::Trusted
+		);
+	}
+	#[test]
+	fn window_launch_defers_the_reader_style_only() {
+		let plain = parse(&["notes.md"]);
+		assert_eq!(
+			*plain.options.stylesheet,
+			markview_layout::style::Stylesheet::default()
+		);
+		let render = parse(&["render", "a.md", "-o", "o.png"]);
+		assert_eq!(
+			render.options.stylesheet,
+			LayoutOptions::default().stylesheet
 		);
 	}
 }

@@ -97,11 +97,11 @@ fn run_with_options(mut args: LaunchOptions) -> Result<()> {
 	if args.mode == Mode::Pdf {
 		return crate::pdf::run(&args.pdf_request()?, args.watch);
 	}
-	configure_reading(&mut args)?;
 	if matches!(args.mode, Mode::Render | Mode::Bench | Mode::Latency) {
+		configure_reading(&mut args)?;
 		return run_diagnostic(args);
 	}
-	run_reader(args)
+	route_reader(args)
 }
 
 fn configure_reading(args: &mut LaunchOptions) -> Result<()> {
@@ -335,23 +335,30 @@ fn save_preview(
 	Ok(())
 }
 
-fn run_reader(args: LaunchOptions) -> Result<()> {
+fn route_reader(mut args: LaunchOptions) -> Result<()> {
+	// Report explicit style errors even when another instance handles the file.
+	let explicit = args.style.is_some() || args.theme.is_some();
+	if explicit {
+		configure_reading(&mut args)?;
+	}
 	// Register while disabled too, so enabling the setting needs no restart.
 	let mut instance = None;
 	if args.mode == Mode::Window
 		&& args.web_url.is_none()
 		&& let Some(config) = crate::settings::config_path()
 	{
-		let (store, _) =
-			crate::settings::SettingsStore::load(Some(config.clone()));
+		let single_instance =
+			crate::settings::SettingsStore::load_single_instance(Some(
+				config.clone(),
+			));
 		match super::single_instance::start(
 			&config.with_file_name("instance.lock"),
-			store.settings().single_instance,
+			single_instance,
 			args.path.clone(),
 			args.new_window,
 		)
 		.or_else(|error| {
-			if store.settings().single_instance {
+			if single_instance {
 				return Err(error);
 			}
 			warn!("Instance discovery unavailable: {error:#}");
@@ -366,6 +373,16 @@ fn run_reader(args: LaunchOptions) -> Result<()> {
 			super::single_instance::Start::Independent => {}
 		}
 	}
+	if !explicit {
+		configure_reading(&mut args)?;
+	}
+	run_reader(args, instance)
+}
+
+fn run_reader(
+	args: LaunchOptions,
+	instance: Option<super::single_instance::Primary>,
+) -> Result<()> {
 	// Parse already folded the personal font directory into `args.options.fonts`
 	// for the drawing modes, so a window export and a CLI one still agree.
 	let mut event_loop = EventLoop::builder().build()?;

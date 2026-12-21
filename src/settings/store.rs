@@ -166,9 +166,23 @@ pub struct SettingsStore {
 }
 impl SettingsStore {
 	pub fn load(path: Option<PathBuf>) -> (Self, Option<SettingsWarning>) {
+		Self::load_with(path, ReaderSettings::default)
+	}
+
+	pub(crate) fn load_single_instance(path: Option<PathBuf>) -> bool {
+		Self::load_with(path, ReaderSettings::without_stylesheet)
+			.0
+			.saved
+			.single_instance
+	}
+
+	fn load_with(
+		path: Option<PathBuf>,
+		defaults: fn() -> ReaderSettings,
+	) -> (Self, Option<SettingsWarning>) {
 		let mut store = Self {
 			path,
-			saved: ReaderSettings::default(),
+			saved: defaults(),
 			saved_export: ExportSettings::default(),
 			pending_export: false,
 			invalid: None,
@@ -195,10 +209,11 @@ impl SettingsStore {
 					})();
 					match result {
 						Ok(config) => {
-							store.saved = config.reader_settings();
+							store.saved =
+								config.reader_settings_over(store.saved);
 							if let Err(error) = store.saved.validate() {
 								warning = Some(SettingsWarning::Invalid(error));
-								store.saved = ReaderSettings::default();
+								store.saved = defaults();
 
 								store.invalid = Some(bytes);
 							}

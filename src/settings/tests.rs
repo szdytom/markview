@@ -1683,3 +1683,45 @@ fn export_footnote_placement_defaults_to_endnotes_and_round_trips() {
 	assert!(warning.is_none());
 	assert_eq!(loaded.export(), export);
 }
+
+#[test]
+fn fast_launch_reads_single_instance_like_full_settings_load() {
+	let dir = crate::test_support::TestDir::new();
+	let path = dir.path().join("settings.toml");
+	assert_eq!(
+		SettingsStore::load_single_instance(Some(path.clone())),
+		SettingsStore::load(Some(path.clone()))
+			.0
+			.settings()
+			.single_instance
+	);
+	for text in [
+		"single-instance = true\n",
+		"single-instance = false\nrestore-session = true\n",
+		"width = 900\n",
+		"width = 1\n",
+		"version = 2\nsingle-instance = true\n",
+		"not = [valid toml\n",
+	] {
+		fs::write(&path, text).unwrap();
+		let expected = SettingsStore::load(Some(path.clone()))
+			.0
+			.settings()
+			.single_instance;
+		assert_eq!(
+			SettingsStore::load_single_instance(Some(path.clone())),
+			expected,
+			"{text}"
+		);
+	}
+	assert_eq!(
+		SettingsStore::load_single_instance(None),
+		ReaderSettings::default().single_instance
+	);
+	let unreadable = dir.path().join("directory");
+	fs::create_dir(&unreadable).unwrap();
+	assert_eq!(
+		SettingsStore::load_single_instance(Some(unreadable)),
+		ReaderSettings::default().single_instance
+	);
+}
