@@ -40,11 +40,8 @@ constraints.
 ## Build recipe
 
 [`packaging/fdroid/io.github.szdytom.markview.yml`](../../packaging/fdroid/io.github.szdytom.markview.yml)
-is the candidate recipe for `fdroiddata/metadata/`. Its first build is disabled:
-the existing `v0.5.2` tag predates the unsigned build option and store metadata.
-After publishing the first tag containing this preparation, update the build's
-version name, code and commit, update `CurrentVersion` and `CurrentVersionCode`,
-then remove `disable`. Do not move or replace the old tag.
+matches the initial submission to `fdroiddata/metadata/`. The first build pins the
+commit behind the stable `v0.6.3` tag, with Android version code `199`.
 
 The recipe builds ARM64 from source and outputs an unsigned APK. Rust,
 `cargo-about`, SDK and NDK pins must match the Android configuration. Toolchain
@@ -68,9 +65,9 @@ podman pull registry.gitlab.com/fdroid/fdroidserver:buildserver
 ```
 
 Copy the candidate to `metadata/io.github.szdytom.markview.yml` in that checkout.
-Validate an enabled copy against the actual preparation commit; the disabled
-`v0.5.2` seed is not a buildable release. Run `fdroid readmeta`, `fdroid
-rewritemeta`, `fdroid lint`, `fdroid scanner` and `fdroid build` inside the image.
+Validate the enabled recipe against the release tag. Run `fdroid readmeta`,
+`fdroid rewritemeta`, `fdroid lint`, `fdroid checkupdates`, `fdroid scanner` and
+`fdroid build` inside the image.
 Lint with the real upstream HTTPS URL. For a local source snapshot, override
 only the validation copy's repository and commit after linting; the linter
 rejects local `file://` URLs. Preserve the real upstream URL in the candidate
@@ -86,16 +83,20 @@ sha256:1ea8bef1820bff06c2974e31b4fc4c79c364cd24231b86e71fa4b926797e0dac
 
 `fdroid build --on-server --scan-binary` produced an unsigned ARM64 APK with
 version `0.5.2` / code `195`, API 30 minimum, API 35 target, debugging disabled,
-16 KiB ZIP and native load alignment, and bundled licenses. This verifies the
-preparation snapshot; the first release tag still needs validation before submission.
+16 KiB ZIP and native load alignment, and bundled licenses.
+
+On 2026-12-11, `fdroid build --scan-binary` built `v0.6.3` from its tagged
+commit in the official build image with cached system and Cargo dependencies.
+The unsigned ARM64 APK passed the 16 KiB alignment checks and contains the
+license notices. `fdroid checkupdates --auto` also generated the expected
+version-code `199` build from a test recipe starting at `v0.6.2`.
 
 ## Submission
 
-Publish a release containing the preparation before opening the `fdroiddata`
-merge request. Include Android user feedback such as
-[issue #51](https://github.com/szdytom/markview/issues/51) and refresh GitHub APK
-download counts to support the existing-user exception to the three-month
-development guideline. A download count is not a unique-user count.
+[fdroiddata!61731](https://gitlab.com/fdroid/fdroiddata/-/merge_requests/61731)
+submitted the validated `v0.6.3` recipe on 2026-12-11. The submission cites
+Android feedback from [issue #51](https://github.com/szdytom/markview/issues/51)
+and GitHub APK download counts as evidence of existing users.
 
 After acceptance, watch the first build and publication on F-Droid Monitor.
 Then add the official installation link to the user guide and READMEs. Keep
