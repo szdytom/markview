@@ -246,7 +246,9 @@ fn optimize(
 	limit: usize,
 ) -> Option<Solution> {
 	let p = Prefix::new(units);
-	let mut points = vec![0];
+	// Avoid reserving a full table for long, unbreakable runs.
+	let mut points = Vec::with_capacity((units.len() + 1).min(1024));
+	points.push(0);
 	points.extend(
 		units
 			.iter()
@@ -731,6 +733,18 @@ mod tests {
 		assert_eq!(p.metrics(&units, 1, 6), (2..5, 9.0, 2.0, 1.0, 1));
 		assert_eq!(p.metrics(&units, 1, 8), (2..7, 13.25, 4.5, 2.25, 3));
 		assert_eq!(p.metrics(&units, 4, 4), (4..4, 0.0, 0.0, 0.0, 0));
+	}
+
+	#[test]
+	fn break_points_can_grow_past_the_initial_reservation() {
+		let mut units = words(&[8.0; 1100]);
+		for space in units.iter_mut().skip(1).step_by(2) {
+			space.after = Some(Break::FORCED);
+		}
+		let result = break_lines(&units, 8., 10., false, &Limits::default());
+		assert!(!result.degraded);
+		assert_eq!(result.lines.len(), 1100);
+		assert_eq!(result.lines.last().unwrap().units, 2198..2199);
 	}
 }
 
