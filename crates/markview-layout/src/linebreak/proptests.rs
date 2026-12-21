@@ -13,16 +13,16 @@ fn scanned_metrics(
 	while end > start && units[end - 1].discard {
 		end -= 1;
 	}
-	let mut stretch = prefix.stretch[end] - prefix.stretch[start];
-	let mut shrink = prefix.shrink[end] - prefix.shrink[start];
+	let mut stretch = prefix.totals[end].stretch - prefix.totals[start].stretch;
+	let mut shrink = prefix.totals[end].shrink - prefix.totals[start].shrink;
 	let mut justifiables =
-		prefix.justifiables[end] - prefix.justifiables[start];
+		prefix.totals[end].justifiables - prefix.totals[start].justifiables;
 	if end > start && !units[end - 1].discard {
 		stretch -= units[end - 1].stretch;
 		shrink -= units[end - 1].shrink;
 		justifiables -= units[end - 1].justifiable as usize;
 	}
-	let width = prefix.width[end] - prefix.width[start]
+	let width = prefix.totals[end].width - prefix.totals[start].width
 		+ if start < end {
 			units[start].start_adjust + units[end - 1].end_adjust
 		} else {

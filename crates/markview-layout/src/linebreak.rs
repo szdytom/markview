@@ -72,30 +72,34 @@ const EMPTY: State = State {
 	previous: (0, 0),
 };
 
+#[derive(Clone, Copy, Default)]
+struct Totals {
+	width: f32,
+	stretch: f32,
+	shrink: f32,
+	justifiables: usize,
+}
+
 struct Prefix {
-	width: Vec<f32>,
-	stretch: Vec<f32>,
-	shrink: Vec<f32>,
-	justifiables: Vec<usize>,
+	totals: Vec<Totals>,
 	discard_boundaries: Option<Vec<Range<usize>>>,
 }
 impl Prefix {
 	fn new(units: &[Unit]) -> Self {
-		let mut p = Self {
-			width: vec![0.0],
-			stretch: vec![0.0],
-			shrink: vec![0.0],
-			justifiables: vec![0],
-			discard_boundaries: Self::discard_boundaries(units),
-		};
+		let mut totals = Vec::with_capacity(units.len() + 1);
+		let mut sum = Totals::default();
+		totals.push(sum);
 		for u in units {
-			p.width.push(p.width.last().unwrap() + u.width);
-			p.stretch.push(p.stretch.last().unwrap() + u.stretch);
-			p.shrink.push(p.shrink.last().unwrap() + u.shrink);
-			p.justifiables
-				.push(p.justifiables.last().unwrap() + u.justifiable as usize);
+			sum.width += u.width;
+			sum.stretch += u.stretch;
+			sum.shrink += u.shrink;
+			sum.justifiables += u.justifiable as usize;
+			totals.push(sum);
 		}
-		p
+		Self {
+			totals,
+			discard_boundaries: Self::discard_boundaries(units),
+		}
 	}
 	fn discard_boundaries(units: &[Unit]) -> Option<Vec<Range<usize>>> {
 		// Isolated spaces need only one check at either edge, without an index.
@@ -138,14 +142,14 @@ impl Prefix {
 				end -= 1;
 			}
 		}
-		let mut width = self.width[end] - self.width[start];
+		let (from, to) = (&self.totals[start], &self.totals[end]);
+		let mut width = to.width - from.width;
 		if start < end {
 			width += units[start].start_adjust + units[end - 1].end_adjust;
 		}
-		let mut stretch = self.stretch[end] - self.stretch[start];
-		let mut shrink = self.shrink[end] - self.shrink[start];
-		let mut justifiables =
-			self.justifiables[end] - self.justifiables[start];
+		let mut stretch = to.stretch - from.stretch;
+		let mut shrink = to.shrink - from.shrink;
+		let mut justifiables = to.justifiables - from.justifiables;
 		// Inter-character glue belongs between characters, not after the line.
 		if end > start && !units[end - 1].discard {
 			stretch -= units[end - 1].stretch;
@@ -715,6 +719,18 @@ mod tests {
 		let s = greedy_with_first(&u, 40.0, 40.0, 0);
 		assert_eq!(s.evaluations, 0);
 		assert_eq!(s.lines.last().unwrap().units.end, u.len());
+	}
+
+	#[test]
+	fn a_slice_uses_only_the_glue_between_its_retained_units() {
+		let mut units = words(&[12.5, 2.25, 3.75, 1.25]);
+		units[4].stretch = 0.5;
+		units[4].shrink = 0.25;
+		units[4].justifiable = true;
+		let p = Prefix::new(&units);
+		assert_eq!(p.metrics(&units, 1, 6), (2..5, 9.0, 2.0, 1.0, 1));
+		assert_eq!(p.metrics(&units, 1, 8), (2..7, 13.25, 4.5, 2.25, 3));
+		assert_eq!(p.metrics(&units, 4, 4), (4..4, 0.0, 0.0, 0.0, 0));
 	}
 }
 
