@@ -1,14 +1,21 @@
 use crate::style::Color;
 use std::{ops::Range, sync::OnceLock};
-use syntect::{
-	easy::HighlightLines, highlighting::ThemeSet, parsing::SyntaxSet,
-};
+#[cfg(test)]
+use syntect::highlighting::ThemeSet;
+use syntect::{easy::HighlightLines, parsing::SyntaxSet};
+use two_face::theme::LazyThemeSet;
 
 fn syntax_set() -> &'static SyntaxSet {
 	static SET: OnceLock<SyntaxSet> = OnceLock::new();
 	SET.get_or_init(two_face::syntax::extra_newlines)
 }
 
+fn lazy_theme_set() -> &'static LazyThemeSet {
+	static SET: OnceLock<LazyThemeSet> = OnceLock::new();
+	SET.get_or_init(|| LazyThemeSet::from(two_face::theme::extra()))
+}
+
+#[cfg(test)]
 fn theme_set() -> &'static ThemeSet {
 	static SET: OnceLock<ThemeSet> = OnceLock::new();
 	SET.get_or_init(|| ThemeSet::from(&two_face::theme::extra()))
@@ -16,7 +23,7 @@ fn theme_set() -> &'static ThemeSet {
 
 /// The bundled syntax-highlighting themes a reader may choose by name.
 ///
-/// This is every theme in the embedded [`ThemeSet`], in `two_face`'s order.
+/// Themes are listed in `two_face`'s order.
 /// The special value `"none"` disables syntax colors and is not in this list.
 pub fn codeblock_themes() -> impl Iterator<Item = &'static str> {
 	two_face::theme::EmbeddedLazyThemeSet::theme_names()
@@ -44,9 +51,10 @@ impl Highlighter {
 		let Some(syntax) = syntax else {
 			return Self { inner: None };
 		};
+		let themes = lazy_theme_set();
 		let theme = theme
-			.and_then(|name| theme_set().themes.get(name))
-			.or_else(|| theme_set().themes.get("InspiredGitHub"));
+			.and_then(|name| themes.get(name))
+			.or_else(|| themes.get("InspiredGitHub"));
 		Self {
 			inner: theme.map(|theme| HighlightLines::new(syntax, theme)),
 		}
@@ -111,10 +119,14 @@ impl Highlighter {
 #[cfg(feature = "fuzz")]
 pub fn prewarm_highlight() {
 	let set = syntax_set();
-	let theme = theme_set()
-		.themes
+	let themes = lazy_theme_set();
+	// A campaign may select any theme, so warm every one before input timing.
+	for name in themes.theme_names() {
+		let _ = themes.get(name);
+	}
+	let theme = themes
 		.get("InspiredGitHub")
-		.or_else(|| theme_set().themes.values().next())
+		.or_else(|| themes.theme_names().find_map(|name| themes.get(name)))
 		.expect("the theme set is non-empty");
 	for syntax in set.syntaxes() {
 		let mut lines = HighlightLines::new(syntax, theme);
@@ -140,6 +152,41 @@ mod tests {
 		assert!(themes.contains(&"InspiredGitHub"));
 		for name in themes {
 			assert!(set.themes.contains_key(name), "missing theme {name}");
+		}
+	}
+
+	#[test]
+	fn lazy_themes_match_eager_colors_and_fallbacks() {
+		let eager = &super::theme_set().themes;
+		let lazy = super::lazy_theme_set();
+		assert!(lazy.theme_names().eq(eager.keys().map(String::as_str)));
+		let rust = super::syntax_set().find_syntax_by_token("rust").unwrap();
+		let themes = super::codeblock_themes().map(Some).chain([
+			None,
+			Some(""),
+			Some("inspiredgithub"),
+			Some("unknown"),
+			Some("NONE"),
+		]);
+		for key in themes {
+			assert_eq!(
+				key.and_then(|k| lazy.get(k)),
+				key.and_then(|k| eager.get(k))
+			);
+			let theme = key
+				.and_then(|name| eager.get(name))
+				.unwrap_or(&eager["InspiredGitHub"]);
+			let mut expected = super::Highlighter {
+				inner: Some(super::HighlightLines::new(rust, theme)),
+			};
+			let mut actual = super::Highlighter::new("rust", key);
+			for line in ["fn x() { /* comment", "*/ let a = 1; }"] {
+				assert_eq!(
+					actual.highlight(line, 1024),
+					expected.highlight(line, 1024),
+					"{key:?}"
+				);
+			}
 		}
 	}
 
