@@ -23,7 +23,7 @@ at the same level, without `[brackets]`.
 
 ### Changed
 
-- Large documents respond faster to pointer movement and repeated layout. Long code blocks scroll more smoothly and can use multiple cores to lay out their lines.
+- Large documents respond faster to pointer movement and repeated layout. Long code blocks can use multiple cores for layout and scroll more smoothly, including when search results are highlighted. Markview skips a second layout pass when syntax highlighting adds no colors.
 
 ## 0.8.0 - 2026-12-20
 
