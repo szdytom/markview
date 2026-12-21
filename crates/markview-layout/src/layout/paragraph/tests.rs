@@ -568,3 +568,29 @@ fn repeated_cell_probes_match_fresh_measurements_after_rewrapping() {
 		});
 	}
 }
+
+proptest! {
+	#![proptest_config(ProptestConfig::with_cases(32))]
+	#[test]
+	fn cell_line_height_reuse_respects_actual_breaks(
+		text in "[ abcdef.,!?中文，　é‐‐()]{1,72}",
+		widths in prop::collection::vec(1.0f32..360., 3..10),
+		code in any::<bool>(),
+		greedy in any::<bool>(),
+	) {
+		let opts = LayoutOptions { greedy, ..options() };
+		let mut run = inline(InlineKind::Text(text));
+		run.style.code = code;
+		with_context(&opts, |context| {
+			let mut cache = CellProbes::default();
+			let rich = [run];
+			for w in widths {
+				let [got] = cache.measure(context, (0,0), &rich, [w], 18., &opts);
+				let [want] = context.measure_cell_paragraph(&rich, [w], 18., &opts);
+				prop_assert_eq!(got.height, want.height);
+				prop_assert_eq!(got.overflows, want.overflows);
+			}
+			Ok(())
+		})?;
+	}
+}

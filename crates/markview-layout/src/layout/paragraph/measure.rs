@@ -9,6 +9,7 @@ use crate::{
 use std::{
 	borrow::Cow,
 	collections::{HashMap, VecDeque},
+	ops::Range,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -36,6 +37,15 @@ pub(in crate::layout) struct CellProbes {
 struct CellPart {
 	prepared: Prepared,
 	units: Vec<Unit>,
+	lines: Vec<LineHeight>,
+}
+
+struct LineHeight {
+	units: Range<usize>,
+	hyphen: bool,
+	natural: f32,
+	overhang: f32,
+	height: f32,
 }
 
 impl CellProbes {
@@ -48,11 +58,11 @@ impl CellProbes {
 		size: f32,
 		opts: &LayoutOptions,
 	) -> [ParagraphMetrics; N] {
-		if let Some(part) = self.parts.get(&key) {
+		if let Some(part) = self.parts.get_mut(&key) {
 			return context.measure_part(part, rich, widths, size, opts);
 		}
-		let part = context.cell_part(rich, size, opts);
-		let metrics = context.measure_part(&part, rich, widths, size, opts);
+		let mut part = context.cell_part(rich, size, opts);
+		let metrics = context.measure_part(&mut part, rich, widths, size, opts);
 		// Limit retention across the whole table. Images fit each width separately.
 		if self.parts.len() < 256
 			&& self.units + part.units.len() <= 16_384
@@ -76,8 +86,8 @@ impl BlockContext<'_> {
 		size: f32,
 		opts: &LayoutOptions,
 	) -> [ParagraphMetrics; N] {
-		let part = self.cell_part(rich, size, opts);
-		self.measure_part(&part, rich, widths, size, opts)
+		let mut part = self.cell_part(rich, size, opts);
+		self.measure_part(&mut part, rich, widths, size, opts)
 	}
 
 	fn cell_part(
@@ -99,18 +109,26 @@ impl BlockContext<'_> {
 				opts.typography(),
 			)
 		};
-		CellPart { prepared, units }
+		CellPart {
+			prepared,
+			units,
+			lines: Vec::new(),
+		}
 	}
 
 	fn measure_part<const N: usize>(
 		&mut self,
-		part: &CellPart,
+		part: &mut CellPart,
 		rich: &[Inline],
 		widths: [f32; N],
 		size: f32,
 		opts: &LayoutOptions,
 	) -> [ParagraphMetrics; N] {
-		let CellPart { prepared, units } = part;
+		let CellPart {
+			prepared,
+			units,
+			lines: heights,
+		} = part;
 		if prepared.text.is_empty() {
 			let height =
 				if rich.iter().all(|i| matches!(i.kind, InlineKind::Anchor(_)))
@@ -157,6 +175,16 @@ impl BlockContext<'_> {
 					metrics.height += size * self.shaper.appearance.line_height;
 					continue;
 				}
+				// A text line that fits without compression cannot move the
+				// break, overflow, or change its height. Always break anew.
+				if let Some(hit) = heights.iter().find(|h| {
+					h.units == line.units
+						&& h.hyphen == line.hyphen
+						&& h.natural <= width + h.overhang
+				}) {
+					metrics.height += hit.height;
+					continue;
+				}
 				let shaped = paragraph.reshape_to_fit(
 					self,
 					&fitted_units,
@@ -174,6 +202,19 @@ impl BlockContext<'_> {
 					line.last,
 					CellAlign::Left,
 				);
+				if heights.len() < 32
+					&& prepared.images.is_empty()
+					&& !line.units.is_empty()
+					&& shaped.natural <= geometry.target
+				{
+					heights.push(LineHeight {
+						units: line.units,
+						hyphen: line.hyphen,
+						natural: shaped.natural,
+						overhang: shaped.overhang,
+						height: geometry.rect.h,
+					});
+				}
 				metrics.height += geometry.rect.h;
 				if geometry.overflows() {
 					metrics.height += opts.stylesheet.scrollbar_gutter();
