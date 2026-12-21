@@ -23,6 +23,7 @@ at the same level, without `[brackets]`.
 
 ### Changed
 
+- Open files faster in an existing window. Markview can show the first screen of a new document while it finishes laying out the rest.
 - Large documents respond faster to pointer movement and repeated layout. Long code blocks can use multiple cores for layout and scroll more smoothly, including when search results are highlighted. Markview skips a second layout pass when syntax highlighting adds no colors.
 
 ## 0.8.0 - 2026-12-20
