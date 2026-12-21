@@ -1274,3 +1274,64 @@ fn new_page_keeps_the_search_focus_captured_before_dispatch() {
 	assert!(h.app.readers.session.search.open);
 	assert_eq!(h.app.focused_input(), Some(TextField::Search));
 }
+#[test]
+fn end_follow_is_cancelled_by_search_navigation() {
+	use markview_layout::image::ImageInfo;
+	use winit::keyboard::{Key, NamedKey};
+	let source = format!("needle\n\n{}", "Paragraph.\n\n".repeat(120));
+	let mut h = Harness::new(&source);
+	h.app
+		.readers
+		.session
+		.display
+		.snapshot
+		.images
+		.entries
+		.insert(
+			"picture.png".into(),
+			ImageInfo {
+				loading: true,
+				version: 1,
+				..Default::default()
+			},
+		);
+	assert!(h.app.key_pressed(&Key::Named(NamedKey::End)));
+	assert_eq!(h.app.readers.session.display.follow_end_revision, Some(1));
+	h.query("needle");
+	h.app.navigate_search(false);
+	assert!(h.app.readers.session.display.follow_end_revision.is_none());
+	let mut layout = h.app.readers.session.display.snapshot.clone();
+	layout.height += 900.;
+	if let Some(last) = layout.blocks.last_mut() {
+		last.y += 900.;
+	}
+	layout.images.entries.insert(
+		"picture.png".into(),
+		ImageInfo {
+			version: 2,
+			size: Some((512, 512)),
+			..Default::default()
+		},
+	);
+	let viewport = h.app.viewport();
+	let max = layout.scroll_limit(viewport);
+	let document = h.app.readers.session.document.clone().unwrap();
+	h.app.readers.session.accept(
+		crate::worker::ReaderSnapshot {
+			blocked_images: Default::default(),
+			document,
+			layout,
+			content_version: 1,
+			complete: true,
+			parse_complete: true,
+			remote_deferred: 0,
+		},
+		viewport,
+		None,
+	);
+	h.app
+		.readers
+		.session
+		.advance_scroll(Instant::now() + Duration::from_secs(10), viewport);
+	assert!(h.app.readers.session.scrolling.offset < max - 1.);
+}

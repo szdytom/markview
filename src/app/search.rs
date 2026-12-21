@@ -597,6 +597,7 @@ impl<P: SendEvent> App<P> {
 		session.saved_reading = None;
 		// A pending follow-to-end would override the jump on the final layout.
 		session.follow_update = false;
+		session.display.follow_end_revision = None;
 		session.scrolling.target = None;
 		if session.accepted_revision != session.content_version {
 			return;

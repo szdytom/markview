@@ -280,6 +280,7 @@ impl Tabs {
 		}
 	}
 	fn stash_active(&mut self, now: Instant) {
+		self.session.display.follow_end_revision = None;
 		self.entries[self.active].preview =
 			super::preview::Page::capture(&self.session);
 		if self.session.display.cached_slice.is_some() {

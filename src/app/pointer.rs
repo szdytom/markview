@@ -889,13 +889,17 @@ impl<P: super::SendEvent> App<P> {
 				.session
 				.animate_scroll_to(destination, Instant::now());
 			self.after_scroll();
-			return;
-		}
-		self.scroll_by(if to_end {
-			f32::INFINITY
 		} else {
-			f32::NEG_INFINITY
-		});
+			self.scroll_by(if to_end {
+				f32::INFINITY
+			} else {
+				f32::NEG_INFINITY
+			});
+		}
+		let session = &mut self.readers.session;
+		session.display.follow_end_revision = (to_end
+			&& (session.layout_pending || session.display.images_pending()))
+		.then_some(session.content_version);
 	}
 	/// Steps a running scroll animation and asks for the next frame.
 	pub(super) fn advance_scroll(&mut self, now: Instant) -> bool {

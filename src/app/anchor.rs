@@ -76,6 +76,7 @@ impl<P: super::SendEvent> App<P> {
 			self.readers.session.pending_anchor = None;
 			self.readers.session.scrolling.target = None;
 			self.readers.session.follow_update = false;
+			self.readers.session.display.follow_end_revision = None;
 			let to = scroll.clamp(
 				0.0,
 				self.readers

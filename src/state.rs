@@ -672,6 +672,7 @@ impl ReaderSession {
 		self.pending_anchor = None;
 		self.pending_preview_action = None;
 		self.follow_update = false;
+		self.display.follow_end_revision = None;
 	}
 	fn leave_reading_position(&mut self, dy: f32) {
 		if dy != 0.0 {
@@ -716,6 +717,7 @@ impl ReaderSession {
 		self.scrolling.advance(now)
 	}
 	pub(crate) fn cancel_scroll_animation(&mut self) {
+		self.display.follow_end_revision = None;
 		self.scrolling.cancel();
 	}
 	pub(crate) fn scroll_animating(&self) -> bool {
@@ -769,7 +771,7 @@ impl ReaderSession {
 		self.pending_anchor = None;
 		self.pending_preview_action = None;
 		self.jump_origin = None;
-		self.scrolling.cancel();
+		self.cancel_scroll_animation();
 	}
 
 	pub(crate) fn present_disclosures(&mut self, viewport: f32) {
@@ -836,6 +838,7 @@ impl ReaderSession {
 		viewport: f32,
 	) -> Option<Result<(), document::AnchorId>> {
 		let anchor = self.pending_anchor.as_ref()?.target.clone();
+		self.display.follow_end_revision = None;
 		if !self.pending_anchor_is_current() {
 			self.pending_anchor = None;
 			return Some(Err(anchor));
@@ -870,6 +873,7 @@ impl ReaderSession {
 		// with the update, computed off the event loop.
 		let changed = reader.document.document().content_key().get()
 			!= self.accepted_content_id;
+		let follow_end = self.display.update_end_request(&reader);
 		self.display.viewport = viewport;
 		if let Some(counts) = counts {
 			self.counts = counts;
@@ -882,7 +886,7 @@ impl ReaderSession {
 		let cached = self.display.take_cached_slice();
 		reader.layout.set_disclosures(&self.details_open, false);
 		let extending = self.extends_prefix(&reader);
-		self.scrolling.offset = if extending {
+		self.scrolling.offset = if extending || follow_end {
 			self.scrolling.offset
 		} else if self.display.snapshot.blocks.is_empty() || cached.is_some() {
 			// A released tab has no old layout to anchor against, but its
@@ -933,6 +937,16 @@ impl ReaderSession {
 		self.accepted_revision = reader.content_version;
 		self.follow_update = false;
 		self.restore_reading(viewport);
+		if follow_end {
+			let end = self.display.snapshot.scroll_limit(viewport);
+			if self.scrolling.target != Some(end) {
+				self.scrolling.animate_to(end, Instant::now());
+			}
+			self.display.follow_end_revision = self
+				.display
+				.images_pending()
+				.then_some(self.accepted_revision);
+		}
 		if changed {
 			self.display.horizontal.clear();
 		} else {

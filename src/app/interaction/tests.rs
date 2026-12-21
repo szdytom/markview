@@ -4144,3 +4144,197 @@ fn page_keys_do_not_scroll_behind_a_panel_or_quick_open() {
 	}
 	app.close_quick_open();
 }
+
+#[test]
+fn end_follow_requires_explicit_end_and_pending_images() {
+	use winit::keyboard::{Key, NamedKey};
+	let (mut app, _) = reader("Short document.", 760.0);
+	app.readers.session.scrolling.offset = 0.0;
+	assert!(app.key_pressed(&Key::Named(NamedKey::End)));
+	assert!(app.readers.session.display.follow_end_revision.is_none());
+	assert!(!app.readers.session.scroll_animating());
+}
+
+#[test]
+fn end_follow_key_chases_growing_image_geometry() {
+	use markview_layout::image::ImageInfo;
+	use winit::keyboard::{Key, NamedKey};
+	let (mut app, document) = reader(&"Body line.\n\n".repeat(120), 760.0);
+	app.readers.session.display.snapshot.images.entries.insert(
+		"picture.png".into(),
+		ImageInfo {
+			loading: true,
+			version: 1,
+			..Default::default()
+		},
+	);
+	assert!(app.key_pressed(&Key::Named(NamedKey::End)));
+	assert_eq!(app.readers.session.display.follow_end_revision, Some(1));
+	let viewport = app.viewport();
+	let old_max = app.readers.session.display.snapshot.scroll_limit(viewport);
+	app.readers
+		.session
+		.advance_scroll(Instant::now() + Duration::from_secs(1), viewport);
+	assert!((app.readers.session.scrolling.offset - old_max).abs() < 0.01);
+	let mut layout = app.readers.session.display.snapshot.clone();
+	layout.height += 800.;
+	if let Some(last) = layout.blocks.last_mut() {
+		last.y += 800.;
+	}
+	layout.images.entries.insert(
+		"picture.png".into(),
+		ImageInfo {
+			version: 2,
+			size: Some((512, 512)),
+			..Default::default()
+		},
+	);
+	let new_max = layout.scroll_limit(viewport);
+	assert!(new_max > old_max + 1.);
+	app.readers.session.accept(
+		ReaderSnapshot {
+			blocked_images: Default::default(),
+			document,
+			layout,
+			content_version: 1,
+			complete: true,
+			parse_complete: true,
+			remote_deferred: 0,
+		},
+		viewport,
+		None,
+	);
+	assert!(app.readers.session.display.follow_end_revision.is_none());
+	assert!(app.readers.session.scroll_animating());
+	app.readers
+		.session
+		.advance_scroll(Instant::now() + Duration::from_secs(10), viewport);
+	assert!((app.readers.session.scrolling.offset - new_max).abs() < 0.01);
+}
+
+#[test]
+fn end_follow_is_cleared_by_superseding_input_and_hidden_tabs() {
+	use markview_layout::image::ImageInfo;
+	use winit::keyboard::{Key, NamedKey};
+	let (mut app, _) = reader(&"Body line.\n\n".repeat(120), 760.0);
+	let pending = |app: &mut App<StubProxy>| {
+		app.readers.session.display.snapshot.images.entries.insert(
+			"picture.png".into(),
+			ImageInfo {
+				loading: true,
+				version: 1,
+				..Default::default()
+			},
+		);
+	};
+	pending(&mut app);
+	assert!(app.key_pressed(&Key::Named(NamedKey::End)));
+	assert_eq!(app.readers.session.display.follow_end_revision, Some(1));
+	app.scroll_by(-40.0);
+	assert!(app.readers.session.display.follow_end_revision.is_none());
+	pending(&mut app);
+	assert!(app.key_pressed(&Key::Named(NamedKey::End)));
+	assert_eq!(app.readers.session.display.follow_end_revision, Some(1));
+	let hidden = PathBuf::from("/tmp/markview-end-follow-hidden.md");
+	app.readers.open(hidden, Instant::now());
+	assert!(app.readers.session.display.follow_end_revision.is_none());
+	assert!(
+		app.readers
+			.session_at(0)
+			.unwrap()
+			.display
+			.follow_end_revision
+			.is_none()
+	);
+}
+
+#[test]
+fn end_follow_survives_stale_and_partial_reload_snapshots() {
+	use markview_layout::image::ImageInfo;
+	use winit::keyboard::{Key, NamedKey};
+	let (mut app, document) = reader(&"Body line.\n\n".repeat(120), 760.0);
+	let viewport = app.viewport();
+	let stale_layout = app.readers.session.display.snapshot.clone();
+	let (new_page, updated) = reader(&"More lines.\n\n".repeat(180), 760.0);
+	app.readers.session.content_version = 2;
+	app.readers.session.layout_pending = true;
+	assert!(app.key_pressed(&Key::Named(NamedKey::End)));
+	assert_eq!(app.readers.session.display.follow_end_revision, Some(2));
+	let snapshot =
+		|layout: LayoutSnapshot, content_version: u64, complete: bool| {
+			ReaderSnapshot {
+				blocked_images: Default::default(),
+				document: if content_version == 1 {
+					document.clone()
+				} else {
+					updated.clone()
+				},
+				layout,
+				content_version,
+				complete,
+				parse_complete: true,
+				remote_deferred: 0,
+			}
+		};
+	app.readers
+		.session
+		.accept(snapshot(stale_layout, 1, true), viewport, None);
+	assert_eq!(app.readers.session.display.follow_end_revision, Some(2));
+	// `Event::Parsed` can arrive before the first layout of revision 2.
+	app.readers.session.parse_complete = true;
+	let mut pending_layout = new_page.readers.session.display.snapshot.clone();
+	pending_layout.images.entries.insert(
+		"picture.png".into(),
+		ImageInfo {
+			loading: true,
+			version: 1,
+			..Default::default()
+		},
+	);
+	app.readers.session.accept(
+		snapshot(pending_layout.clone(), 2, false),
+		viewport,
+		None,
+	);
+	assert_eq!(app.readers.session.display.follow_end_revision, Some(2));
+	app.readers.session.accept(
+		snapshot(pending_layout.clone(), 2, true),
+		viewport,
+		None,
+	);
+	assert_eq!(app.readers.session.display.follow_end_revision, Some(2));
+	let pending_limit =
+		app.readers.session.display.snapshot.scroll_limit(viewport);
+	let scroll = &app.readers.session.scrolling;
+	assert!(
+		(scroll.target.unwrap_or(scroll.offset) - pending_limit).abs() < 0.01
+	);
+	let mut resolved_layout = pending_layout;
+	resolved_layout.height += 600.;
+	if let Some(last) = resolved_layout.blocks.last_mut() {
+		last.y += 600.;
+	}
+	resolved_layout.images.entries.insert(
+		"picture.png".into(),
+		ImageInfo {
+			version: 2,
+			size: Some((512, 512)),
+			..Default::default()
+		},
+	);
+	let final_limit = resolved_layout.scroll_limit(viewport);
+	assert!(final_limit > pending_limit + 1.);
+	app.readers.session.accept(
+		snapshot(resolved_layout, 2, true),
+		viewport,
+		None,
+	);
+	assert!(app.readers.session.display.follow_end_revision.is_none());
+	assert!(app.readers.session.scroll_animating());
+	assert_eq!(app.readers.session.scrolling.target, Some(final_limit));
+	app.readers
+		.session
+		.advance_scroll(Instant::now() + Duration::from_secs(10), viewport);
+	assert!(!app.readers.session.scroll_animating());
+	assert!((app.readers.session.scrolling.offset - final_limit).abs() < 0.01);
+}

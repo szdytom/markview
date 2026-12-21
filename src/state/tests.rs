@@ -1917,3 +1917,134 @@ fn check_equation_jump(extra: &str) {
 		.set_disclosures(&session.details_open, false);
 	assert_eq!(session.resolve_anchor(300.), Some(Ok(())));
 }
+
+#[test]
+fn end_follow_tracks_pending_image_geometry_with_easing() {
+	use crate::{layout::LayoutEngine, worker::ReaderSnapshot};
+	use markview_layout::image::{
+		ImageInfo, ImageSnapshot, ImageSource, ResourceRef,
+	};
+	let source = format!(
+		"# Gallery\n\n![Shot](shot.png)\n\n{}",
+		"Caption paragraph.\n\n".repeat(40)
+	);
+	let document = crate::loaded::LoadedDocument::markdown(Arc::new(
+		markview_commonmark::parse(source.as_str()),
+	));
+	let options = LayoutOptions {
+		width: 420.,
+		..crate::test_support::options()
+	};
+	let layout = |images: &ImageSnapshot| ReaderSnapshot {
+		blocked_images: Default::default(),
+		document: document.clone(),
+		layout: LayoutEngine::new()
+			.layout_with_images(&document, &options, images),
+		content_version: 1,
+		complete: true,
+		parse_complete: true,
+		remote_deferred: 0,
+	};
+	let mut pending = ImageSnapshot::default();
+	pending.keys.insert(
+		ImageSource::Resource(ResourceRef::document("shot.png")),
+		"shot".into(),
+	);
+	pending.entries.insert(
+		"shot".into(),
+		ImageInfo {
+			loading: true,
+			version: 1,
+			..Default::default()
+		},
+	);
+	let mut resolved = pending.clone();
+	resolved.entries.insert(
+		"shot".into(),
+		ImageInfo {
+			version: 2,
+			size: Some((512, 512)),
+			..Default::default()
+		},
+	);
+	let viewport = 200.;
+	let mut session = ReaderSession::default();
+	session.accept(layout(&pending), viewport, None);
+	assert!(session.display.images_pending());
+	let old_limit = session.display.snapshot.scroll_limit(viewport);
+	let now = Instant::now();
+	session.animate_scroll_to(old_limit, now);
+	session.display.follow_end_revision = Some(1);
+	session.advance_scroll(now + Duration::from_millis(30), viewport);
+	let displayed = session.scrolling.offset;
+	assert!(displayed > 0. && displayed < old_limit);
+	let update = layout(&resolved);
+	let new_limit = update.layout.scroll_limit(viewport);
+	assert!(new_limit > old_limit + 1.);
+	session.accept(update, viewport, None);
+	assert!(session.display.follow_end_revision.is_none());
+	assert!(session.scroll_animating());
+	assert_eq!(session.scrolling.target, Some(new_limit));
+	assert!(session.scrolling.offset < new_limit - 1.);
+	session.advance_scroll(Instant::now() + Duration::from_secs(10), viewport);
+	assert!(!session.scroll_animating());
+	assert_eq!(session.scrolling.target, None);
+	assert!((session.scrolling.offset - new_limit).abs() < 0.01);
+}
+
+#[test]
+fn end_follow_clears_for_cancellation_anchors_and_new_revisions() {
+	use crate::{layout::LayoutEngine, worker::ReaderSnapshot};
+	use markview_layout::image::ImageInfo;
+	let document = crate::loaded::LoadedDocument::markdown(Arc::new(
+		markview_commonmark::parse("# Intro\n\nBody.\n\n# Details\n\nMore."),
+	));
+	let mut layout =
+		LayoutEngine::new().layout(&document, &crate::test_support::options());
+	let reader =
+		|layout: crate::layout::LayoutSnapshot, revision| ReaderSnapshot {
+			blocked_images: Default::default(),
+			document: document.clone(),
+			layout,
+			content_version: revision,
+			complete: true,
+			parse_complete: true,
+			remote_deferred: 0,
+		};
+	layout.images.entries.insert(
+		"shot".into(),
+		ImageInfo {
+			loading: true,
+			version: 1,
+			..Default::default()
+		},
+	);
+	let mut failed = layout.clone();
+	failed.images.entries.insert(
+		"shot".into(),
+		ImageInfo {
+			version: 2,
+			error: Some("Image unavailable".into()),
+			..Default::default()
+		},
+	);
+	let mut session = ReaderSession::default();
+	session.accept(reader(layout.clone(), 1), 200., None);
+	assert!(session.display.images_pending());
+	session.display.follow_end_revision = Some(1);
+	session.cancel_scroll_animation();
+	assert!(session.display.follow_end_revision.is_none());
+	session.display.follow_end_revision = Some(1);
+	session.pending_anchor = Some(PendingAnchor {
+		target: "details".into(),
+		revision: None,
+	});
+	assert_eq!(session.resolve_anchor(200.), Some(Ok(())));
+	assert!(session.display.follow_end_revision.is_none());
+	session.display.follow_end_revision = Some(1);
+	session.accept(reader(layout, 2), 200., None);
+	assert!(session.display.follow_end_revision.is_none());
+	// A failed source no longer waits for dimensions.
+	session.accept(reader(failed, 3), 200., None);
+	assert!(!session.display.images_pending());
+}

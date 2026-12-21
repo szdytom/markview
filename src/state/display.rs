@@ -25,6 +25,9 @@ pub(crate) fn clamp_horizontal_offsets(
 
 #[derive(Default, Clone)]
 pub(crate) struct DisplayState {
+	/// The content revision an explicit `End` is still following to its final
+	/// geometry.
+	pub(crate) follow_end_revision: Option<u64>,
 	pub(crate) snapshot: LayoutSnapshot,
 	pub(crate) horizontal: HashMap<(usize, usize), f32>,
 	pub(crate) viewport: f32,
@@ -32,6 +35,29 @@ pub(crate) struct DisplayState {
 }
 
 impl DisplayState {
+	pub(crate) fn images_pending(&self) -> bool {
+		self.snapshot
+			.images
+			.entries
+			.values()
+			.any(|info| info.size.is_none() && info.error.is_none())
+	}
+
+	pub(super) fn update_end_request(
+		&mut self,
+		reader: &ReaderSnapshot,
+	) -> bool {
+		// The new parse may precede its layout. Only a newer revision
+		// supersedes an explicit `End` during a reload.
+		if let Some(revision) = self.follow_end_revision
+			&& reader.content_version > revision
+		{
+			self.follow_end_revision = None;
+		}
+		reader.complete
+			&& self.follow_end_revision == Some(reader.content_version)
+	}
+
 	pub(crate) fn can_display(
 		&self,
 		reader: &ReaderSnapshot,
@@ -154,6 +180,7 @@ impl DisplayState {
 
 	/// Releases geometry while keeping the viewport and overflow positions.
 	pub(crate) fn release(&mut self) {
+		self.follow_end_revision = None;
 		self.cached_slice = None;
 		self.snapshot = LayoutSnapshot::default();
 	}
