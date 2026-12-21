@@ -2349,7 +2349,7 @@ checksum = "a611d15b50743feb4c76b7d03edcb0e64f399c26961e4efe6975bc398be6aa3d"
 [[package]]
 name = "ratex-font"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=c3c86e2fdb921e76648486d0cd9dcac9e8911ba8#c3c86e2fdb921e76648486d0cd9dcac9e8911ba8"
+source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
 dependencies = [
  "phf 0.13.1",
  "ratex-types",
@@ -2358,12 +2358,12 @@ dependencies = [
 [[package]]
 name = "ratex-katex-fonts"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=c3c86e2fdb921e76648486d0cd9dcac9e8911ba8#c3c86e2fdb921e76648486d0cd9dcac9e8911ba8"
+source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
 
 [[package]]
 name = "ratex-layout"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=c3c86e2fdb921e76648486d0cd9dcac9e8911ba8#c3c86e2fdb921e76648486d0cd9dcac9e8911ba8"
+source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
 dependencies = [
  "ratex-font",
  "ratex-parser",
@@ -2374,7 +2374,7 @@ dependencies = [
 [[package]]
 name = "ratex-lexer"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=c3c86e2fdb921e76648486d0cd9dcac9e8911ba8#c3c86e2fdb921e76648486d0cd9dcac9e8911ba8"
+source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
 dependencies = [
  "ratex-types",
  "serde",
@@ -2384,7 +2384,7 @@ dependencies = [
 [[package]]
 name = "ratex-parser"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=c3c86e2fdb921e76648486d0cd9dcac9e8911ba8#c3c86e2fdb921e76648486d0cd9dcac9e8911ba8"
+source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
 dependencies = [
  "fancy-regex 0.20.2",
  "ratex-font",
@@ -2401,7 +2401,7 @@ dependencies = [
 [[package]]
 name = "ratex-types"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=c3c86e2fdb921e76648486d0cd9dcac9e8911ba8#c3c86e2fdb921e76648486d0cd9dcac9e8911ba8"
+source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
 dependencies = [
  "serde",
 ]
