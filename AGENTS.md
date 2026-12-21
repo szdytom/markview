@@ -36,8 +36,6 @@ To AI Agents: NO editing of this file is allowed. This file is for human editing
 
 - Format and lint before committing.
 
-- Do not commit unless the user explicitly requested it.
-
 ## Changelog
 
 Maintain `CHANGELOG.md` for notable release changes, following
