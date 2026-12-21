@@ -1,4 +1,5 @@
 //! Raster and vector decoding with pixel limits.
+mod downscale;
 #[cfg(test)]
 mod proptests;
 
@@ -325,12 +326,16 @@ fn decode_bitmap(
 			// `imageops` filters premultiplied channels. Convert to straight
 			// alpha again before the pixels enter the renderer.
 			let rgba = premultiplied_rgba(bitmap);
-			let mut resized = image::imageops::resize(
-				&rgba,
-				width,
-				height,
-				image::imageops::FilterType::Triangle,
-			);
+			let mut resized =
+				downscale::triangle_downscale_rgba8(&rgba, width, height)
+					.unwrap_or_else(|| {
+						image::imageops::resize(
+							&rgba,
+							width,
+							height,
+							image::imageops::FilterType::Triangle,
+						)
+					});
 			unpremultiply(&mut resized);
 			bitmap = image::DynamicImage::ImageRgba8(resized);
 		}
