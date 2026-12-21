@@ -354,14 +354,14 @@ fn forward(
 		.map(std::path::absolute)
 		.transpose()?
 		.map(PathBuf::into_os_string);
-	serde_json::to_writer(
-		&mut stream,
-		&Request {
-			token: endpoint.token.clone(),
-			path,
-			activation_token,
-		},
-	)?;
+	// An OS path serializes as a sequence of bytes or wide characters.
+	// Buffer the request so its elements do not each trigger a socket write.
+	let bytes = serde_json::to_vec(&Request {
+		token: endpoint.token.clone(),
+		path,
+		activation_token,
+	})?;
+	stream.write_all(&bytes)?;
 	stream.shutdown(Shutdown::Write)?;
 	let mut ack = [0];
 	stream
@@ -836,5 +836,19 @@ mod tests {
 			start(&lock, true, None, false).unwrap(),
 			Start::Primary(_)
 		));
+	}
+
+	#[test]
+	fn forwarding_preserves_native_paths_across_serialized_buffers() {
+		let dir = crate::test_support::TestDir::new();
+		let lock = dir.path().join("instance.lock");
+		let (listener, rx) = window(&lock, dir.path());
+		let mut path = dir.path().to_owned();
+		for _ in 0..40 {
+			path.push("书架 – articles");
+		}
+		path.push(markview_platform::test_support::non_unicode_name());
+		forward(&listener.endpoint, Some(&path), None).unwrap();
+		assert_eq!(rx.recv_timeout(TIMEOUT).unwrap().unwrap(), path);
 	}
 }
