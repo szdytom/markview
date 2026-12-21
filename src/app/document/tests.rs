@@ -3597,3 +3597,20 @@ fn backlinks_footer_opens_drawer_and_live_saves_update_the_active_note() {
 				&& button.label == "0 backlinks")
 	);
 }
+
+#[test]
+fn cached_tab_activation_restores_the_window_title_without_a_reflow() {
+	let mut h = Harness::new();
+	for name in ["a.md", "b.md"] {
+		fs::write(h.dir.path().join(name), name).unwrap();
+		h.open(name, 0);
+	}
+	assert_eq!(h.app.window_title(), "b.md — Markview");
+	h.app.select_tab(0);
+	assert!(!h.app.readers.session.layout_pending);
+	assert_eq!(h.app.window_title(), "a.md — Markview");
+	h.app.close_tab(0);
+	assert_eq!(h.app.window_title(), "b.md — Markview");
+	h.app.new_page();
+	assert_eq!(h.app.window_title(), "Markview");
+}

@@ -447,11 +447,7 @@ impl<P: super::SendEvent> App<P> {
 						self.apply_anchor();
 						self.search_tick();
 						self.apply_search_navigation();
-						if let Some(w) = &self.window {
-							let label =
-								self.readers.label(self.readers.active());
-							w.set_title(&format!("{label} — Markview"));
-						}
+						self.refresh_window_title();
 						if complete {
 							debug!(
 								"full layout complete: {:.2} ms; {} blocks",

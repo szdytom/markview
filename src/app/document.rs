@@ -222,7 +222,23 @@ impl<P: super::SendEvent> App<P> {
 		self.request(false);
 		self.export.schedule_watch_export(path);
 	}
+	fn window_title(&self) -> String {
+		if self.readers.session.path.is_none() {
+			return "Markview".to_owned();
+		}
+		let label = self.readers.label(self.readers.active());
+		format!("{label} — Markview")
+	}
+
+	pub(super) fn refresh_window_title(&self) {
+		if let Some(window) = &self.window {
+			window.set_title(&self.window_title());
+		}
+	}
+
 	fn resume_document(&mut self) {
+		// A cached page may resume without another layout notification.
+		self.refresh_window_title();
 		if self.readers.session.display.cached_slice.is_some()
 			&& self.readers.session.requested_options.as_ref()
 				!= Some(&self.options())
@@ -447,9 +463,7 @@ impl<P: super::SendEvent> App<P> {
 		self.interaction.overlays.outline.set_open(false);
 		self.show_panel(crate::state::PanelPage::Closed);
 		self.status.clear();
-		if let Some(window) = &self.window {
-			window.set_title("Markview");
-		}
+		self.refresh_window_title();
 		self.refresh_hover();
 		self.redraw();
 	}
@@ -589,9 +603,7 @@ impl<P: super::SendEvent> App<P> {
 			self.worker.release();
 			self.search_worker.release();
 			self.show_panel(crate::state::PanelPage::Closed);
-			if let Some(window) = &self.window {
-				window.set_title("Markview");
-			}
+			self.refresh_window_title();
 		} else {
 			self.worker.cancel();
 		}
