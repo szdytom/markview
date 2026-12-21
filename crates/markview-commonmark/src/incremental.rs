@@ -153,10 +153,8 @@ pub fn parse_prefix_with(
 	bytes: usize,
 	dialect: Dialect,
 ) -> Option<MarkdownParse> {
-	if needs_full_parse(source, dialect) {
-		return None;
-	}
-	if bytes == 0 || bytes >= source.len() {
+	if bytes == 0 || bytes >= source.len() || needs_full_parse(source, dialect)
+	{
 		return None;
 	}
 	let mut at = bytes;
