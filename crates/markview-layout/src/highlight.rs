@@ -34,17 +34,26 @@ impl Highlighter {
 			return Self { inner: None };
 		}
 		let language = language.split(',').next().unwrap_or(language).trim();
+		// The embedded set has no syntax for an unlabelled fence.
+		if language.is_empty() {
+			return Self { inner: None };
+		}
 		let syntax = syntax_set()
 			.find_syntax_by_token(language)
 			.or_else(|| syntax_set().find_syntax_by_name(language));
+		let Some(syntax) = syntax else {
+			return Self { inner: None };
+		};
 		let theme = theme
 			.and_then(|name| theme_set().themes.get(name))
 			.or_else(|| theme_set().themes.get("InspiredGitHub"));
 		Self {
-			inner: syntax
-				.zip(theme)
-				.map(|(syntax, theme)| HighlightLines::new(syntax, theme)),
+			inner: theme.map(|theme| HighlightLines::new(syntax, theme)),
 		}
+	}
+
+	pub(crate) fn colors_enabled(&self) -> bool {
+		self.inner.is_some()
 	}
 
 	pub(crate) fn highlight(
@@ -147,6 +156,20 @@ mod tests {
 				.highlight(line, 1024)
 				.iter()
 				.any(|(_, color)| color.is_some())
+		);
+	}
+
+	#[test]
+	fn only_known_syntax_tokens_with_a_theme_need_color_work() {
+		use super::{Highlighter, syntax_set};
+		assert!(syntax_set().find_syntax_by_token("").is_none());
+		assert!(syntax_set().find_syntax_by_name("").is_none());
+		for language in ["", " ", ",ignore", "absent-mv-language"] {
+			assert!(!Highlighter::new(language, None).colors_enabled());
+		}
+		assert!(!Highlighter::new("rust", Some("none")).colors_enabled());
+		assert!(
+			Highlighter::new("rust,ignore", Some("missing")).colors_enabled()
 		);
 	}
 }

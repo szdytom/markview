@@ -138,6 +138,10 @@ impl Highlights {
 								&language,
 								theme.as_deref(),
 							);
+						// No line can receive a color without a syntax and a theme.
+						if !highlighter.colors_enabled() {
+							return None;
+						}
 						let mut colored = Vec::new();
 						for line in super::code::code_lines(&text) {
 							if cancel.load(Ordering::Relaxed) {
