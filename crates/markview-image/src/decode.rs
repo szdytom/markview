@@ -293,7 +293,7 @@ fn decode_bitmap(
 		if (width, height) != intrinsic {
 			// `imageops` filters premultiplied channels. Convert to straight
 			// alpha again before the pixels enter the renderer.
-			let mut rgba = bitmap.to_rgba8();
+			let mut rgba = bitmap.into_rgba8();
 			for p in rgba.as_mut().as_chunks_mut::<4>().0 {
 				let a = u32::from(p[3]);
 				for c in &mut p[..3] {
@@ -531,5 +531,115 @@ mod tests {
 		);
 		database.set_monospace_family("Noto Sans Mono");
 		assert!(super::resolve_svg_family(&database, "monospace").is_some());
+	}
+
+	fn reference_downscale(bytes: &[u8], width: u32, height: u32) -> Vec<u8> {
+		let bitmap = image::load_from_memory(bytes).unwrap();
+		let mut rgba = bitmap.to_rgba8();
+		for p in rgba.as_mut().as_chunks_mut::<4>().0 {
+			let a = u32::from(p[3]);
+			for c in &mut p[..3] {
+				*c = (u32::from(*c) * a / 255) as u8;
+			}
+		}
+		let mut resized = image::imageops::resize(
+			&rgba,
+			width,
+			height,
+			image::imageops::FilterType::Triangle,
+		);
+		for p in resized.as_mut().as_chunks_mut::<4>().0 {
+			let a = u32::from(p[3]);
+			for c in &mut p[..3] {
+				*c = ((u32::from(*c) * 255 + a / 2).checked_div(a).unwrap_or(0))
+					.min(255) as u8;
+			}
+		}
+		resized.into_raw()
+	}
+
+	fn encode_png(image: image::DynamicImage) -> Vec<u8> {
+		let mut bytes = std::io::Cursor::new(Vec::new());
+		image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+		bytes.into_inner()
+	}
+
+	#[test]
+	fn bitmap_downscale_matches_reference_for_8_and_16_bit_alpha() {
+		let alphas8 = [0u8, 1, 127, 128, 254, 255];
+		let alphas16 = [0u16, 1, 0x7fff, 0x8000, 0xfffe, 0xffff];
+		let mut cases = Vec::new();
+		for (w, h, tw, th) in [(7u32, 5u32, 4u32, 3u32), (6, 4, 3, 2)] {
+			let alpha8 = |x: u32, y: u32| {
+				alphas8[((x + y * w) as usize) % alphas8.len()]
+			};
+			let alpha16 = |x: u32, y: u32| {
+				alphas16[((x + y * w) as usize) % alphas16.len()]
+			};
+			let rgb8 = |x: u32, y: u32| {
+				[
+					(x * 37 + y * 11) as u8,
+					(x * 13 + y * 53) as u8,
+					(x * 71 + y * 29) as u8,
+				]
+			};
+			let rgb16 = |x: u32, y: u32| {
+				[
+					(x * 17389 + y * 3571) as u16,
+					(x * 4099 + y * 23457) as u16,
+					(x * 29989 + y * 7919) as u16,
+				]
+			};
+			let transparent8 = image::DynamicImage::ImageRgba8(
+				image::RgbaImage::from_fn(w, h, |x, y| {
+					let [r, g, b] = rgb8(x, y);
+					image::Rgba([r, g, b, alpha8(x, y)])
+				}),
+			);
+			let opaque8 = image::DynamicImage::ImageRgba8(
+				image::RgbaImage::from_fn(w, h, |x, y| {
+					let [r, g, b] = rgb8(x, y);
+					image::Rgba([r, g, b, 255])
+				}),
+			);
+			let rgb_only8 = image::DynamicImage::ImageRgb8(
+				image::RgbImage::from_fn(w, h, |x, y| image::Rgb(rgb8(x, y))),
+			);
+			let transparent16 = image::DynamicImage::ImageRgba16(
+				image::ImageBuffer::from_fn(w, h, |x, y| {
+					let [r, g, b] = rgb16(x, y);
+					image::Rgba([r, g, b, alpha16(x, y)])
+				}),
+			);
+			let opaque16 = image::DynamicImage::ImageRgba16(
+				image::ImageBuffer::from_fn(w, h, |x, y| {
+					let [r, g, b] = rgb16(x, y);
+					image::Rgba([r, g, b, 0xffff])
+				}),
+			);
+			let rgb_only16 = image::DynamicImage::ImageRgb16(
+				image::ImageBuffer::from_fn(w, h, |x, y| {
+					image::Rgb(rgb16(x, y))
+				}),
+			);
+			for image in [
+				transparent8,
+				opaque8,
+				rgb_only8,
+				transparent16,
+				opaque16,
+				rgb_only16,
+			] {
+				cases.push((encode_png(image), (w, h), (tw, th)));
+			}
+		}
+		for (bytes, intrinsic, target) in cases {
+			let decoded =
+				super::decode(&bytes, Some(target), None, None, &[]).unwrap();
+			assert_eq!(decoded.intrinsic, intrinsic);
+			assert_eq!((decoded.pixels.width, decoded.pixels.height), target);
+			let expected = reference_downscale(&bytes, target.0, target.1);
+			assert_eq!(&*decoded.pixels.rgba, expected.as_slice());
+		}
 	}
 }
