@@ -1,0 +1,31 @@
+{
+  "name": "@markview/theme-skill",
+  "version": "0.1.0",
+  "description": "Agent Skill for authoring and adapting Markview MVSS reader and paper themes",
+  "license": "MIT",
+  "keywords": [
+    "agent-skills",
+    "pi-package",
+    "markview",
+    "mvss",
+    "theme"
+  ],
+  "files": [
+    "skills/markview-theme",
+    "README.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "skills": [
+      "./skills/markview-theme"
+    ]
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs",
+    "test": "node scripts/test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

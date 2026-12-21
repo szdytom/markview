@@ -1,0 +1,15 @@
+format_version = 4
+version = 1
+targets = ["ui"]
+
+[meta]
+name = "Celadon Rose Links"
+description = "Celadon with rose link colors; every other style comes from Celadon"
+
+[[rule]]
+when = ["link"]
+color = "#8A3F52"
+
+[[rule]]
+when = ["link", "hover"]
+color = "#6E2D3E"

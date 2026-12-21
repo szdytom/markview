@@ -1,0 +1,123 @@
+format_version = 4
+version = 1
+targets = ["pdf"]
+
+[meta]
+name = "Warm Paper"
+description = "Ivory paper, warm ink and restrained terracotta accents"
+
+[page]
+size = "a4"
+margin = [24, 22, 24, 22]
+header_left = "{title}"
+header_center = ""
+header_right = ""
+footer_left = ""
+footer_center = ""
+footer_right = "{page} / {pages}"
+
+[page.header]
+rule_width = 0.8
+rule_color = "#D9CBB8"
+
+[page.footer]
+rule_width = 0.5
+rule_color = "#D9CBB8"
+
+[[rule]]
+when = ["page"]
+background = "#FBF7EF"
+
+[[rule]]
+when = ["body"]
+color = "#2E2A24"
+background = "#FBF7EF"
+font = [{ family = "serif" }, { family = "serif[cjk]", min_weight = 500 }, { family = "serif[cjk]" }, { family = "emoji", weight = 400 }]
+line_height = 1.55
+
+[[rule]]
+when = ["h1"]
+font = [{ family = "sans-serif" }, { family = "sans-serif[cjk]", min_weight = 500 }, { family = "sans-serif[cjk]" }, { family = "emoji", weight = 400 }]
+color = "#2E2A24"
+
+[[rule]]
+when = ["h2"]
+font = [{ family = "sans-serif" }, { family = "sans-serif[cjk]", min_weight = 500 }, { family = "sans-serif[cjk]" }, { family = "emoji", weight = 400 }]
+color = "#8A4B2F"
+
+[[rule]]
+when = ["h3"]
+font = [{ family = "sans-serif" }, { family = "sans-serif[cjk]", min_weight = 500 }, { family = "sans-serif[cjk]" }, { family = "emoji", weight = 400 }]
+color = "#2E2A24"
+
+[[rule]]
+when = ["link"]
+color = "#8A4B2F"
+decoration = ["underline"]
+
+[[rule]]
+when = ["code"]
+background = "#F0E7D8"
+
+[[rule]]
+when = ["code_block"]
+theme = "none"
+background = "#F3EBDD"
+
+[[rule]]
+when = ["blockquote"]
+border_color = "#B98B6A"
+background = "#F5EEE2"
+
+[[rule]]
+when = ["table", "cell"]
+border_color = "#D9CBB8"
+
+[[rule]]
+when = ["table", "header"]
+background = "#F0E7D8"
+
+[[rule]]
+when = ["hr"]
+color = "#D9CBB8"
+
+[[rule]]
+when = ["details"]
+background = "#F3EBDD"
+border_color = "#D9CBB8"
+
+[[rule]]
+when = ["summary"]
+color = "#2E2A24"
+
+[[rule]]
+when = ["marker"]
+color = "#8A4B2F"
+
+[[rule]]
+when = ["task_marker"]
+color = "#FBF7EF"
+background = "#FBF7EF"
+accent = "#8A4B2F"
+border_color = "#8A4B2F"
+
+[[rule]]
+when = ["img", "caption"]
+color = "#6B6257"
+
+[[rule]]
+when = ["img", "placeholder"]
+color = "#6B6257"
+background = "#F0E7D8"
+
+[[rule]]
+when = ["page_header"]
+color = "#6B6257"
+
+[[rule]]
+when = ["page_footer"]
+color = "#6B6257"
+
+[[rule]]
+when = ["page_number"]
+color = "#8A4B2F"

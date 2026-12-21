@@ -64,3 +64,5 @@ appearance active; fix the error and validate again. Command-line `--style`
 selection applies to the session and is not saved.
 
 To create or modify a theme, follow the [MVSS reference and workflow](stylesheets.md).
+For help drafting a theme with an agent, see the
+[Markview theme skill](../../markview-theme-skill/README.md).
