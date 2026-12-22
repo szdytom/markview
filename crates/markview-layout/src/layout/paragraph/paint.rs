@@ -423,13 +423,27 @@ impl LinePainter<'_, '_> {
 		} else {
 			self.background = None;
 		}
-		if let Some(math) = p.math.get(&c.range.start) {
-			out.draws.push(Draw::Math {
-				math: math.clone(),
-				paint: paint.cascade(Condition::Math, ColorField::Color),
-				x: cursor,
-				y: baseline - math.ascent,
-			});
+		if let Some(formula) = p.math.get(&c.range.start) {
+			let paint = paint.cascade(Condition::Math, ColorField::Color);
+			let mut draw =
+				|math: &std::sync::Arc<crate::math::MathBox>, x, dy: f32| {
+					out.draws.push(Draw::Math {
+						math: math.clone(),
+						paint,
+						x,
+						y: baseline + dy - math.ascent,
+					});
+				};
+			if let Some(column) = &formula.column {
+				let centered = (advance - formula.body.width) * 0.5;
+				let offset = centered.min(advance - column.minimum).max(0.);
+				draw(&formula.body, cursor + offset, 0.);
+				for (tag, dy) in &column.tags {
+					draw(tag, cursor + advance - tag.width, *dy);
+				}
+			} else {
+				draw(&formula.body, cursor, 0.);
+			}
 		} else {
 			for mut g in self.glyphs.iter(c.glyphs.clone()) {
 				g.x += cursor - pulled;

@@ -138,6 +138,24 @@ fn restricted_rule_fields_follow_condition_precedence() {
 }
 
 #[test]
+fn math_tag_align_accepts_compact_or_right_only_on_math() {
+	for (when, declaration, valid) in [
+		("'math'", "tag_align='compact'", true),
+		("'math'", "tag_align='right'", true),
+		("'math'", "tag_align='center'", false),
+		("'math','error'", "tag_align='right'", false),
+		("'p'", "tag_align='right'", false),
+		("'body'", "tag_align='right'", false),
+	] {
+		assert_eq!(
+			parse_rule(when, declaration).is_ok(),
+			valid,
+			"{when}: {declaration}"
+		);
+	}
+}
+
+#[test]
 fn generic_rule_fields_preserve_scope() {
 	for (when, declaration, valid) in [
 		("'enum'", "numbering='1.'", true),

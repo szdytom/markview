@@ -107,14 +107,14 @@ open = "5.4.5"
 parley = { version = "0.12.0", features = ["complex-scripts"] }
 pollster = "1"
 # Keep the on-demand host glyph provider in sync with `fuzz/fuzzlib` until it ships upstream.
-ratex-lexer = { git = "https://github.com/szdytom/RaTeX", rev = "eab14e23fc0d92808a9f3db62f14fa1467d6a73c" }
-ratex-parser = { git = "https://github.com/szdytom/RaTeX", rev = "eab14e23fc0d92808a9f3db62f14fa1467d6a73c" }
-ratex-layout = { git = "https://github.com/szdytom/RaTeX", rev = "eab14e23fc0d92808a9f3db62f14fa1467d6a73c" }
-ratex-types = { git = "https://github.com/szdytom/RaTeX", rev = "eab14e23fc0d92808a9f3db62f14fa1467d6a73c" }
-ratex-font = { git = "https://github.com/szdytom/RaTeX", rev = "eab14e23fc0d92808a9f3db62f14fa1467d6a73c" }
-ratex-unicode-font = { git = "https://github.com/szdytom/RaTeX", rev = "eab14e23fc0d92808a9f3db62f14fa1467d6a73c" }
-ratex-katex-fonts = { git = "https://github.com/szdytom/RaTeX", rev = "eab14e23fc0d92808a9f3db62f14fa1467d6a73c" }
-ratex-svg = { git = "https://github.com/szdytom/RaTeX", rev = "eab14e23fc0d92808a9f3db62f14fa1467d6a73c", features = ["embed-fonts"] }
+ratex-lexer = { git = "https://github.com/szdytom/RaTeX", rev = "8694052b867ad5277fd65ebc36b1ca42472f8f13" }
+ratex-parser = { git = "https://github.com/szdytom/RaTeX", rev = "8694052b867ad5277fd65ebc36b1ca42472f8f13" }
+ratex-layout = { git = "https://github.com/szdytom/RaTeX", rev = "8694052b867ad5277fd65ebc36b1ca42472f8f13" }
+ratex-types = { git = "https://github.com/szdytom/RaTeX", rev = "8694052b867ad5277fd65ebc36b1ca42472f8f13" }
+ratex-font = { git = "https://github.com/szdytom/RaTeX", rev = "8694052b867ad5277fd65ebc36b1ca42472f8f13" }
+ratex-unicode-font = { git = "https://github.com/szdytom/RaTeX", rev = "8694052b867ad5277fd65ebc36b1ca42472f8f13" }
+ratex-katex-fonts = { git = "https://github.com/szdytom/RaTeX", rev = "8694052b867ad5277fd65ebc36b1ca42472f8f13" }
+ratex-svg = { git = "https://github.com/szdytom/RaTeX", rev = "8694052b867ad5277fd65ebc36b1ca42472f8f13", features = ["embed-fonts"] }
 # Keep the DOM and tokenizer versions aligned with the Readability fork.
 dom_query = "0.29"
 html5ever = "0.40"

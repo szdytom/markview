@@ -21,6 +21,10 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+### Added
+
+- Add the `right-align-equation-numbers` utility style and the `tag_align = "right"` math rule option to place display equation numbers and tags against the reading column's right edge while keeping formula bodies centered (#113).
+
 ### Changed
 
 - Open files faster in an existing window. Markview can show the first screen of a new document while it finishes laying out the rest.

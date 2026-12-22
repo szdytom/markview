@@ -149,13 +149,11 @@ impl BlockContext<'_> {
 					);
 					let fallback =
 						self.shaper.stylesheet.math_fallback(&formula);
-					let math_size = size
-						* self
-							.shaper
-							.stylesheet
-							.rule(Condition::Math)
-							.size
-							.unwrap_or(1.);
+					let rule = self.shaper.stylesheet.rule(Condition::Math);
+					let math_size = size * rule.size.unwrap_or(1.);
+					let tags = display.then(|| {
+						self.shaper.stylesheet.tag_align(fallback.chain)
+					});
 					let resolution = self.fields.equations.get(inline);
 					let laid_out = crate::profile::span(
 						crate::profile::Stage::Math,
@@ -167,7 +165,7 @@ impl BlockContext<'_> {
 							}
 							self.math.layout_numbered(
 								resolution.latex.as_deref().unwrap_or(latex),
-								*display,
+								tags,
 								math_size,
 								&fallback,
 								resolution.start,
@@ -478,7 +476,7 @@ impl BlockContext<'_> {
 			} else if let Some(image) = p.images.get(&c.range.start) {
 				self.image_size(image, available, size).0
 			} else {
-				math.map_or(c.width, |m| m.width)
+				math.map_or(c.width, |m| m.minimum_width())
 			};
 			// Measure the advance the line really draws, which is zero for a
 			// soft hyphen and the box's own width for an image or formula.
@@ -564,10 +562,16 @@ impl BlockContext<'_> {
 					self.shape_image(c, image, available, size);
 				}
 				if let Some(m) = p.math.get(&c.range.start) {
-					c.width = m.width;
-					c.ascent = m.ascent;
-					c.descent = m.descent;
-					c.background = (m.ascent, m.descent);
+					// Table probes need the intrinsic minimum. Only the final
+					// display line expands to its containing column.
+					(c.width, c.ascent, c.descent) = if let Some(col) =
+						&m.column
+					{
+						(available.max(col.minimum), col.ascent, col.descent)
+					} else {
+						(m.body.width, m.body.ascent, m.body.descent)
+					};
+					c.background = (c.ascent, c.descent);
 					c.baseline_shift = 0.;
 					c.glyphs.end = c.glyphs.start;
 				}

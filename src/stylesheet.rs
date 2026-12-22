@@ -929,7 +929,7 @@ mod utility_style_tests {
 	use super::*;
 	use markview_layout::style::{
 		BorderCollapse, CaptionSource, Color, Condition as C, Decoration,
-		TextAlign, chain_of,
+		TagAlign, TextAlign, chain_of,
 	};
 
 	#[test]
@@ -1011,6 +1011,7 @@ mod utility_style_tests {
 				Some(CaptionSource::Title)
 			);
 			assert_eq!(styled.rule(C::Enum).align, Some(TextAlign::Right));
+			assert_eq!(styled.rule(C::Math).tag_align, Some(TagAlign::Right));
 			assert_ne!(styled.rule(C::Em).font, base.rule(C::Em).font);
 			let table = styled.rule(C::Table);
 			assert_eq!(table.border_collapse, Some(BorderCollapse::Collapse));

@@ -3881,7 +3881,7 @@ checksum = "a611d15b50743feb4c76b7d03edcb0e64f399c26961e4efe6975bc398be6aa3d"
 [[package]]
 name = "ratex-font"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
+source = "git+https://github.com/szdytom/RaTeX?rev=8694052b867ad5277fd65ebc36b1ca42472f8f13#8694052b867ad5277fd65ebc36b1ca42472f8f13"
 dependencies = [
  "phf 0.13.1",
  "ratex-types",
@@ -3890,7 +3890,7 @@ dependencies = [
 [[package]]
 name = "ratex-font-loader"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
+source = "git+https://github.com/szdytom/RaTeX?rev=8694052b867ad5277fd65ebc36b1ca42472f8f13#8694052b867ad5277fd65ebc36b1ca42472f8f13"
 dependencies = [
  "ab_glyph",
  "ratex-font",
@@ -3902,12 +3902,12 @@ dependencies = [
 [[package]]
 name = "ratex-katex-fonts"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
+source = "git+https://github.com/szdytom/RaTeX?rev=8694052b867ad5277fd65ebc36b1ca42472f8f13#8694052b867ad5277fd65ebc36b1ca42472f8f13"
 
 [[package]]
 name = "ratex-layout"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
+source = "git+https://github.com/szdytom/RaTeX?rev=8694052b867ad5277fd65ebc36b1ca42472f8f13#8694052b867ad5277fd65ebc36b1ca42472f8f13"
 dependencies = [
  "ratex-font",
  "ratex-parser",
@@ -3918,7 +3918,7 @@ dependencies = [
 [[package]]
 name = "ratex-lexer"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
+source = "git+https://github.com/szdytom/RaTeX?rev=8694052b867ad5277fd65ebc36b1ca42472f8f13#8694052b867ad5277fd65ebc36b1ca42472f8f13"
 dependencies = [
  "ratex-types",
  "serde",
@@ -3928,7 +3928,7 @@ dependencies = [
 [[package]]
 name = "ratex-parser"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
+source = "git+https://github.com/szdytom/RaTeX?rev=8694052b867ad5277fd65ebc36b1ca42472f8f13#8694052b867ad5277fd65ebc36b1ca42472f8f13"
 dependencies = [
  "fancy-regex 0.20.2",
  "ratex-font",
@@ -3945,7 +3945,7 @@ dependencies = [
 [[package]]
 name = "ratex-svg"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
+source = "git+https://github.com/szdytom/RaTeX?rev=8694052b867ad5277fd65ebc36b1ca42472f8f13#8694052b867ad5277fd65ebc36b1ca42472f8f13"
 dependencies = [
  "ab_glyph",
  "base64 0.22.1",
@@ -3961,7 +3961,7 @@ dependencies = [
 [[package]]
 name = "ratex-types"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
+source = "git+https://github.com/szdytom/RaTeX?rev=8694052b867ad5277fd65ebc36b1ca42472f8f13#8694052b867ad5277fd65ebc36b1ca42472f8f13"
 dependencies = [
  "serde",
 ]
@@ -3969,7 +3969,7 @@ dependencies = [
 [[package]]
 name = "ratex-unicode-font"
 version = "0.1.16"
-source = "git+https://github.com/szdytom/RaTeX?rev=eab14e23fc0d92808a9f3db62f14fa1467d6a73c#eab14e23fc0d92808a9f3db62f14fa1467d6a73c"
+source = "git+https://github.com/szdytom/RaTeX?rev=8694052b867ad5277fd65ebc36b1ca42472f8f13#8694052b867ad5277fd65ebc36b1ca42472f8f13"
 dependencies = [
  "fontdb 0.23.0",
  "system-fonts",

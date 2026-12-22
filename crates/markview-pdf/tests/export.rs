@@ -2792,3 +2792,67 @@ fn repeated_header_footnote_links_stay_on_the_current_page() {
 		}
 	}
 }
+
+#[test]
+fn right_aligned_equation_tags_export_at_the_column_edge_in_pdf() {
+	let mut aligned = (*print()).clone();
+	aligned.merge(
+		&Stylesheet::named_rules("right-align-equation-numbers").unwrap(),
+	);
+	let source = concat!(
+		"$$x\\tag{A}$$\n\n",
+		"$$\\begin{align}a&=1\\\\b&=2\\tag{B}\\end{align}$$\n\n",
+		"After.\n",
+	);
+	let geometry = PageGeometry {
+		width_pt: 420.0,
+		height_pt: 240.0,
+		margin_pt: [18.0; 4],
+	};
+	let right = export_at(
+		source,
+		Arc::new(aligned.clone()),
+		false,
+		Metadata::default(),
+		geometry,
+	);
+	let compact =
+		export_at(source, print(), false, Metadata::default(), geometry);
+	assert_eq!(right.pages, 1);
+	let rightmost = |pdf: &lopdf::Document| {
+		let bytes = pdf.get_page_content(pdf.get_pages()[&1]);
+		let content = String::from_utf8_lossy(&bytes)
+			.replace("Tm(", "Tm (")
+			.replace("Tm[", "Tm [");
+		horizontal_fills_and_text(&content)
+			.1
+			.into_iter()
+			.map(|(_, x, _)| x)
+			.reduce(f32::max)
+			.unwrap()
+	};
+	let max_right = rightmost(&right.pdf);
+	let max_compact = rightmost(&compact.pdf);
+	assert!(
+		max_right > max_compact + 10.0,
+		"right-aligned tag ends at {max_right}, compact at {max_compact}; \
+		 text area ends near {}",
+		geometry.width_pt - 18.0
+	);
+	assert!((max_right - (geometry.width_pt - 18.0)).abs() < 25.0);
+	let narrow = PageGeometry {
+		width_pt: 130.0,
+		height_pt: 240.0,
+		margin_pt: [10.0; 4],
+	};
+	let squeeze =
+		export_at(source, print(), false, Metadata::default(), narrow);
+	let squeezed = export_at(
+		source,
+		Arc::new(aligned),
+		false,
+		Metadata::default(),
+		narrow,
+	);
+	assert_eq!(squeezed.pages, squeeze.pages);
+}

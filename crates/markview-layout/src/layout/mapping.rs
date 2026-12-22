@@ -1,4 +1,4 @@
-use crate::{interval, math::MathBox, scene::LinkId, shaping::Span};
+use crate::{interval, math::Formula, scene::LinkId, shaping::Span};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 /// The inline code chip padding of one span, in logical pixels.
@@ -102,7 +102,7 @@ pub(super) struct Prepared {
 	/// Whether any span in the paragraph is inline code.
 	pub(super) has_code: bool,
 	pub(super) equation_links: BTreeMap<usize, Arc<str>>,
-	pub(super) math: BTreeMap<usize, Arc<MathBox>>,
+	pub(super) math: BTreeMap<usize, Formula>,
 	/// Footnote references by the offset of their first digit, each with the
 	/// offset just past its last one and its link occurrence, so a link covers
 	/// every digit.

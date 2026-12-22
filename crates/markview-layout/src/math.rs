@@ -1,4 +1,8 @@
-use crate::{limits::Limits, shaping::TextShaper, style::TextAppearance};
+use crate::{
+	limits::Limits,
+	shaping::TextShaper,
+	style::{TagAlign, TextAppearance},
+};
 use ratex_parser::{Mode, ParseNode, parse_node::ArrayTag};
 use ratex_types::{DisplayList, MathStyle};
 use std::{collections::HashMap, sync::Arc};
@@ -26,7 +30,92 @@ pub fn katex_glyph(font: &str, code: u32, bytes: &[u8]) -> Option<u16> {
 	(id != 0).then_some(id)
 }
 
-type CacheKey = (String, bool, u32, u64, usize);
+/// A display reserves the full column only when it has detached tags.
+#[derive(Clone)]
+pub(crate) struct Formula {
+	pub body: Arc<MathBox>,
+	pub column: Option<Arc<TagColumn>>,
+}
+
+pub(crate) struct TagColumn {
+	pub tags: Vec<(Arc<MathBox>, f32)>,
+	pub minimum: f32,
+	pub ascent: f32,
+	pub descent: f32,
+}
+
+impl Formula {
+	pub fn minimum_width(&self) -> f32 {
+		self.column.as_ref().map_or(self.body.width, |c| c.minimum)
+	}
+
+	fn from_layout(
+		layout: ratex_layout::DisplayLayout,
+		size: f32,
+		appearance: Arc<TextAppearance>,
+	) -> Result<Self, String> {
+		layout.validate()?;
+		let convert = |part: &ratex_layout::LayoutBox| {
+			let mut display = ratex_layout::to_display_list(part);
+			display.items.shrink_to_fit();
+			let width = display.width as f32 * size;
+			let ascent = display.height as f32 * size;
+			let descent = display.depth as f32 * size;
+			check_dimensions(width, ascent, descent)?;
+			Ok::<_, String>(Arc::new(MathBox {
+				width,
+				ascent,
+				descent,
+				size,
+				display,
+				appearance: appearance.clone(),
+			}))
+		};
+		let body = convert(&layout.body)?;
+		if layout.tags.is_empty() {
+			return Ok(Self { body, column: None });
+		}
+		let mut tags = Vec::with_capacity(layout.tags.len());
+		let (mut width, mut ascent, mut descent) =
+			(0f32, body.ascent, body.descent);
+		for tag in layout.tags {
+			let math = convert(&tag.layout)?;
+			let baseline = tag.baseline as f32 * size;
+			width = width.max(math.width);
+			ascent = ascent.max(math.ascent - baseline);
+			descent = descent.max(math.descent + baseline);
+			tags.push((math, baseline));
+		}
+		let minimum = body.width + layout.tag_gap as f32 * size + width;
+		check_dimensions(minimum, ascent, descent)?;
+		Ok(Self {
+			body,
+			column: Some(Arc::new(TagColumn {
+				tags,
+				minimum,
+				ascent,
+				descent,
+			})),
+		})
+	}
+}
+
+fn check_dimensions(
+	width: f32,
+	ascent: f32,
+	descent: f32,
+) -> Result<(), String> {
+	if [width, ascent, descent]
+		.into_iter()
+		.all(|x| (0.0..1e6).contains(&x))
+	{
+		Ok(())
+	} else {
+		Err("Formula has invalid dimensions".into())
+	}
+}
+
+type CacheKey = (String, Option<TagAlign>, u32, u64, usize);
 
 /// RaTeX 0.1.16 represents both automatic numbers and user tags as
 /// `Explicit`. Only generated numbers consist of locationless math glyphs.
@@ -200,7 +289,7 @@ fn numbered(latex: &str, mut counter: usize) -> Result<Vec<ParseNode>, String> {
 pub struct MathEngine {
 	appearances: Vec<(u64, Arc<TextAppearance>)>,
 	style_key: Option<u64>,
-	cache: HashMap<CacheKey, Result<Arc<MathBox>, String>>,
+	cache: HashMap<CacheKey, Result<Formula, String>>,
 	limits: Limits,
 	/// Formula bytes laid out since `set_limits`, which resets per pass.
 	used: usize,
@@ -242,11 +331,19 @@ impl MathEngine {
 		appearance: &TextAppearance,
 	) -> Result<Arc<MathBox>, String> {
 		let mut shaper = None;
-		self.layout_numbered(latex, display, size, appearance, 0, |ch| {
-			shaper
-				.get_or_insert_with(TextShaper::new)
-				.math_metrics(ch, size, appearance)
-		})
+		self.layout_numbered(
+			latex,
+			display.then_some(TagAlign::Compact),
+			size,
+			appearance,
+			0,
+			|ch| {
+				shaper
+					.get_or_insert_with(TextShaper::new)
+					.math_metrics(ch, size, appearance)
+			},
+		)
+		.map(|formula| formula.body)
 	}
 
 	/// Font sources and stylesheet definitions affect fallback measurements.
@@ -260,12 +357,12 @@ impl MathEngine {
 	pub(crate) fn layout_numbered(
 		&mut self,
 		latex: &str,
-		display: bool,
+		display: Option<TagAlign>,
 		size: f32,
 		appearance: &TextAppearance,
 		start: usize,
 		measure: impl FnMut(char) -> Option<ratex_layout::FallbackGlyphMetrics>,
-	) -> Result<Arc<MathBox>, String> {
+	) -> Result<Formula, String> {
 		let key = (
 			latex.to_string(),
 			display,
@@ -294,7 +391,7 @@ impl MathEngine {
 			std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 				let ast = numbered(latex, start)?;
 				let opts = ratex_layout::LayoutOptions {
-					style: if display {
+					style: if display.is_some() {
 						MathStyle::Display
 					} else {
 						MathStyle::Text
@@ -303,29 +400,20 @@ impl MathEngine {
 				};
 				// TODO(RaTeX): `\char"2211` borrows Size2 metrics before
 				// consulting the host even though Main lacks the glyph.
-				let layout = ratex_layout::layout_with_fallback_provider(
-					&ast, &opts, measure,
-				);
-				ratex_layout::validate_layout(&layout)?;
-				let mut commands = ratex_layout::to_display_list(&layout);
-				commands.items.shrink_to_fit();
-				let width = commands.width as f32 * size;
-				let ascent = commands.height as f32 * size;
-				let descent = commands.depth as f32 * size;
-				if ![width, ascent, descent]
-					.iter()
-					.all(|x| x.is_finite() && *x >= 0.0 && *x < 1e6)
-				{
-					return Err("Formula has invalid dimensions".into());
-				}
-				Ok(Arc::new(MathBox {
-					width,
-					ascent,
-					descent,
-					size,
-					display: commands,
-					appearance: shared_appearance.clone(),
-				}))
+				let layout = if display == Some(TagAlign::Right) {
+					ratex_layout::layout_display_with_fallback_provider(
+						&ast, &opts, measure,
+					)
+				} else {
+					ratex_layout::DisplayLayout {
+						body: ratex_layout::layout_with_fallback_provider(
+							&ast, &opts, measure,
+						),
+						tags: Vec::new(),
+						tag_gap: 0.,
+					}
+				};
+				Formula::from_layout(layout, size, shared_appearance)
 			}))
 			.unwrap_or_else(|_| Err("Formula could not be laid out".into()))
 		};
