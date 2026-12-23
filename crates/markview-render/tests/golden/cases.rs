@@ -269,6 +269,10 @@ pub fn cases() -> Vec<Case> {
 		);
 		cases.push(case);
 	}
+	let mut justification = Case::new("mvss-justification", 540.);
+	justification.width = 440.;
+	justification.variant = "mvss-justification";
+	cases.push(justification);
 	for (fixture, variant, height) in [
 		("inline", "mvss-text", 1000.),
 		("synthetic-bold", "mvss-synthetic-bold", 760.),
