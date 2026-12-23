@@ -25,7 +25,7 @@ markview path/to/notes
 | --- | --- |
 | Ctrl+O / Ctrl+Shift+O | 打开文件 / 文件夹 |
 | Ctrl+P | 切换标签页或查找工作区文件 |
-| Ctrl+B | 目录 |
+| Ctrl+B | 显示或隐藏目录 |
 | Ctrl+F / `/` | 使用选中文本查找 / 开始空查询 |
 | Enter / Shift+Enter | 下一个 / 上一个结果 |
 | Ctrl+V | 阅读剪贴板中的 Markdown 或网页 URL |
@@ -37,6 +37,8 @@ markview path/to/notes
 macOS 用 ⌘O 统一打开文件和文件夹，不再提供 ⇧⌘O。
 其他快捷键使用 Command 代替 Ctrl，但标签页切换仍用 Control。
 代码块右上角按钮会复制整块代码；选择复制保留阅读内容。
+桌面版点击目录标题栏的图钉即可[固定目录](settings.zh-cn.md#固定目录)。正文会在剩余空间内居中。
+
 完整快捷键与链接行为见[阅读指南](reading.md)。
 
 打开 Obsidian 仓库的根文件夹即可浏览笔记、跟随 wikilink 和图片嵌入。

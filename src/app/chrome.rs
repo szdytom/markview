@@ -339,6 +339,7 @@ impl<'a> Chrome<'a> {
 		outline::backlinks_button(
 			self.outline_drawer(),
 			self.settings.model.lang(),
+			self.outline_pin_option(),
 		)
 	}
 
@@ -669,7 +670,7 @@ impl<'a> Chrome<'a> {
 		Rect {
 			x: left,
 			y: content_top(self.frame.remote_notice.is_some()),
-			w: (self.frame.width - left).max(0.),
+			w: (self.frame.width - left - self.outline_inset()).max(0.),
 			h: (self.frame.height
 				- content_top(self.frame.remote_notice.is_some())
 				- super::search::bottom(self.session.doc.search.open))
@@ -749,8 +750,11 @@ impl<'a> Chrome<'a> {
 				&self.session.doc.outline_tree.rows(entries),
 				self.session.now,
 			);
-			buttons
-				.extend(outline::header_buttons(self.outline_drawer(), lang));
+			buttons.extend(outline::header_buttons(
+				self.outline_drawer(),
+				lang,
+				self.outline_pin_option(),
+			));
 			buttons.extend(self.outline_backlinks_button());
 			buttons.extend(outline::buttons_with_rows(
 				self.outline_drawer(),
@@ -1206,13 +1210,12 @@ impl<'a> Chrome<'a> {
 				true,
 			));
 		}
-		if self.interaction.overlays.outline.reveal(self.session.now) > 0.0
+		let outline_reveal = self.outline_reveal();
+		if outline_reveal > 0.0
 			&& let Some(page) = self.backlinks_page()
 		{
 			out.extend(page.draw(self.ui, &self.interaction));
-		} else if self.interaction.overlays.outline.reveal(self.session.now)
-			> 0.0
-		{
+		} else if outline_reveal > 0.0 {
 			let entries = self.session.doc.outline_entries();
 			let rows = self.interaction.overlays.outline.rows(
 				&self.session.doc.outline_tree.rows(entries),
@@ -1229,6 +1232,7 @@ impl<'a> Chrome<'a> {
 				self.session.doc.current_outline(),
 				self.outline_drawer(),
 				self.settings.model.lang(),
+				self.outline_pin_option(),
 			));
 			if let Some(button) = self.outline_backlinks_button() {
 				out.extend(components::draw_button(
@@ -1451,19 +1455,48 @@ impl<'a> Chrome<'a> {
 		}
 	}
 
+	fn outline_pin_option(&self) -> Option<bool> {
+		super::outline::pin_supported(self.session.strip.phone)
+			.then_some(self.settings.model.outline_pinned)
+	}
+
+	fn folder_inset(&self) -> f32 {
+		if folder::docked(self.frame.width, self.session.strip.phone)
+			&& self
+				.session
+				.folder
+				.is_some_and(|b| b.open && b.tree.is_some())
+		{
+			self.folder_drawer().w
+		} else {
+			0.
+		}
+	}
+
+	/// The width the pinned outline reserves from the document area.
+	fn outline_inset(&self) -> f32 {
+		super::outline::reserved_width(
+			self.frame.width,
+			self.folder_inset(),
+			self.settings.model.outline_width,
+			self.session.strip.phone,
+			self.settings.model.outline_pinned,
+			self.interaction.overlays.outline.open(),
+			self.interaction.overlays.outline.backlinks(),
+		)
+	}
+
+	fn outline_reveal(&self) -> f32 {
+		if self.outline_inset() > 0.0 {
+			f32::from(self.interaction.overlays.outline.open())
+		} else {
+			self.interaction.overlays.outline.reveal(self.session.now)
+		}
+	}
+
 	/// The outline drawer's rectangle for this window and notice strip.
 	pub(super) fn outline_drawer(&self) -> Rect {
-		let inset =
-			if folder::docked(self.frame.width, self.session.strip.phone)
-				&& self
-					.session
-					.folder
-					.is_some_and(|b| b.open && b.tree.is_some())
-			{
-				self.folder_drawer().w
-			} else {
-				0.
-			};
+		let inset = self.folder_inset();
 		let mut drawer = outline::rect_above(
 			self.frame.width,
 			self.frame.height,
@@ -1474,9 +1507,7 @@ impl<'a> Chrome<'a> {
 				.outline_width
 				.min(self.frame.width - inset),
 		);
-		drawer.x += drawer.w
-			* (1.0
-				- self.interaction.overlays.outline.reveal(self.session.now));
+		drawer.x += drawer.w * (1.0 - self.outline_reveal());
 		drawer
 	}
 }

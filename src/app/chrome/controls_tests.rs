@@ -222,6 +222,45 @@ fn panel_exposes_first_line_indent_presets() {
 	}
 }
 #[test]
+fn panel_toggles_outline_pinning_only_on_desktop() {
+	let mut shaper = crate::test_support::shaper();
+	for enabled in [false, true] {
+		let settings = ReaderSettings {
+			outline_pinned: enabled,
+			..Default::default()
+		};
+		let initial = form(&mut shaper, &settings, 0.0, 1200.0, 800.0);
+		let scroll = initial.reveal(
+			Command::Settings(SettingsCommand::OutlinePinned).widget_id(),
+		);
+		let button = form(&mut shaper, &settings, scroll, 1200.0, 800.0)
+			.visible_buttons()
+			.into_iter()
+			.find(|b| {
+				b.action == Command::Settings(SettingsCommand::OutlinePinned)
+			})
+			.expect("outline pin toggle");
+		assert_eq!(button.label, if enabled { "On" } else { "Off" });
+		assert_eq!(button.active, enabled);
+	}
+	let mut ui = crate::test_support::shaper();
+	let settings = ReaderSettings::default();
+	for phone in [false, true] {
+		let mut offered = false;
+		for step in [0.0, 200.0, 400.0, 600.0, 800.0] {
+			let form =
+				reader_form(&mut ui, &settings, step, 500.0, 360.0, phone);
+			if form.visible_buttons().iter().any(|b| {
+				b.action == Command::Settings(SettingsCommand::OutlinePinned)
+			}) {
+				offered = true;
+			}
+		}
+		assert_eq!(offered, !phone, "phone={phone}");
+	}
+}
+
+#[test]
 fn panel_toggles_the_footer_path() {
 	let mut shaper = crate::test_support::shaper();
 	for (enabled, expected) in [(false, "Off"), (true, "On")] {

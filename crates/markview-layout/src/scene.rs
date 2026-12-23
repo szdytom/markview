@@ -999,6 +999,7 @@ impl Scrollbar {
 pub struct Viewport {
 	pub width: f32,
 	pub height: f32,
+	pub right: f32,
 	pub left: f32,
 	pub top: f32,
 	pub bottom: f32,
@@ -1009,7 +1010,7 @@ impl Viewport {
 		Rect {
 			x: 0.0,
 			y: self.top,
-			w: self.width,
+			w: (self.width - self.right).max(0.0),
 			h: (self.height - self.top - self.bottom).max(0.0),
 		}
 	}

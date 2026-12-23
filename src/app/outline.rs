@@ -12,6 +12,7 @@
 //! first, and `outline_owns_input` makes every drawer path stand down.
 use super::App;
 use crate::layout::Rect;
+use crate::settings::Setting;
 use crate::state::DocumentCommand;
 use crate::state::{
 	Command, DrawerAnimation, InteractionState, OutlineTree, Row, RowSlide,
@@ -77,6 +78,10 @@ impl Component for Model {
 }
 
 impl Model {
+	pub(crate) fn clear_animation(&mut self) {
+		self.animation = None;
+	}
+
 	pub(crate) fn open(&self) -> bool {
 		self.open
 	}
@@ -261,6 +266,36 @@ impl Model {
 	}
 }
 
+/// The reading column kept beside a docked pinned outline.
+pub(super) const MIN_READING_WIDTH: f32 = 440.0;
+
+/// Whether desktop pinning may apply in this layout.
+pub(in crate::app) fn pin_supported(phone: bool) -> bool {
+	!phone && !markview_platform::touch_layout()
+}
+
+/// The width a pinned, visible outline reserves in the document area.
+pub(in crate::app) fn reserved_width(
+	window_width: f32,
+	folder_inset: f32,
+	outline_width: f32,
+	phone: bool,
+	pinned: bool,
+	open: bool,
+	backlinks: bool,
+) -> f32 {
+	if !pinned || !open || backlinks || !pin_supported(phone) {
+		return 0.0;
+	}
+	let available = (window_width - folder_inset).max(0.0);
+	let width = outline_width.min(available);
+	if width <= 0.0 || available - width < MIN_READING_WIDTH {
+		0.0
+	} else {
+		width
+	}
+}
+
 /// Whether the drawer claims a pointer position.
 ///
 /// A panel or a confirmation draws over the drawer and owns input first, so
@@ -276,6 +311,40 @@ pub(super) fn claims_pointer(
 }
 
 impl<P: super::SendEvent> App<P> {
+	/// Whether desktop pinning is in force for this window.
+	pub(super) fn outline_pinned(&self) -> bool {
+		pin_supported(self.tab_strip.phone)
+			&& self.preferences.values.outline_pinned
+	}
+
+	/// Whether a pinned outline is currently docked and reserving width.
+	pub(super) fn outline_pinned_docked(&self) -> bool {
+		self.outline_inset() > 0.0
+	}
+
+	/// The width the pinned outline reserves from the document area.
+	pub(super) fn outline_inset(&self) -> f32 {
+		let (width, _, _) = self.dimensions();
+		reserved_width(
+			width,
+			self.folder_inset(),
+			self.preferences.values.outline_width,
+			self.tab_strip.phone,
+			self.preferences.values.outline_pinned,
+			self.interaction.overlays.outline.open(),
+			self.interaction.overlays.outline.backlinks(),
+		)
+	}
+
+	/// The outline's reveal, snapping only while docked and pinned.
+	pub(super) fn outline_reveal(&self) -> f32 {
+		if self.outline_pinned_docked() {
+			f32::from(self.interaction.overlays.outline.open())
+		} else {
+			self.interaction.overlays.outline.reveal(self.frame_now())
+		}
+	}
+
 	pub(super) fn set_outline_collapsed(&mut self, collapsed: bool) {
 		self.ensure_outline();
 		let before = self.outline_rows();
@@ -341,9 +410,7 @@ impl<P: super::SendEvent> App<P> {
 				.outline_width
 				.min(width - self.folder_inset()),
 		);
-		drawer.x += drawer.w
-			* (1.0
-				- self.interaction.overlays.outline.reveal(self.frame_now()));
+		drawer.x += drawer.w * (1.0 - self.outline_reveal());
 		drawer
 	}
 
@@ -384,24 +451,8 @@ impl<P: super::SendEvent> App<P> {
 		super::chrome::outline::normalize(drawer, &rows, &mut self.interaction);
 	}
 
-	/// Opens or closes the drawer on the reading position's entry.
-	pub(super) fn toggle_outline(&mut self) {
-		if self.folder_inset() == 0. {
-			self.set_folder_open(false);
-		}
-		let open = self.interaction.overlays.outline.open();
-		let backlinks = self.interaction.overlays.outline.backlinks();
-		self.interaction.overlays.outline.set_backlinks(false);
-		if open {
-			if backlinks {
-				self.interaction.widgets.focus = None;
-				self.ensure_outline();
-			} else {
-				self.interaction.close_outline();
-			}
-			self.redraw();
-			return;
-		}
+	/// Opens the drawer on the reading position's entry.
+	pub(super) fn open_outline_at_reading(&mut self) {
 		self.readers.session.ensure_outline();
 		let entries = self.readers.session.outline_entries().len();
 		let rows = self.outline_rows();
@@ -424,6 +475,91 @@ impl<P: super::SendEvent> App<P> {
 		if let Some(index) = self.interaction.overlays.outline.selection() {
 			self.reveal_outline(index);
 		}
+	}
+
+	/// Records the pinned drawer's visibility and relayouts if its width moved.
+	fn finish_outline_visibility(&mut self, before_width: f32) {
+		if self.outline_pinned()
+			&& !self.interaction.overlays.outline.backlinks()
+		{
+			self.interaction.overlays.outline.clear_animation();
+		}
+		self.remember_outline_visibility();
+		if self.options().width != before_width {
+			self.request(false);
+		}
+	}
+
+	/// Saves the pinned outline's visible state without adding a second switch.
+	pub(super) fn remember_outline_visibility(&mut self) {
+		if !self.outline_pinned()
+			|| self.interaction.overlays.outline.backlinks()
+		{
+			return;
+		}
+		let visible = self.interaction.overlays.outline.open();
+		if self.preferences.values.outline_visible != visible {
+			self.preferences.values.outline_visible = visible;
+			self.setting_changed(Some(Setting::OutlineVisible));
+		}
+	}
+
+	/// Matches the drawer to visibility loaded from the settings file.
+	pub(super) fn apply_saved_outline_visibility(&mut self) {
+		if !self.outline_pinned() {
+			return;
+		}
+		let visible = self.preferences.values.outline_visible;
+		if visible && !self.interaction.overlays.outline.open() {
+			self.open_outline_at_reading();
+		} else if !visible && self.interaction.overlays.outline.open() {
+			self.interaction.close_outline();
+		}
+		self.interaction.overlays.outline.clear_animation();
+	}
+
+	/// Applies the desktop pinning preference to the open drawer.
+	pub(super) fn sync_outline_pin(&mut self) {
+		let pinned = self.outline_pinned();
+		if pinned && !self.interaction.overlays.outline.open() {
+			if self.folder_inset() == 0.0 {
+				self.set_folder_open(false);
+			}
+			self.open_outline_at_reading();
+		}
+		if pinned && !self.interaction.overlays.outline.backlinks() {
+			self.interaction.overlays.outline.clear_animation();
+		}
+		self.remember_outline_visibility();
+		let options = self.options();
+		if self.readers.session.requested_options.as_ref() != Some(&options) {
+			self.request(false);
+		}
+		self.redraw();
+	}
+
+	/// Opens or closes the drawer on the reading position's entry.
+	pub(super) fn toggle_outline(&mut self) {
+		if self.folder_inset() == 0. {
+			self.set_folder_open(false);
+		}
+		let before_width = self.options().width;
+		let open = self.interaction.overlays.outline.open();
+		let backlinks = self.interaction.overlays.outline.backlinks();
+		self.interaction.overlays.outline.set_backlinks(false);
+		if open {
+			if backlinks {
+				self.interaction.widgets.focus = None;
+				self.ensure_outline();
+			} else {
+				self.interaction.close_outline();
+			}
+			self.finish_outline_visibility(before_width);
+			self.redraw();
+			return;
+		}
+		self.open_outline_at_reading();
+		self.finish_outline_visibility(before_width);
 		self.redraw();
 	}
 

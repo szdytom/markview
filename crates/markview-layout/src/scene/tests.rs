@@ -37,6 +37,7 @@ fn viewport_translation_and_clipping_share_logical_coordinates() {
 	let viewport = Viewport {
 		width: 800.0,
 		height: 600.0,
+		right: 0.0,
 		left: 20.0,
 		top: 68.0,
 		bottom: 38.0,

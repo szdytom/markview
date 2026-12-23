@@ -689,6 +689,12 @@ impl<P: super::SendEvent> App<P> {
 		if dialect_changed {
 			self.invalidate_parse_for_dialect_change();
 		}
+		if self.preferences.values.outline_pinned != previous.outline_pinned
+			|| self.preferences.values.outline_visible
+				!= previous.outline_visible
+		{
+			self.apply_saved_outline_visibility();
+		}
 		self.services
 			.handle
 			.configure_http(&self.preferences.values);

@@ -144,6 +144,20 @@ fn rows(settings: &ReaderSettings, phone: bool) -> Vec<Row> {
 			.value(format!("{:.0} px", settings.sidebar_width(sidebar))),
 		);
 	}
+	if !phone && !markview_platform::touch_layout() {
+		rows.push(Row::new(
+			t.settings_pin_outline(),
+			vec![action(
+				if settings.outline_pinned {
+					t.settings_on()
+				} else {
+					t.settings_off()
+				},
+				settings.outline_pinned,
+				Command::Settings(SettingsCommand::OutlinePinned),
+			)],
+		));
+	}
 	if !markview_platform::touch_layout() {
 		// How far a scroll request moves is a property of the pointing device,
 		// not of the type, so it belongs beside the interface language.

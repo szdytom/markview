@@ -103,6 +103,10 @@ pub(super) struct Config {
 	pub(super) folder_width: f32,
 	#[serde(rename = "outline-width")]
 	pub(super) outline_width: f32,
+	#[serde(rename = "outline-pinned")]
+	pub(super) outline_pinned: bool,
+	#[serde(rename = "outline-visible")]
+	pub(super) outline_visible: bool,
 	#[serde(rename = "tabs-width")]
 	pub(super) tabs_width: f32,
 	pub(super) justify: bool,

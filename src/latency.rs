@@ -229,6 +229,7 @@ impl Bench {
 	fn render(&mut self, snapshot: &LayoutSnapshot, scroll: f32) -> Result<()> {
 		let view = View {
 			selection: None,
+			right: 0.0,
 			hovered_link: None,
 			held_overflow: None,
 			revision: 0,

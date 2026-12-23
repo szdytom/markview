@@ -537,6 +537,7 @@ impl Markview {
 			bottom: height as f32 / self.scale - (self.logical.1 - INSET),
 			theme: self.theme(),
 			horizontal: &self.horizontal,
+			right: 0.0,
 			hovered_link: hover.link.as_ref().map(|link| link.link_ref()),
 			held_overflow: self.overflow_drag.map(|(b, o, _)| (b, o)),
 		};
@@ -1275,6 +1276,7 @@ impl Markview {
 		Viewport {
 			width: self.logical.0,
 			height: self.logical.1,
+			right: 0.0,
 			left: self.left(),
 			top: INSET,
 			bottom: INSET,

@@ -5,11 +5,11 @@
   "structs": {
     "App": 53,
     "Chrome": 7,
-    "Config": 36,
+    "Config": 38,
     "InteractionState": 8,
     "Markview": 36,
     "ReaderSession": 34,
-    "ReaderSettings": 35
+    "ReaderSettings": 37
   },
   "writers": {
     "controls": {

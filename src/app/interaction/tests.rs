@@ -905,6 +905,7 @@ fn a_large_gutter_keeps_the_sticky_bar_visible_in_a_short_viewport() {
 	let viewport = Viewport {
 		width: 300.0,
 		height: 96.0,
+		right: 0.0,
 		left: 20.0,
 		top: 16.0,
 		bottom: 8.0,
@@ -1058,6 +1059,7 @@ fn an_extra_thick_sticky_scrollbar_leaves_content_visible() {
 		let viewport = Viewport {
 			width: 300.0,
 			height: height + 24.0,
+			right: 0.0,
 			left: 20.0,
 			top: 16.0,
 			bottom: 8.0,
@@ -1329,6 +1331,7 @@ fn scrolled_content_paints_to_both_viewport_edges() -> anyhow::Result<()> {
 					horizontal: &app.readers.session.display.horizontal,
 					selection: None,
 					revision: 1,
+					right: 0.0,
 					hovered_link: None,
 					held_overflow: None,
 				};
@@ -4337,4 +4340,143 @@ fn end_follow_survives_stale_and_partial_reload_snapshots() {
 		.advance_scroll(Instant::now() + Duration::from_secs(10), viewport);
 	assert!(!app.readers.session.scroll_animating());
 	assert!((app.readers.session.scrolling.offset - final_limit).abs() < 0.01);
+}
+
+#[test]
+fn the_default_outline_remains_a_temporary_overlay_without_document_shift() {
+	let source = format!("# One\n\n## Two\n\n{}", "Body line.\n\n".repeat(100));
+	let (mut app, _) = reader(&source, 760.0);
+	let left = app.view_geometry().left;
+	let clip = app.view_geometry().clip();
+	let width = app.options().width;
+	app.action(Command::Document(DocumentCommand::Outline));
+	assert!(app.interaction.overlays.outline.open());
+	assert_eq!(app.outline_inset(), 0.0);
+	assert_eq!(app.view_geometry().left, left);
+	assert_eq!(app.view_geometry().clip().w, clip.w);
+	assert_eq!(app.options().width, width);
+	// An outside press still dismisses the temporary drawer.
+	app.interaction.pointer.move_to((120.0, 300.0));
+	app.pointer_pressed();
+	assert!(!app.interaction.overlays.outline.open());
+	app.pointer_released();
+}
+
+#[test]
+fn pinned_outline_reserves_space_stays_open_and_leaves_the_document_usable() {
+	use crate::state::SettingsCommand;
+	use winit::keyboard::{Key, NamedKey};
+	let source = format!("# One\n\n## Two\n\n{}", "Body line.\n\n".repeat(100));
+	let (mut app, _) = reader(&source, 760.0);
+	app.preferences.values.width = 1000.0;
+	app.action(Command::Settings(SettingsCommand::OutlinePinned));
+	assert!(app.preferences.values.outline_pinned);
+	assert!(app.interaction.overlays.outline.open());
+	assert_eq!(app.outline_inset(), 300.0);
+	assert_eq!(app.view_geometry().clip().w, 900.0);
+	assert_eq!(app.view_geometry().right, 300.0);
+	assert_eq!(app.options().width, 860.0);
+	assert!((app.view_geometry().left - 70.0).abs() < 0.01);
+	app.show_document_scrollbar(Instant::now());
+	let bar = app
+		.document_scrollbar()
+		.expect("pinned body keeps its scrollbar");
+	let (track, _) = bar.bars();
+	assert_eq!(track.x + track.w, 900.0);
+	let drawer = app.outline_drawer();
+	app.interaction
+		.pointer
+		.move_to((drawer.x + 20.0, drawer.y + 80.0));
+	assert!(app.pointer_in_outline());
+	// A press on reading text neither closes the drawer nor loses selection.
+	let placed = &app.readers.session.display.snapshot.blocks[0];
+	let (command, _, rect) = placed.clusters().next().unwrap();
+	let rect = app
+		.view_geometry()
+		.window_rect(placed.rect(command, rect).unwrap());
+	let point = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+	assert!(
+		app.document_interaction()
+			.contains_text(markview_interaction::Point::new(point.0, point.1))
+	);
+	app.interaction.pointer.move_to(point);
+	app.pointer_pressed();
+	assert!(app.interaction.overlays.outline.open());
+	assert!(app.interaction.selection.is_some());
+	app.pointer_released();
+	// Heading navigation keeps the pinned drawer open.
+	app.action(Command::Document(DocumentCommand::OutlineGoto(1)));
+	assert!(app.interaction.overlays.outline.open());
+	// Arrow keys still scroll the document rather than moving outline selection.
+	let start = app.readers.session.scrolling.offset;
+	assert!(app.key_pressed(&Key::Named(NamedKey::ArrowDown)));
+	app.readers.session.advance_scroll(
+		Instant::now() + Duration::from_secs(1),
+		app.viewport(),
+	);
+	assert!(app.readers.session.scrolling.offset > start);
+	// Ctrl+B hides and reopens in pinned mode, saving visibility separately.
+	app.action(Command::Document(DocumentCommand::Outline));
+	assert!(!app.interaction.overlays.outline.open());
+	assert!(app.preferences.values.outline_pinned);
+	assert!(!app.preferences.values.outline_visible);
+	assert_eq!(app.outline_inset(), 0.0);
+	assert_eq!(app.options().width, 1000.0);
+	app.action(Command::Document(DocumentCommand::Outline));
+	assert!(app.interaction.overlays.outline.open());
+	assert_eq!(app.outline_inset(), 300.0);
+	assert!(app.preferences.values.outline_visible);
+	// Unpinning leaves it visible as a temporary overlay with no reserved width.
+	app.action(Command::Settings(SettingsCommand::OutlinePinned));
+	assert!(!app.preferences.values.outline_pinned);
+	assert!(app.interaction.overlays.outline.open());
+	assert_eq!(app.outline_inset(), 0.0);
+	assert_eq!(app.view_geometry().clip().w, 1200.0);
+}
+
+#[test]
+fn pinned_outline_coexists_with_folder_and_ignores_phone_layout() {
+	use crate::app::folder::Tree;
+	use crate::state::SettingsCommand;
+	let source = format!("# One\n\n## Two\n\n{}", "Body line.\n\n".repeat(60));
+	let (mut app, _) = reader(&source, 760.0);
+	let dir = crate::test_support::TestDir::new();
+	std::fs::write(dir.path().join("note.md"), "# Note").unwrap();
+	app.folder.tree = Some(Tree::read(dir.path().into()).unwrap());
+	app.set_folder_open(true);
+	app.advance_drawers(Instant::now() + std::time::Duration::from_secs(1));
+	app.action(Command::Settings(SettingsCommand::OutlinePinned));
+	assert!(app.folder.open);
+	assert_eq!(app.folder_inset(), 260.0);
+	assert_eq!(app.outline_inset(), 300.0);
+	assert_eq!(app.options().width, 600.0);
+	assert_eq!(app.view_geometry().clip().w, 900.0);
+	assert!((app.view_geometry().left - 280.0).abs() < 0.01);
+	// The phone layout keeps the mobile drawer behavior even with the preference.
+	app.tab_strip.phone = true;
+	assert_eq!(app.outline_inset(), 0.0);
+}
+
+#[test]
+fn narrow_pinned_overlay_dismisses_outside_click_without_clearing_pin() {
+	use crate::app::folder::Tree;
+	use crate::state::SettingsCommand;
+	let source = format!("# One\n\n## Two\n\n{}", "Body line.\n\n".repeat(60));
+	let (mut app, _) = reader(&source, 760.0);
+	let dir = crate::test_support::TestDir::new();
+	std::fs::write(dir.path().join("note.md"), "# Note").unwrap();
+	app.folder.tree = Some(Tree::read(dir.path().into()).unwrap());
+	app.set_folder_open(true);
+	app.preferences.values.folder_width = 600.0;
+	app.preferences.values.outline_width = 600.0;
+	app.advance_drawers(Instant::now() + std::time::Duration::from_secs(1));
+	app.action(Command::Settings(SettingsCommand::OutlinePinned));
+	assert!(app.preferences.values.outline_pinned);
+	assert!(app.interaction.overlays.outline.open());
+	assert_eq!(app.outline_inset(), 0.0);
+	app.interaction.pointer.move_to((100.0, 10.0));
+	app.pointer_pressed();
+	assert!(!app.interaction.overlays.outline.open());
+	assert!(app.preferences.values.outline_pinned);
+	app.pointer_released();
 }

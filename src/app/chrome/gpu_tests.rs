@@ -158,6 +158,7 @@ fn settings_and_selection_frame() -> Result<()> {
 		renderer.set_stylesheet(settings.stylesheet.clone());
 		let horizontal = HashMap::new();
 		let view = View {
+			right: 0.0,
 			hovered_link: None,
 			held_overflow: None,
 			width: (width * 1.25) as u32,
@@ -350,6 +351,7 @@ fn notice_strip_and_confirmation_frames() -> Result<()> {
 			horizontal: &horizontal,
 			selection: None,
 			revision: 1,
+			right: 0.0,
 			hovered_link: None,
 			held_overflow: None,
 		};
@@ -625,6 +627,7 @@ fn tab_strip_frames_clip_overflow_at_fractional_dpi() -> Result<()> {
 			horizontal: &horizontal,
 			selection: None,
 			revision: 0,
+			right: 0.0,
 			hovered_link: None,
 			held_overflow: None,
 		};
@@ -740,6 +743,7 @@ fn sidebar_icon_has_a_solid_left_pane() -> Result<()> {
 			horizontal: &horizontal,
 			selection: None,
 			revision: 0,
+			right: 0.0,
 			hovered_link: None,
 			held_overflow: None,
 		};
@@ -791,6 +795,7 @@ fn exclusion_icon_keeps_its_minus_cutout_transparent() -> Result<()> {
 			horizontal: &horizontal,
 			selection: None,
 			revision: 0,
+			right: 0.0,
 			hovered_link: None,
 			held_overflow: None,
 		};
@@ -852,6 +857,7 @@ fn icons_keep_their_optical_centre_at_fractional_dpi() -> Result<()> {
 			horizontal: &horizontal,
 			selection: None,
 			revision: 0,
+			right: 0.0,
 			hovered_link: None,
 			held_overflow: None,
 		};
@@ -1100,6 +1106,7 @@ fn export_panel_frames() -> Result<()> {
 			bottom: 10.0,
 			theme,
 			horizontal: &HashMap::new(),
+			right: 0.0,
 			hovered_link: None,
 			held_overflow: None,
 		};
@@ -2033,6 +2040,7 @@ fn redesigned_chrome_frames() -> Result<()> {
 						horizontal: &horizontal,
 						selection: None,
 						revision: 1,
+						right: 0.0,
 						hovered_link: None,
 						held_overflow: None,
 					};
@@ -2184,6 +2192,7 @@ fn button_feedback_frames() -> Result<()> {
 				horizontal: &horizontal,
 				selection: None,
 				revision: 0,
+				right: 0.0,
 				hovered_link: None,
 				held_overflow: None,
 			};
@@ -2285,6 +2294,7 @@ fn cjk_ui_weight_comparison() -> Result<()> {
 				horizontal: &horizontal,
 				selection: None,
 				revision: 0,
+				right: 0.0,
 				hovered_link: None,
 				held_overflow: None,
 			};
@@ -2373,6 +2383,7 @@ fn outline_drawer_frames() -> Result<()> {
 			Some(1),
 			outline::rect(width, height, TOP),
 			Lang::En,
+			Some(false),
 		));
 		let horizontal = HashMap::new();
 		let view = View {
@@ -2387,6 +2398,7 @@ fn outline_drawer_frames() -> Result<()> {
 			bottom: 10.0,
 			theme: settings.theme,
 			horizontal: &horizontal,
+			right: 0.0,
 			hovered_link: None,
 			held_overflow: None,
 		};
@@ -2491,6 +2503,7 @@ fn preview_card_frame() -> Result<()> {
 				horizontal: &horizontal,
 				selection: None,
 				revision: 0,
+				right: 0.0,
 				hovered_link: None,
 				held_overflow: None,
 			};
@@ -2671,6 +2684,7 @@ fn artist_reader_frames() -> Result<()> {
 					Some(1),
 					drawer,
 					Lang::ZhHans,
+					Some(false),
 				));
 			}
 			let counts = markview_layout::text::TextCounts::of(
@@ -2702,6 +2716,7 @@ fn artist_reader_frames() -> Result<()> {
 				horizontal: &horizontal,
 				selection: None,
 				revision: 1,
+				right: 0.0,
 				hovered_link: None,
 				held_overflow: None,
 			};

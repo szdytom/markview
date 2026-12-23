@@ -266,6 +266,7 @@ fn render_preview(args: LaunchOptions) -> Result<()> {
 	let horizontal = HashMap::new();
 	let view = View {
 		selection: None,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 		scroll: args.scroll,

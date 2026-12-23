@@ -74,6 +74,7 @@ fn render_popup_scene(
 		horizontal: &Default::default(),
 		selection: None,
 		revision: 0,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};
@@ -625,6 +626,7 @@ fn interactive_popup_renders_selection_and_a_visible_scrollbar()
 		horizontal: &app.readers.session.display.horizontal,
 		selection: None,
 		revision: 0,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};

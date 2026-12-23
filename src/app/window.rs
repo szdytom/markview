@@ -1005,12 +1005,16 @@ impl<P: super::SendEvent> App<P> {
 				self.open_new_search();
 			}
 			Key::Named(NamedKey::ArrowDown)
-				if self.interaction.outline_owns_input() =>
+				if self
+					.interaction
+					.outline_owns_keyboard(self.outline_pinned_docked()) =>
 			{
 				self.move_outline(1)
 			}
 			Key::Named(NamedKey::ArrowUp)
-				if self.interaction.outline_owns_input() =>
+				if self
+					.interaction
+					.outline_owns_keyboard(self.outline_pinned_docked()) =>
 			{
 				self.move_outline(-1)
 			}
@@ -1019,11 +1023,12 @@ impl<P: super::SendEvent> App<P> {
 			}
 			Key::Named(NamedKey::Enter) => {
 				let buttons = self.buttons();
-				if let Some(action) = self.interaction.enter_action(
+				if let Some(action) = self.interaction.enter_action_pinned(
 					buttons
 						.iter()
 						.filter(|b| b.enabled)
 						.map(|b| (b.id, b.action)),
+					self.outline_pinned_docked(),
 				) {
 					self.action(action);
 				}
@@ -1139,9 +1144,18 @@ impl<P: super::SendEvent> App<P> {
 		self.interaction.panels.set_grab(None);
 		self.folder.grab = None;
 		self.interaction.panels.sidebar_mut().clear();
+		let before_width = self.options().width;
 		self.interaction.close_outline();
+		self.remember_outline_visibility();
+		if self.outline_pinned()
+			&& !self.interaction.overlays.outline.backlinks()
+		{
+			self.interaction.overlays.outline.clear_animation();
+		}
 		if self.folder.open {
 			self.set_folder_open(false);
+			self.request(false);
+		} else if self.options().width != before_width {
 			self.request(false);
 		}
 		self.refresh_hover();

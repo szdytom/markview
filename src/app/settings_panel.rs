@@ -53,6 +53,7 @@ pub(super) enum Message {
 	Size(i8),
 	Width(i8),
 	SidebarWidth(crate::settings::Sidebar, i8),
+	OutlinePinned,
 	Align,
 	Hyphens,
 	CodeWrap,
@@ -144,6 +145,9 @@ impl Message {
 				sidebar,
 				delta,
 			)) => Self::SidebarWidth(sidebar, delta),
+			Command::Settings(SettingsCommand::OutlinePinned) => {
+				Self::OutlinePinned
+			}
 			_ => return None,
 		})
 	}
@@ -152,6 +156,7 @@ pub(super) enum Effect {
 	Persist(Option<Setting>),
 	Reflow,
 	SidebarResize(crate::settings::Sidebar),
+	SyncOutlinePin,
 	ReloadStyles,
 	CloseDropdown,
 	SyncSession,
@@ -210,6 +215,10 @@ impl Component for Model {
 					+ f32::from(delta) * crate::settings::SIDEBAR_WIDTH_STEP;
 				self.values.set_sidebar_width(sidebar, width);
 				Setting::SidebarWidth(sidebar)
+			}
+			Message::OutlinePinned => {
+				self.values.outline_pinned = !self.values.outline_pinned;
+				Setting::OutlinePinned
 			}
 			Message::Align => {
 				self.values.justify = !self.values.justify;
@@ -339,6 +348,10 @@ impl Component for Model {
 			Setting::SidebarWidth(sidebar) => {
 				update.effects.push(Effect::SidebarResize(sidebar));
 			}
+			Setting::OutlinePinned => {
+				update.effects.push(Effect::SyncOutlinePin);
+			}
+			Setting::OutlineVisible => {}
 			Setting::PreviewSize(_)
 			| Setting::PreviewDelay
 			| Setting::ScrollSpeed
@@ -419,6 +432,44 @@ mod tests {
 				[Effect::Persist(Some(Setting::PreviewDelay))]
 			));
 		}
+	}
+
+	#[test]
+	fn outline_pin_command_persists_and_syncs_the_drawer() {
+		let mut model = Model::default();
+		assert!(!model.values.outline_pinned);
+		let update = model.update(
+			Message::from_command(Command::Settings(
+				SettingsCommand::OutlinePinned,
+			))
+			.unwrap(),
+		);
+		assert!(model.values.outline_pinned);
+		assert!(update.effects.iter().any(|effect| matches!(
+			effect,
+			Effect::Persist(Some(Setting::OutlinePinned))
+		)));
+		assert!(
+			update
+				.effects
+				.iter()
+				.any(|effect| matches!(effect, Effect::SyncOutlinePin))
+		);
+		assert!(
+			!update
+				.effects
+				.iter()
+				.any(|effect| matches!(effect, Effect::Reflow))
+		);
+		let update = model.update(Message::OutlinePinned);
+		assert!(!model.values.outline_pinned);
+		assert!(matches!(
+			update.effects.as_slice(),
+			[
+				Effect::Persist(Some(Setting::OutlinePinned)),
+				Effect::SyncOutlinePin
+			]
+		));
 	}
 
 	#[test]

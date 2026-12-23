@@ -835,6 +835,7 @@ fn find_keeps_the_thumb_visible_over_matching_text() -> anyhow::Result<()> {
 		horizontal: &session.display.horizontal,
 		selection: None,
 		revision: 1,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};
@@ -986,6 +987,7 @@ fn search_states_match_rendering_baselines() -> anyhow::Result<()> {
 			bottom: HEIGHT + 10.0,
 			theme: if dark { Theme::Dark } else { Theme::Light },
 			horizontal: &session.display.horizontal,
+			right: 0.0,
 			hovered_link: None,
 			held_overflow: None,
 		};

@@ -120,6 +120,7 @@ fn diagrams_match_rendering_baselines() -> Result<()> {
 				horizontal: &horizontal,
 				selection: None,
 				revision: 1,
+				right: 0.0,
 				hovered_link: None,
 				held_overflow: None,
 			};

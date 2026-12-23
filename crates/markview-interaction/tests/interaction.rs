@@ -104,6 +104,7 @@ fn hover_and_hits_follow_viewport_and_horizontal_motion() {
 	let viewport = Viewport {
 		width: 200.0,
 		height: 100.0,
+		right: 0.0,
 		left: 20.0,
 		top: 10.0,
 		bottom: 10.0,

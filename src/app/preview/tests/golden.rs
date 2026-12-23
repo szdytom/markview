@@ -149,6 +149,7 @@ pub(super) fn capture_frame(
 		horizontal: &app.readers.session.display.horizontal,
 		selection: None,
 		revision: app.readers.session.accepted_revision,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};

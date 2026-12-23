@@ -690,7 +690,10 @@ impl<P: super::SendEvent> App<P> {
 			}
 			Some(Tap::ClearSelection) => {
 				self.interaction.clear_selection();
-				self.interaction.close_outline();
+				if !self.outline_pinned_docked() {
+					self.interaction.close_outline();
+					self.remember_outline_visibility();
+				}
 				None
 			}
 			Some(Tap::DismissDropdown) => {

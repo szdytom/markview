@@ -30,8 +30,13 @@ const DISCLOSURE: f32 = 18.0;
 const HEADER_BUTTON: f32 = 28.0;
 const HEADER_GAP: f32 = 4.0;
 
-pub(super) fn backlinks_button(drawer: Rect, lang: Lang) -> Option<Button> {
-	let right = INSET + 2.0 * (HEADER_BUTTON + HEADER_GAP);
+pub(super) fn backlinks_button(
+	drawer: Rect,
+	lang: Lang,
+	pin: Option<bool>,
+) -> Option<Button> {
+	let header_buttons = if pin.is_some() { 3.0 } else { 2.0 };
+	let right = INSET + header_buttons * (HEADER_BUTTON + HEADER_GAP);
 	let width = 90.0;
 	if drawer.w < right + width + 74.0 {
 		return None;
@@ -50,8 +55,12 @@ pub(super) fn backlinks_button(drawer: Rect, lang: Lang) -> Option<Button> {
 	Some(button)
 }
 
-pub(super) fn header_buttons(drawer: Rect, lang: Lang) -> [Button; 2] {
-	[
+pub(super) fn header_buttons(
+	drawer: Rect,
+	lang: Lang,
+	pin: Option<bool>,
+) -> Vec<Button> {
+	let mut buttons: Vec<Button> = [
 		(
 			lang.outline_expand_all(),
 			Command::Document(DocumentCommand::OutlineExpandAll),
@@ -63,6 +72,7 @@ pub(super) fn header_buttons(drawer: Rect, lang: Lang) -> [Button; 2] {
 			super::icons::COLLAPSE_ALL,
 		),
 	]
+	.into_iter()
 	.map(|(label, action, icon)| {
 		let offset =
 			if action == Command::Document(DocumentCommand::OutlineExpandAll) {
@@ -84,6 +94,30 @@ pub(super) fn header_buttons(drawer: Rect, lang: Lang) -> [Button; 2] {
 		button.kind = components::ButtonKind::Quiet;
 		button
 	})
+	.collect();
+	if let Some(pinned) = pin {
+		let mut button = components::button(
+			if pinned {
+				lang.outline_unpin()
+			} else {
+				lang.outline_pin()
+			},
+			Command::Settings(crate::state::SettingsCommand::OutlinePinned),
+			Rect {
+				x: drawer.x + drawer.w
+					- INSET
+					- (3.0 * HEADER_BUTTON + 2.0 * HEADER_GAP),
+				y: drawer.y + (HEADER - HEADER_BUTTON) / 2.0,
+				w: HEADER_BUTTON,
+				h: HEADER_BUTTON,
+			},
+		);
+		button.icon = Some(super::icons::PIN);
+		button.kind = components::ButtonKind::Quiet;
+		button.active = pinned;
+		buttons.push(button);
+	}
+	buttons
 }
 
 /// The drawer's rectangle, from `top` down to just above the footer.
@@ -292,6 +326,10 @@ pub(in crate::app) fn normalize(
 /// button condition's active background. The keyboard selection gets an accent
 /// bar, so the two never have to be confused.
 #[cfg(test)]
+#[expect(
+	clippy::too_many_arguments,
+	reason = "one argument per borrowed outline paint input plus the desktop pin state"
+)]
 pub(super) fn draw(
 	ui: &mut TextShaper,
 	interaction: &crate::app::widgets::Drawn<'_>,
@@ -300,6 +338,7 @@ pub(super) fn draw(
 	current: Option<usize>,
 	drawer: Rect,
 	lang: Lang,
+	pin: Option<bool>,
 ) -> Vec<Draw> {
 	let rows = Row::sequential(&tree.rows(entries));
 	draw_with_rows(
@@ -313,6 +352,7 @@ pub(super) fn draw(
 		current,
 		drawer,
 		lang,
+		pin,
 	)
 }
 
@@ -329,6 +369,7 @@ pub(super) fn draw_with_rows(
 	current: Option<usize>,
 	drawer: Rect,
 	lang: Lang,
+	pin: Option<bool>,
 ) -> Vec<Draw> {
 	let Body {
 		entries,
@@ -351,6 +392,7 @@ pub(super) fn draw_with_rows(
 	];
 	let weight = ui.appearance.weight;
 	ui.appearance.weight = 700;
+	let header_count = 2.0 + f32::from(pin.is_some());
 	out.extend(components::label(
 		ui,
 		lang.outline_contents(),
@@ -358,14 +400,16 @@ pub(super) fn draw_with_rows(
 		Rect {
 			x: drawer.x + INSET,
 			y: drawer.y,
-			w: (drawer.w - 2.0 * INSET - 2.0 * (HEADER_BUTTON + HEADER_GAP))
+			w: (drawer.w
+				- 2.0 * INSET
+				- header_count * (HEADER_BUTTON + HEADER_GAP))
 				.max(0.0),
 			h: HEADER,
 		},
 		C::Muted,
 	));
 	ui.appearance.weight = weight;
-	for button in header_buttons(drawer, lang) {
+	for button in header_buttons(drawer, lang, pin) {
 		out.extend(components::draw_button(ui, interaction, &button, true));
 	}
 	if entries.is_empty() {

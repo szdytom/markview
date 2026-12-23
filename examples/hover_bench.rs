@@ -17,6 +17,7 @@ fn main() -> std::io::Result<()> {
 			let viewport = Viewport {
 				width: 960.,
 				height: 720.,
+				right: 0.,
 				top: 24.,
 				left: 48.,
 				bottom: 24.,

@@ -352,9 +352,13 @@ impl<P: SendEvent> App<P> {
 			return;
 		}
 		let workspace = &mut self.folder.backlinks;
-		let path = workspace.path(&self.readers.session);
-		let Some(path) = path else {
+		let Some(path) = workspace.path(&self.readers.session) else {
+			let before_width = self.options().width;
 			self.interaction.overlays.outline.set_backlinks(false);
+			self.remember_outline_visibility();
+			if self.options().width != before_width {
+				self.request(false);
+			}
 			return;
 		};
 		let incoming = workspace.incoming.get(path);
@@ -406,6 +410,7 @@ impl<P: SendEvent> App<P> {
 		if self.folder.backlinks.path(&self.readers.session).is_none() {
 			return;
 		}
+		let before_width = self.options().width;
 		if self.interaction.overlays.outline.open()
 			&& self.interaction.overlays.outline.backlinks()
 		{
@@ -420,6 +425,9 @@ impl<P: SendEvent> App<P> {
 			}
 			self.interaction.widgets.focus = None;
 			self.ensure_backlinks();
+		}
+		if self.options().width != before_width {
+			self.request(false);
 		}
 		self.redraw();
 	}

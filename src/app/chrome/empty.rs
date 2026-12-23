@@ -1118,6 +1118,7 @@ mod tests {
 							horizontal: &horizontal,
 							selection: None,
 							revision: 0,
+							right: 0.0,
 							hovered_link: None,
 							held_overflow: None,
 						};

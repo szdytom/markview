@@ -448,6 +448,7 @@ pub(crate) fn draw_tile(
 		bottom: 0.0,
 		theme,
 		horizontal: &horizontal,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};

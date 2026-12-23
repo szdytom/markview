@@ -1210,6 +1210,8 @@ fn settings_differing_from_default() -> ReaderSettings {
 		width: 888.0,
 		folder_width: 321.0,
 		outline_width: 333.0,
+		outline_pinned: true,
+		outline_visible: false,
 		tabs_width: 345.0,
 		justify: !default.justify,
 		hyphenate: !default.hyphenate,
@@ -1270,6 +1272,8 @@ fn changed_fields(
 		folder_width,
 		outline_width,
 		tabs_width,
+		outline_pinned,
+		outline_visible,
 		justify,
 		hyphenate,
 		justification,
@@ -1307,6 +1311,8 @@ fn expected_changes(field: Setting) -> Vec<&'static str> {
 			Sidebar::Outline => "outline_width",
 			Sidebar::Tabs => "tabs_width",
 		}],
+		Setting::OutlinePinned => vec!["outline_pinned"],
+		Setting::OutlineVisible => vec!["outline_visible"],
 		Setting::Justify => vec!["justify"],
 		Setting::Hyphenate => vec!["hyphenate"],
 		Setting::ParagraphIndent => vec!["paragraph_indent"],
@@ -1352,6 +1358,12 @@ fn assert_copied(from: &ReaderSettings, to: &ReaderSettings, field: Setting) {
 		Setting::Width => assert_eq!(to.width, from.width),
 		Setting::SidebarWidth(sidebar) => {
 			assert_eq!(to.sidebar_width(sidebar), from.sidebar_width(sidebar));
+		}
+		Setting::OutlinePinned => {
+			assert_eq!(to.outline_pinned, from.outline_pinned)
+		}
+		Setting::OutlineVisible => {
+			assert_eq!(to.outline_visible, from.outline_visible)
 		}
 		Setting::Justify => assert_eq!(to.justify, from.justify),
 		Setting::Hyphenate => assert_eq!(to.hyphenate, from.hyphenate),
@@ -1404,7 +1416,7 @@ fn assert_copied(from: &ReaderSettings, to: &ReaderSettings, field: Setting) {
 
 #[test]
 fn setting_all_keeps_the_persisted_order_and_count() {
-	assert_eq!(Setting::COUNT, 22);
+	assert_eq!(Setting::COUNT, 24);
 	assert_eq!(
 		Setting::ALL,
 		[
@@ -1415,6 +1427,8 @@ fn setting_all_keeps_the_persisted_order_and_count() {
 			Setting::SidebarWidth(Sidebar::Folder),
 			Setting::SidebarWidth(Sidebar::Outline),
 			Setting::SidebarWidth(Sidebar::Tabs),
+			Setting::OutlinePinned,
+			Setting::OutlineVisible,
 			Setting::Justify,
 			Setting::Hyphenate,
 			Setting::ParagraphIndent,
@@ -1475,6 +1489,8 @@ fn reader_settings_round_trip_through_config_for_non_option_fields() {
 	assert_eq!(back.width, settings.width);
 	assert_eq!(back.folder_width, settings.folder_width);
 	assert_eq!(back.outline_width, settings.outline_width);
+	assert_eq!(back.outline_pinned, settings.outline_pinned);
+	assert_eq!(back.outline_visible, settings.outline_visible);
 	assert_eq!(back.tabs_width, settings.tabs_width);
 	assert_eq!(back.justify, settings.justify);
 	assert_eq!(back.hyphenate, settings.hyphenate);
@@ -1633,6 +1649,40 @@ fn folder_preview_tabs_defaults_off_and_persists_explicit_on() {
 	let (loaded, warning) = SettingsStore::load(Some(path));
 	assert!(warning.is_none());
 	assert!(!loaded.settings().folder_preview_tabs);
+}
+
+#[test]
+fn outline_pinning_defaults_off_and_persists_visibility_separately() {
+	let dir = crate::test_support::TestDir::new();
+	let path = dir.path().join("settings.toml");
+	fs::write(&path, "font_size = 20\n").unwrap();
+	let (mut store, warning) = SettingsStore::load(Some(path.clone()));
+	assert!(warning.is_none());
+	let defaults = store.settings();
+	assert!(!defaults.outline_pinned);
+	assert!(defaults.outline_visible);
+	let mut settings = defaults;
+	settings.outline_pinned = true;
+	store.changed(&settings, Some(Setting::OutlinePinned));
+	store.flush().unwrap();
+	let text = fs::read_to_string(&path).unwrap();
+	assert!(text.contains("outline-pinned = true"), "{text}");
+	assert!(text.contains("outline-visible = true"), "{text}");
+	settings.outline_visible = false;
+	store.changed(&settings, Some(Setting::OutlineVisible));
+	store.flush().unwrap();
+	let (loaded, warning) = SettingsStore::load(Some(path.clone()));
+	assert!(warning.is_none());
+	assert!(loaded.settings().outline_pinned);
+	assert!(!loaded.settings().outline_visible);
+	assert_eq!(loaded.settings().font_size, 20.0);
+	let (mut store, _) = SettingsStore::load(Some(path.clone()));
+	store.changed(&ReaderSettings::default(), None);
+	store.flush().unwrap();
+	let (loaded, warning) = SettingsStore::load(Some(path));
+	assert!(warning.is_none());
+	assert!(!loaded.settings().outline_pinned);
+	assert!(loaded.settings().outline_visible);
 }
 
 #[test]

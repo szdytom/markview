@@ -1210,6 +1210,7 @@ fn gpu_frame_draws_decoded_images() -> Result<()> {
 		bottom: 0.,
 		theme: crate::render::Theme::Light,
 		horizontal: &horizontal,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};

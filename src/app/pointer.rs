@@ -537,10 +537,12 @@ impl<P: super::SendEvent> App<P> {
 				)
 			) && button.rect.contains(x, y)
 		});
-		if self.interaction.close_outline_if_outside(
-			self.pointer_in_outline(),
-			on_outline_toggle,
-		) {
+		if !self.outline_pinned_docked()
+			&& self.interaction.close_outline_if_outside(
+				self.pointer_in_outline(),
+				on_outline_toggle,
+			) {
+			self.remember_outline_visibility();
 			self.redraw();
 		}
 		self.pointer_in_folder() && self.begin_folder_drag()

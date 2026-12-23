@@ -74,6 +74,8 @@ pub(crate) enum SettingsCommand {
 	/// Step the reader's scroll-speed multiplier by whole steps.
 	ScrollSpeed(i8),
 	SidebarWidth(crate::settings::Sidebar, i8),
+	/// Keep the table of contents docked beside the document on desktop.
+	OutlinePinned,
 	/// First-line paragraph indent in whole em units.
 	Indent(u8),
 	CjkType(markview_layout::style::CjkType),

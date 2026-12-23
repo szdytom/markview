@@ -195,6 +195,7 @@ fn ui_styles_match_rendering_baselines() -> Result<()> {
 				horizontal: &horizontal,
 				selection: None,
 				revision: 1,
+				right: 0.0,
 				hovered_link: None,
 				held_overflow: None,
 			};
@@ -308,6 +309,7 @@ fn phone_sidebar_match_rendering_baselines() -> Result<()> {
 					horizontal: &horizontal,
 					selection: None,
 					revision: 1,
+					right: 0.0,
 					hovered_link: None,
 					held_overflow: None,
 				};

@@ -78,6 +78,7 @@ pub struct View<'a> {
 	pub left: f32,
 	pub top: f32,
 	pub bottom: f32,
+	pub right: f32,
 	pub theme: Theme,
 	pub horizontal: &'a HashMap<(usize, usize), f32>,
 	pub hovered_link: Option<markview_layout::scene::LinkRef<'a>>,
@@ -93,6 +94,7 @@ impl View<'_> {
 			left: self.left,
 			top: self.top,
 			bottom: self.bottom,
+			right: self.right,
 			scroll: self.scroll,
 		}
 	}

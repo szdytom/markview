@@ -82,11 +82,11 @@ macro_rules! settings_schema {
 	) => {
 		impl Setting {
 			/// Every persisted setting, in the order the settings page resets.
-			pub const ALL: [Self; 26] =
+			pub const ALL: [Self; 28] =
 				[ $( Setting::$variant $(($arg))? ),* ];
 			/// The number of `Setting` variants.
 			#[allow(dead_code, reason = "The settings tests assert this count.")]
-			pub const COUNT: usize = 22;
+			pub const COUNT: usize = 24;
 		}
 		impl ReaderSettings {
 			pub fn copy_field(&mut self, other: &Self, field: Setting) {
@@ -159,6 +159,8 @@ settings_schema! {
 			special: copy_sidebar;
 		SidebarWidth(Sidebar::Tabs) => tabs_width : tabs_width, copy,
 			special: copy_sidebar;
+		OutlinePinned => outline_pinned : outline_pinned, copy;
+		OutlineVisible => outline_visible : outline_visible, copy;
 		Justify => justify : justify, copy;
 		Hyphenate => hyphenate : hyphenate, copy;
 		ParagraphIndent => paragraph_indent : paragraph_indent, copy;

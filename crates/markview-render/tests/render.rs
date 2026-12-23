@@ -47,6 +47,7 @@ fn view<'a>(
 		horizontal,
 		selection: None,
 		revision: 1,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	}

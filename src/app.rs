@@ -518,6 +518,13 @@ impl<P: SendEvent> App<P> {
 				.map(|path| path.with_file_name("workspaces.json")),
 		);
 		let scroll_wake = proxy.clone();
+		let mut interaction = InteractionState::default();
+		if outline::pin_supported(false)
+			&& preferences.values.outline_pinned
+			&& preferences.values.outline_visible
+		{
+			interaction.overlays.outline.set_open(true);
+		}
 		Self {
 			native_events: Default::default(),
 			surface_insets: [0.0; 4],
@@ -528,7 +535,7 @@ impl<P: SendEvent> App<P> {
 			native_frame: None,
 			native_tab_end: Default::default(),
 			native_scrollbar: Default::default(),
-			interaction: InteractionState::default(),
+			interaction,
 			controls: None,
 			gestures: gestures::GestureState::default(),
 			readers: tabs::Tabs::default(),
@@ -675,17 +682,21 @@ impl<P: SendEvent> App<P> {
 	}
 	pub(super) fn view_geometry(&self) -> markview_layout::scene::Viewport {
 		let (width, height, _) = self.dimensions();
-		let inset = if chrome::folder::docked(width, self.tab_strip.phone) {
+		let left_inset = if chrome::folder::docked(width, self.tab_strip.phone)
+		{
 			self.folder_chrome_inset()
 		} else {
 			0.
 		};
+		let right = self.outline_inset();
 		markview_layout::scene::Viewport {
 			width,
 			height,
-			left: inset
+			right,
+			left: left_inset
 				+ ((width
-					- inset
+					- left_inset
+					- right
 					- self.readers.session.display.snapshot.width)
 					/ 2.0)
 					.max(20.0),
@@ -712,7 +723,8 @@ impl<P: SendEvent> App<P> {
 	}
 	pub(super) fn options(&self) -> LayoutOptions {
 		let mut options = self.preferences.values.layout_options(
-			self.dimensions().0 - self.folder_inset(),
+			(self.dimensions().0 - self.folder_inset() - self.outline_inset())
+				.max(0.0),
 			self.args.options.greedy,
 			&self.fonts_config,
 		);

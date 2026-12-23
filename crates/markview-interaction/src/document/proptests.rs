@@ -98,7 +98,7 @@ proptest! {
 	) {
 		let snapshot = fixture(f32::from(block_y), 160.0);
 		let viewport = Viewport {
-			width: 200.0, height: f32::from(24 + viewport_height), left: 12.0,
+			width: 200.0, height: f32::from(24 + viewport_height), right: 0.0, left: 12.0,
 			top: 16.0, bottom: 8.0, scroll: f32::from(scroll),
 		};
 		let horizontal = Horizontal::from([((0, 0), f32::from(offset))]);
@@ -134,7 +134,7 @@ proptest! {
 	) {
 		let snapshot = fixture(f32::from(block_y), 160.0);
 		let horizontal = Horizontal::from([((0, 0), f32::from(horizontal_offset))]);
-		let viewport = Viewport { width: 200.0, height: 240.0, left: f32::from(left), top: f32::from(top), bottom: 16.0, scroll: f32::from(scroll) };
+		let viewport = Viewport { width: 200.0, height: 240.0, right: 0.0, left: f32::from(left), top: f32::from(top), bottom: 16.0, scroll: f32::from(scroll) };
 		let context = DocumentInteraction { snapshot: &snapshot, viewport, horizontal: &horizontal, revision: 1 };
 		let offset = horizontal_offset.clamp(0, 96);
 		// Half-pixel probes avoid ambiguous zero-area contacts at clipping edges.
@@ -186,7 +186,7 @@ proptest! {
 		extra in 1u16..201, operations in prop::collection::vec((any::<bool>(), -256i16..257), 0..48), thickness in 1u16..17,
 	) {
 		let snapshot = fixture(0.0, 64.0 + f32::from(extra));
-		let viewport = Viewport { width: 200.0, height: 200.0, left: 10.0, top: 10.0, bottom: 10.0, scroll: 0.0 };
+		let viewport = Viewport { width: 200.0, height: 200.0, right: 0.0, left: 10.0, top: 10.0, bottom: 10.0, scroll: 0.0 };
 		let mut horizontal = Horizontal::from([((7, 7), 42.0)]);
 		let mut expected = None;
 		for (inside, delta) in [(true, 256), (true, -256), (false, 256)].into_iter().chain(operations) {

@@ -48,6 +48,7 @@ impl<'a> DocumentView<'a> {
 				viewport: Viewport {
 					width: rect.w / scale,
 					height: rect.h / scale,
+					right: 0.0,
 					left: 0.0,
 					top: 0.0,
 					bottom: 0.0,

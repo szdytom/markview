@@ -1746,6 +1746,7 @@ fn render_footnote_preview(styled: bool) -> anyhow::Result<()> {
 		horizontal: &app.readers.session.display.horizontal,
 		selection: None,
 		revision: 0,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};

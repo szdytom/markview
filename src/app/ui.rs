@@ -183,6 +183,9 @@ impl<P: super::SendEvent> App<P> {
 					settings_panel::Effect::SidebarResize(sidebar) => {
 						self.sidebar_resized(sidebar)
 					}
+					settings_panel::Effect::SyncOutlinePin => {
+						self.sync_outline_pin()
+					}
 					settings_panel::Effect::ReloadStyles => {
 						self.reload_styles()
 					}

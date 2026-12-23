@@ -18,6 +18,10 @@ empty query; Ctrl+F uses selected text or restores the previous query. Search is
 literal, case-insensitive by default, with case and whole-word options. Typing
 keeps your position; navigating a result opens enclosing collapsed sections.
 
+On desktop, click the pin beside Expand all and Collapse all to
+[keep the table of contents open](settings.md#pinned-table-of-contents).
+The text reflows and centers in the remaining space.
+
 Select and copy reading text with Ctrl+C. Code-block copy buttons copy the whole
 block, including offscreen text and original whitespace. Wide code blocks and
 tables scroll horizontally within the page.
@@ -42,7 +46,7 @@ search visibility, query and options, but does not restore search input focus.
 | `/` | Start an empty document search |
 | `Ctrl+F` | Find the selection or reopen the previous query |
 | `Enter` / `Shift+Enter`, `F3` / `Shift+F3` | Next or previous search result |
-| `Ctrl+B` | Open the table of contents |
+| `Ctrl+B` | Hide or reopen the table of contents |
 | `Ctrl+T` | Open a blank page |
 | `Ctrl+N` | Open a new window |
 | `Ctrl+E` | Export the document |

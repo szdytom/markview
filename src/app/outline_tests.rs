@@ -97,3 +97,47 @@ fn the_drawer_claims_presses_over_a_row_and_over_its_background() {
 		drawer.y + 60.0
 	));
 }
+
+#[test]
+fn pinned_width_reserves_only_when_reading_space_allows_and_prefers_desktop() {
+	// No folder, wide window: reserve the outline's full width.
+	assert_eq!(
+		reserved_width(1200.0, 0.0, 300.0, false, true, true, false),
+		300.0
+	);
+	// Folder and outline coexist while a reading column remains.
+	assert_eq!(
+		reserved_width(1200.0, 260.0, 300.0, false, true, true, false),
+		300.0
+	);
+	assert_eq!(
+		reserved_width(1000.0, 260.0, 300.0, false, true, true, false),
+		300.0
+	);
+	// Narrower windows fall back to an overlay without changing the preference.
+	assert_eq!(
+		reserved_width(900.0, 260.0, 300.0, false, true, true, false),
+		0.0
+	);
+	assert_eq!(
+		reserved_width(600.0, 0.0, 300.0, false, true, true, false),
+		0.0
+	);
+	// Hidden, unpinned, backlinks and phone layouts reserve nothing.
+	assert_eq!(
+		reserved_width(1200.0, 0.0, 300.0, false, true, false, false),
+		0.0
+	);
+	assert_eq!(
+		reserved_width(1200.0, 0.0, 300.0, false, false, true, false),
+		0.0
+	);
+	assert_eq!(
+		reserved_width(1200.0, 0.0, 300.0, false, true, true, true),
+		0.0
+	);
+	assert_eq!(
+		reserved_width(1200.0, 0.0, 300.0, true, true, true, false),
+		0.0
+	);
+}

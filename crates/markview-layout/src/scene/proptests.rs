@@ -215,7 +215,7 @@ proptest! {
 		left in 0i16..100, top in 0i16..100, bottom in 0i16..100, scroll in 0i16..1000,
 		x in -100i16..1001, y in -100i16..1001,
 	) {
-		let viewport = Viewport { width: 640.0, height: 480.0, left: f32::from(left), top: f32::from(top), bottom: f32::from(bottom), scroll: f32::from(scroll) };
+		let viewport = Viewport { width: 640.0, height: 480.0, right: 0.0, left: f32::from(left), top: f32::from(top), bottom: f32::from(bottom), scroll: f32::from(scroll) };
 		let (wx, wy) = (f32::from(x), f32::from(y));
 		prop_assert_eq!(viewport.document_point(wx, wy), (f32::from(x - left), f32::from(y - top + scroll)));
 		prop_assert_eq!(viewport.clip().contains(wx, wy), (0..=640).contains(&x) && top <= y && y <= 480 - bottom);

@@ -148,6 +148,10 @@ pub struct ReaderSettings {
 	pub folder_width: f32,
 	pub outline_width: f32,
 	pub tabs_width: f32,
+	/// Keep the table of contents docked beside the document on desktop.
+	pub outline_pinned: bool,
+	/// Whether the pinned table of contents was last visible.
+	pub outline_visible: bool,
 	pub justify: bool,
 	pub hyphenate: bool,
 	/// How far word spacing and letter spacing may move while justifying.
@@ -203,6 +207,8 @@ impl ReaderSettings {
 			folder_width: 260.0,
 			outline_width: 300.0,
 			tabs_width: 320.0,
+			outline_pinned: false,
+			outline_visible: true,
 			justify: true,
 			hyphenate: true,
 			justification: JustificationLimits::default(),
@@ -293,6 +299,8 @@ pub enum Setting {
 	FontSize,
 	Width,
 	SidebarWidth(Sidebar),
+	OutlinePinned,
+	OutlineVisible,
 	Justify,
 	Hyphenate,
 	ParagraphIndent,

@@ -103,6 +103,8 @@ impl Preferences {
 			width: args.options.width,
 			folder_width: settings.folder_width,
 			outline_width: settings.outline_width,
+			outline_pinned: settings.outline_pinned,
+			outline_visible: settings.outline_visible,
 			tabs_width: settings.tabs_width,
 			justify: args.options.justify,
 			hyphenate: args.options.hyphenate,

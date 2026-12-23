@@ -149,6 +149,7 @@ pub fn run(
 	let horizontal = HashMap::new();
 	let mut view = View {
 		selection: None,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 		revision: 0,

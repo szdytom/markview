@@ -359,6 +359,7 @@ mod tests {
 			bottom: 0.,
 			theme: Theme::Light,
 			horizontal: &HashMap::new(),
+			right: 0.0,
 			hovered_link: None,
 			held_overflow: None,
 		};

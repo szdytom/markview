@@ -39,26 +39,25 @@ impl Chrome<'_> {
 			|| self.interaction.overlays.modal_open()
 			|| self.interaction.overlays.viewer_open()
 			|| self.interaction.overlays.quick_open.open()
-			|| self.interaction.overlays.outline.open()
+			|| (self.interaction.overlays.outline.open()
+				&& self.outline_inset() == 0.0)
 		{
 			return Vec::new();
 		}
 		let clip = self.reading_clip();
 		let snapshot = &self.session.doc.display.snapshot;
-		let inset = if super::folder::docked(
-			self.frame.width,
-			self.session.strip.phone,
-		) {
-			clip.x
-		} else {
-			0.
-		};
-		let left =
-			inset + ((self.frame.width - inset - snapshot.width) / 2.).max(20.);
+		let left = clip.x
+			+ ((self.frame.width
+				- self.outline_inset()
+				- clip.x
+				- snapshot.width)
+				/ 2.)
+				.max(20.);
 		let scroll = self.session.doc.scrolling.offset;
 		let viewport = Viewport {
 			width: self.frame.width,
 			height: self.frame.height,
+			right: self.outline_inset(),
 			left,
 			top: clip.y,
 			bottom: self.frame.height - clip.y - clip.h,

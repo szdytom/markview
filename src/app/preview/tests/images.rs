@@ -443,6 +443,7 @@ fn reader_and_file_preview_keep_both_image_textures_across_frames() {
 		horizontal: &horizontal,
 		selection: None,
 		revision: 0,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};

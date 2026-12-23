@@ -1175,6 +1175,7 @@ fn gpu_restored_tabs_draw_images_after_switching_or_closing()
 		horizontal: &horizontal,
 		selection: None,
 		revision: 1,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};
@@ -2602,6 +2603,7 @@ fn folder_sidebar_renders_beside_the_document() -> anyhow::Result<()> {
 			horizontal: &horizontal,
 			selection: None,
 			revision: h.app.readers.session.accepted_revision,
+			right: 0.0,
 			hovered_link: None,
 			held_overflow: None,
 		};
@@ -3613,4 +3615,198 @@ fn cached_tab_activation_restores_the_window_title_without_a_reflow() {
 	assert_eq!(h.app.window_title(), "b.md — Markview");
 	h.app.new_page();
 	assert_eq!(h.app.window_title(), "Markview");
+}
+
+#[test]
+fn pinned_outline_survives_tab_switches_new_pages_and_reflow_keeps_its_place() {
+	use crate::state::{Command, SettingsCommand};
+	let mut h = Harness::new();
+	let long: String = (1..=180)
+		.map(|i| format!("## Heading {i}\n\nParagraph {i}.\n\n"))
+		.collect();
+	fs::write(h.dir.path().join("long.md"), format!("# Top\n\n{long}"))
+		.unwrap();
+	fs::write(h.dir.path().join("other.md"), "# Other\n\nText.").unwrap();
+	h.app.preferences.values.width = 1000.0;
+	h.open("long.md", 0);
+	h.app
+		.action(Command::Settings(SettingsCommand::OutlinePinned));
+	assert!(h.app.interaction.overlays.outline.open());
+	assert_eq!(h.app.outline_inset(), 300.0);
+	assert_eq!(h.app.options().width, 860.0);
+	// Pick a reading position in the middle, then hide and show the pinned
+	// outline so the reading column width changes.
+	let old = h.app.readers.session.display.snapshot.clone();
+	let target = old.height * 0.5;
+	let index = old
+		.blocks
+		.partition_point(|b| b.y <= target)
+		.saturating_sub(1);
+	let block = &old.blocks[index];
+	let local = target - block.y;
+	let block_id = block.id;
+	h.app.readers.session.scrolling.offset = target;
+	h.app.action(Command::Document(DocumentCommand::Outline));
+	assert!(!h.app.interaction.overlays.outline.open());
+	assert_eq!(h.app.options().width, 1000.0);
+	h.wait_images(0);
+	let placed = h
+		.app
+		.readers
+		.session
+		.display
+		.snapshot
+		.blocks
+		.iter()
+		.find(|b| b.id == block_id)
+		.expect("the reading block survives reflow");
+	let offset = h.app.readers.session.scrolling.offset;
+	assert!((offset - (placed.y + local)).abs() < 0.5);
+	// Ctrl+B reopens in pinned mode, and tab switches keep the drawer open.
+	h.app.action(Command::Document(DocumentCommand::Outline));
+	assert!(h.app.interaction.overlays.outline.open());
+	h.app.select_tab(0);
+	assert!(h.app.interaction.overlays.outline.open());
+	h.app.action(Command::Document(DocumentCommand::NewPage));
+	assert!(h.app.interaction.overlays.outline.open());
+	// A blank page still keeps the pinned outline visible; opening another
+	// document leaves it pinned as well.
+	h.open("other.md", 0);
+	assert!(h.app.interaction.overlays.outline.open());
+	assert_eq!(h.app.outline_inset(), 300.0);
+}
+
+#[test]
+fn pinning_and_unpinning_recenters_the_reading_column() {
+	use crate::state::{Command, SettingsCommand};
+	let mut h = Harness::new();
+	h.app.preferences.values.width = 1000.;
+	h.open("README.md", 2);
+	let original = h.app.options().width;
+	h.app.toggle_outline();
+	assert_eq!(original, h.app.options().width);
+	for pinned in [true, false] {
+		h.app
+			.action(Command::Settings(SettingsCommand::OutlinePinned));
+		h.wait_images(2);
+		assert_eq!(h.app.preferences.values.outline_pinned, pinned);
+		let target = h.app.options().width;
+		assert_eq!(target < original, pinned);
+		assert_eq!(h.app.readers.session.display.snapshot.width, target);
+		let drawer = h.app.outline_drawer();
+		let view = h.app.view_geometry();
+		assert_eq!(view.clip().w, if pinned { drawer.x } else { 1200. });
+		assert_eq!(
+			view.left * 2. + h.app.readers.session.display.snapshot.width,
+			view.clip().w
+		);
+	}
+}
+
+#[test]
+fn dragging_pinned_outline_past_docking_limit_restores_page_width() {
+	use crate::state::{Command, SettingsCommand};
+	let mut h = Harness::new();
+	h.app.folder.tree =
+		Some(crate::app::folder::Tree::read(h.dir.path().into()).unwrap());
+	h.app.set_folder_open(true);
+	h.app
+		.advance_drawers(Instant::now() + Duration::from_secs(1));
+	h.open("README.md", 2);
+	let original = h.app.options().width;
+	h.app.toggle_outline();
+	h.app
+		.action(Command::Settings(SettingsCommand::OutlinePinned));
+	h.wait_images(2);
+	assert!(h.app.options().width < original);
+	h.app.interaction.pointer.move_to((900., 150.));
+	assert!(h.app.begin_sidebar_resize());
+	h.app.interaction.pointer.move_to((680., 150.));
+	h.app.drag_sidebar();
+	h.wait_images(2);
+	assert_eq!(h.app.outline_inset(), 0.);
+	assert_eq!(h.app.options().width, original);
+	assert_eq!(h.app.readers.session.display.snapshot.width, original);
+	h.app.interaction.pointer.move_to((900., 150.));
+	h.app.drag_sidebar();
+	h.wait_images(2);
+	assert_eq!(h.app.outline_inset(), 300.);
+	assert!(h.app.options().width < original);
+	assert_eq!(
+		h.app.readers.session.display.snapshot.width,
+		h.app.options().width
+	);
+}
+
+#[test]
+fn escape_closes_pinned_outline_without_folder_and_restores_layout_width() {
+	use crate::state::{Command, SettingsCommand};
+	use winit::keyboard::{Key, NamedKey};
+	let mut h = Harness::new();
+	h.app.preferences.values.width = 1000.;
+	h.open("README.md", 2);
+	let original = h.app.options().width;
+	assert_eq!(original, 1000.);
+	h.app
+		.action(Command::Settings(SettingsCommand::OutlinePinned));
+	h.wait_images(2);
+	assert!(h.app.interaction.overlays.outline.open());
+	assert_eq!(h.app.outline_inset(), 300.);
+	assert_eq!(h.app.options().width, 860.);
+	assert_eq!(h.app.readers.session.display.snapshot.width, 860.);
+	assert!(h.app.key_pressed(&Key::Named(NamedKey::Escape)));
+	assert!(!h.app.interaction.overlays.outline.open());
+	assert_eq!(h.app.outline_inset(), 0.);
+	h.wait_images(2);
+	assert_eq!(h.app.options().width, original);
+	assert_eq!(h.app.readers.session.display.snapshot.width, original);
+}
+
+#[test]
+fn switching_to_backlinks_releases_pinned_width_and_keeps_overlay_input() {
+	use crate::state::{Command, SettingsCommand};
+	use winit::keyboard::{Key, NamedKey};
+	let mut h = Harness::new();
+	let folder = h.dir.path().join("links");
+	fs::create_dir(&folder).unwrap();
+	fs::write(folder.join("README.md"), "# Target\n").unwrap();
+	fs::write(folder.join("Source.md"), "[[README]]\n").unwrap();
+	h.app.preferences.values.width = 1000.;
+	h.app.open(folder);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while !h.app.folder.backlinks.complete()
+		|| h.app.readers.session.layout_pending
+	{
+		let event = h
+			.events
+			.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+			.unwrap();
+		h.app.handle_user_event(&StubLoop, event);
+	}
+	let original = h.app.options().width;
+	h.app
+		.action(Command::Settings(SettingsCommand::OutlinePinned));
+	h.wait_images(0);
+	assert!(h.app.interaction.overlays.outline.open());
+	assert_eq!(h.app.outline_inset(), 300.);
+	assert!(h.app.options().width < original);
+	h.app.action(Command::Document(DocumentCommand::Backlinks));
+	assert!(h.app.interaction.overlays.outline.open());
+	assert!(h.app.interaction.overlays.outline.backlinks());
+	assert_eq!(h.app.outline_inset(), 0.);
+	h.wait_images(0);
+	assert_eq!(h.app.options().width, original);
+	assert_eq!(h.app.readers.session.display.snapshot.width, original);
+	// Backlinks keeps normal overlay keyboard routing even with pin enabled.
+	let offset = h.app.readers.session.scrolling.offset;
+	let target = h.app.readers.session.scrolling.target;
+	assert!(h.app.key_pressed(&Key::Named(NamedKey::ArrowDown)));
+	assert_eq!(h.app.readers.session.scrolling.offset, offset);
+	assert_eq!(h.app.readers.session.scrolling.target, target);
+	// Outside clicks dismiss backlinks while leaving the pin preference alone.
+	h.app.interaction.pointer.move_to((500., 300.));
+	h.app.pointer_pressed();
+	assert!(!h.app.interaction.overlays.outline.open());
+	assert!(h.app.preferences.values.outline_pinned);
+	h.app.pointer_released();
 }

@@ -119,6 +119,7 @@ pub fn check(data: &[u8]) {
 		let viewport = Viewport {
 			width: 80. + f32::from(byte(controls, 4)) * 6.,
 			height: 200. + f32::from(byte(controls, 5)) * 6.,
+			right: 0.,
 			left: 0.,
 			top: 0.,
 			bottom: 0.,

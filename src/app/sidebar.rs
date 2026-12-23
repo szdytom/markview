@@ -140,7 +140,7 @@ impl<P: super::SendEvent> App<P> {
 
 	fn reading_sidebar_edge(&self) -> Option<Sidebar> {
 		if self.interaction.overlays.outline.open()
-			&& self.interaction.overlays.outline.reveal(self.frame_now()) == 1.0
+			&& self.outline_reveal() == 1.0
 			&& self.on_sidebar_edge(Sidebar::Outline)
 			&& !self.pointer_in_folder()
 		{
@@ -160,9 +160,7 @@ impl<P: super::SendEvent> App<P> {
 	pub(super) fn pointer_over_drawer(&self, point: (f32, f32)) -> bool {
 		let visible = |sidebar| match sidebar {
 			Sidebar::Folder => self.folder.reveal(self.frame_now()) > 0.,
-			Sidebar::Outline => {
-				self.interaction.overlays.outline.reveal(self.frame_now()) > 0.
-			}
+			Sidebar::Outline => self.outline_reveal() > 0.,
 			Sidebar::Tabs => self.tabs_reveal() > 0.,
 		};
 		[Sidebar::Folder, Sidebar::Outline, Sidebar::Tabs]
@@ -242,6 +240,13 @@ impl<P: super::SendEvent> App<P> {
 	pub(super) fn sidebar_resized(&mut self, sidebar: Sidebar) {
 		if sidebar == Sidebar::Folder && self.folder_inset() > 0.0 {
 			self.request(false);
+		}
+		if sidebar == Sidebar::Outline {
+			let options = self.options();
+			if self.readers.session.requested_options.as_ref() != Some(&options)
+			{
+				self.request(false);
+			}
 		}
 	}
 }

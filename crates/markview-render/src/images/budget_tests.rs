@@ -104,6 +104,7 @@ fn view<'a>(
 		bottom: 0.0,
 		theme: Theme::Light,
 		horizontal,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	}

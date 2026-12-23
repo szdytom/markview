@@ -240,6 +240,7 @@ fn markdown_matches_rendering_baselines() -> Result<()> {
 			left: 20.,
 			top: 20.,
 			bottom: 20.,
+			right: 0.,
 			scroll: 0.,
 			theme: if case.theme == "dark" {
 				Theme::Dark
@@ -345,6 +346,7 @@ fn sticky_overflow_rendering_baselines_keep_the_bar_inside_the_viewport()
 		horizontal: &horizontal,
 		selection: None,
 		revision: 1,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};

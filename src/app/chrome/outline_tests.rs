@@ -48,6 +48,7 @@ fn entry_rows_indent_by_level_and_stay_inside_the_drawer() {
 		None,
 		drawer,
 		Lang::En,
+		Some(false),
 	);
 	let (clip, body) = clipped(&draws);
 	let list = viewport(drawer);
@@ -119,6 +120,7 @@ fn tabbing_marks_the_row_keyboard_focus_lands_on() {
 		None,
 		drawer,
 		Lang::En,
+		Some(false),
 	);
 	let (list, body) = clipped(&draws);
 	let marked: Vec<Rect> = body
@@ -262,6 +264,7 @@ fn the_empty_outline_draws_a_short_empty_state() {
 		None,
 		drawer,
 		Lang::En,
+		Some(false),
 	);
 	assert!(
 		buttons(drawer, &[], &OutlineTree::default(), 0.0, Lang::En).is_empty()
@@ -382,6 +385,7 @@ fn collapsed_outline_keeps_drawing_hits_and_navigation_in_sync() {
 		Some(2),
 		drawer,
 		Lang::En,
+		Some(false),
 	);
 	let (_, body) = clipped(&draws);
 	let arrows: Vec<_> = body
@@ -416,7 +420,7 @@ fn bulk_controls_draw_in_the_header_and_collapse_every_level() {
 		"# Parent\n### Child\n##### Grandchild\n## Sibling\n# Next\n",
 	)
 	.outline();
-	let controls = header_buttons(drawer, Lang::En);
+	let controls = header_buttons(drawer, Lang::En, Some(false));
 	assert_eq!(
 		controls[0].action,
 		Command::Document(DocumentCommand::OutlineExpandAll)
@@ -465,6 +469,7 @@ fn bulk_controls_draw_in_the_header_and_collapse_every_level() {
 		None,
 		drawer,
 		Lang::En,
+		Some(false),
 	);
 	let icons: Vec<_> = draws
 		.iter()
@@ -473,7 +478,7 @@ fn bulk_controls_draw_in_the_header_and_collapse_every_level() {
 			_ => None,
 		})
 		.collect();
-	assert_eq!(icons.len(), 2);
+	assert_eq!(icons.len(), controls.len());
 	for (button, (x, y, size)) in controls.iter().zip(icons) {
 		assert!(button.icon.is_some());
 		assert!(button.rect.contains(x, y));
@@ -492,4 +497,31 @@ fn bulk_controls_draw_in_the_header_and_collapse_every_level() {
 		);
 	}
 	assert!(OutlineTree::all_collapsed(&[]).rows(&[]).is_empty());
+}
+
+#[test]
+fn the_header_offers_a_desktop_pin_toggle_beside_the_bulk_controls() {
+	let drawer = rect(800.0, 600.0, TOP);
+	let controls = header_buttons(drawer, Lang::En, Some(true));
+	assert_eq!(controls.len(), 3);
+	let pin = controls
+		.iter()
+		.find(|b| {
+			b.action
+				== Command::Settings(
+					crate::state::SettingsCommand::OutlinePinned,
+				)
+		})
+		.expect("pin control");
+	assert!(pin.active);
+	assert_eq!(pin.label, Lang::En.outline_unpin());
+	assert!(pin.icon.is_some());
+	assert!(pin.rect.x + pin.rect.w < controls[0].rect.x);
+	assert_eq!(pin.rect.y, controls[0].rect.y);
+	assert!(pin.rect.y + pin.rect.h <= viewport(drawer).y);
+	let off = header_buttons(drawer, Lang::En, Some(false));
+	let off_pin = off.iter().find(|b| b.action == pin.action).unwrap();
+	assert!(!off_pin.active);
+	assert_eq!(off_pin.label, Lang::En.outline_pin());
+	assert_eq!(header_buttons(drawer, Lang::ZhHans, None).len(), 2);
 }

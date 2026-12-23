@@ -460,7 +460,13 @@ impl<P: super::SendEvent> App<P> {
 		self.search_worker.release();
 		self.watch = None;
 		self.interaction.clear_selection();
-		self.interaction.overlays.outline.set_open(false);
+		if !self.outline_pinned_docked() {
+			let was_open = self.interaction.overlays.outline.open();
+			self.interaction.overlays.outline.set_open(false);
+			if was_open {
+				self.remember_outline_visibility();
+			}
+		}
 		self.show_panel(crate::state::PanelPage::Closed);
 		self.status.clear();
 		self.refresh_window_title();

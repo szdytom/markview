@@ -192,6 +192,7 @@ fn color_glyphs_preserve_rgb_and_share_paint_order() {
 		bottom: 0.,
 		theme: Theme::Light,
 		horizontal: &horizontal,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};
@@ -323,6 +324,7 @@ fn prewarm_prepares_the_next_screenful_before_the_frame_needs_it() {
 		bottom: 0.,
 		theme: Theme::Light,
 		horizontal: &horizontal,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};
@@ -457,6 +459,7 @@ fn prewarming_leaves_the_visible_image_demand_alone() {
 		bottom: 0.,
 		theme: Theme::Light,
 		horizontal: &horizontal,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};
@@ -516,6 +519,7 @@ fn scrolling_icons_reuse_rasters_at_every_device_pixel_phase() {
 				horizontal: &horizontal,
 				selection: None,
 				revision: 0,
+				right: 0.0,
 				hovered_link: None,
 				held_overflow: None,
 			};
@@ -686,6 +690,7 @@ fn idle_repack_rebuilds_the_current_screen_without_a_scroll_frame() {
 		bottom: 0.,
 		theme: Theme::Light,
 		horizontal: &horizontal,
+		right: 0.0,
 		hovered_link: None,
 		held_overflow: None,
 	};

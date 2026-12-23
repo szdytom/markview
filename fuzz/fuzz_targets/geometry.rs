@@ -138,6 +138,7 @@ fuzz_target!(|input: GeometryInput| {
 	let v = Viewport {
 		width: input.viewport[0],
 		height: input.viewport[1],
+		right: 0.0,
 		left: input.viewport[2],
 		top: input.viewport[3],
 		bottom: input.viewport[4],

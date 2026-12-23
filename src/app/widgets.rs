@@ -203,6 +203,7 @@ mod tests {
 				Sidebar::Folder,
 				1,
 			)),
+			Command::Settings(SettingsCommand::OutlinePinned),
 			Command::Settings(SettingsCommand::Indent(1)),
 			Command::Settings(SettingsCommand::CjkType(CjkType::Sc)),
 			Command::Settings(SettingsCommand::Language(None)),
@@ -270,7 +271,7 @@ mod tests {
 	#[test]
 	fn every_flat_command_has_a_unique_scope() {
 		let commands = every_command();
-		assert_eq!(commands.len(), 82);
+		assert_eq!(commands.len(), 83);
 		let mut scopes = std::collections::HashSet::new();
 		for command in &commands {
 			assert!(

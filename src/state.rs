@@ -574,24 +574,64 @@ impl InteractionState {
 		moved
 	}
 
+	/// Whether keyboard focus visibly rests on an outline control.
+	pub(crate) fn outline_has_focus(&self) -> bool {
+		let scope = |command: Command| command.widget_id().scope;
+		let outline = scope(Command::Document(DocumentCommand::OutlineGoto(0)));
+		let toggle =
+			scope(Command::Document(DocumentCommand::OutlineToggle(0)));
+		self.widgets.focus.is_some_and(|id| {
+			id.scope == outline
+				|| id.scope == toggle
+				|| id.scope
+					== scope(Command::Document(
+						DocumentCommand::OutlineExpandAll,
+					))
+				|| id.scope
+					== scope(Command::Document(
+						DocumentCommand::OutlineCollapseAll,
+					))
+		})
+	}
+
+	/// Whether the arrow keys move the outline selection instead of the document.
+	///
+	/// A pinned outline stays out of the reading keyboard's way unless its
+	/// controls visibly hold focus.
+	pub(crate) fn outline_owns_keyboard(&self, pinned: bool) -> bool {
+		self.outline_owns_input()
+			&& (!pinned
+				|| (self.widgets.focus_visible && self.outline_has_focus()))
+	}
+
 	/// The command Enter activates: the focused button while it is still on
 	/// screen, otherwise the drawer's selected entry. Moving the selection
 	/// keeps focus on it, so the focused button and the selection agree. The
 	/// drawer only answers while no panel or confirmation owns input, so Enter
 	/// never reaches the document behind one.
+	#[cfg(test)]
 	pub(crate) fn enter_action(
 		&self,
+		visible: impl Iterator<Item = (markview_ui_core::WidgetId, Command)>,
+	) -> Option<Command> {
+		self.enter_action_pinned(visible, false)
+	}
+
+	pub(crate) fn enter_action_pinned(
+		&self,
 		mut visible: impl Iterator<Item = (markview_ui_core::WidgetId, Command)>,
+		pinned: bool,
 	) -> Option<Command> {
 		if let Some(focus) = self.widgets.focus
 			&& let Some((_, action)) = visible.find(|(id, _)| *id == focus)
 		{
 			return Some(action);
 		}
-		(self.outline_owns_input() && !self.overlays.outline.backlinks())
-			.then_some(self.overlays.outline.selection())
-			.flatten()
-			.map(|row| Command::Document(DocumentCommand::OutlineGoto(row)))
+		(self.outline_owns_keyboard(pinned)
+			&& !self.overlays.outline.backlinks())
+		.then_some(self.overlays.outline.selection())
+		.flatten()
+		.map(|row| Command::Document(DocumentCommand::OutlineGoto(row)))
 	}
 
 	/// Scrolls the drawer's own list by `delta`, clamped to `max`.

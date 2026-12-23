@@ -778,6 +778,7 @@ fn preview_view<'a>(
 		bottom: 0.0,
 		theme: preview.theme,
 		horizontal: preview.horizontal,
+		right: 0.0,
 		hovered_link: preview.interaction.and_then(|state| state.hovered_link),
 		held_overflow: preview
 			.interaction
