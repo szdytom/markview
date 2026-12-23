@@ -1,6 +1,6 @@
 mod list;
 
-use super::{BlockContext, LayoutOptions};
+use super::{BlockContext, LayoutOptions, paragraph::ParagraphStyle};
 use crate::{
 	document::{
 		Block, BlockKind, CalloutKind, CellAlign, Inline, InlineKind, RichText,
@@ -345,14 +345,14 @@ impl BlockContext<'_> {
 		size: f32,
 		sans: bool,
 		align: CellAlign,
-		justify: bool,
+		style: ParagraphStyle,
 		indent: bool,
 		opts: &LayoutOptions,
 		out: &mut BlockLayout,
 	) -> f32 {
 		crate::profile::span(crate::profile::Stage::Rich, || {
 			self.rich_inner(
-				owner, rich, x, y, width, size, sans, align, justify, indent,
+				owner, rich, x, y, width, size, sans, align, style, indent,
 				opts, out,
 			)
 		})
@@ -372,7 +372,7 @@ impl BlockContext<'_> {
 		size: f32,
 		sans: bool,
 		align: CellAlign,
-		justify: bool,
+		style: ParagraphStyle,
 		indent: bool,
 		opts: &LayoutOptions,
 		out: &mut BlockLayout,
@@ -393,7 +393,7 @@ impl BlockContext<'_> {
 						size,
 						sans,
 						align,
-						justify,
+						style,
 						indent && start == 0,
 						opts,
 						out,
@@ -411,7 +411,7 @@ impl BlockContext<'_> {
 					size,
 					false,
 					CellAlign::Center,
-					false,
+					opts.paragraph_style(false),
 					false,
 					opts,
 					out,
@@ -432,7 +432,7 @@ impl BlockContext<'_> {
 				size,
 				sans,
 				align,
-				justify,
+				style,
 				indent && start == 0,
 				opts,
 				out,
@@ -649,9 +649,9 @@ impl BlockContext<'_> {
 		}
 		let height = self.block_inner(
 			block,
-			x + pad[3] + marker_width,
-			inner_y,
+			[x + pad[3] + marker_width, inner_y],
 			(width - pad[1] - pad[3] - marker_width).max(1.),
+			&rule,
 			opts,
 			out,
 		);
@@ -710,9 +710,9 @@ impl BlockContext<'_> {
 	pub(super) fn block_inner(
 		&mut self,
 		block: &Block,
-		x: f32,
-		y: f32,
+		[x, y]: [f32; 2],
 		width: f32,
+		rule: &crate::style::Rule,
 		opts: &LayoutOptions,
 		out: &mut BlockLayout,
 	) -> f32 {
@@ -728,7 +728,7 @@ impl BlockContext<'_> {
 				size,
 				false,
 				CellAlign::Left,
-				opts.justify,
+				opts.paragraph_style(opts.justify).with_rule(rule),
 				starts_with_text(text),
 				opts,
 				out,
@@ -742,7 +742,7 @@ impl BlockContext<'_> {
 				size,
 				true,
 				CellAlign::Left,
-				false,
+				opts.paragraph_style(false).with_rule(rule),
 				false,
 				opts,
 				out,
@@ -962,7 +962,7 @@ impl BlockContext<'_> {
 					size,
 					false,
 					CellAlign::Left,
-					false,
+					opts.paragraph_style(false),
 					false,
 					opts,
 					out,
@@ -1018,7 +1018,7 @@ impl BlockContext<'_> {
 				caption_size,
 				false,
 				CellAlign::Center,
-				false,
+				opts.paragraph_style(false),
 				false,
 				opts,
 				out,
@@ -1162,7 +1162,7 @@ impl BlockContext<'_> {
 				size,
 				false,
 				CellAlign::Left,
-				false,
+				opts.paragraph_style(false),
 				false,
 				opts,
 				out,
@@ -1241,7 +1241,7 @@ impl BlockContext<'_> {
 				size,
 				false,
 				CellAlign::Left,
-				false,
+				opts.paragraph_style(false),
 				false,
 				opts,
 				out,

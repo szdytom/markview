@@ -164,7 +164,7 @@ impl BlockContext<'_> {
 				size,
 				sans: false,
 				width,
-				justify: false,
+				style: opts.paragraph_style(false),
 				opts,
 			};
 			let mut lines: VecDeque<_> =

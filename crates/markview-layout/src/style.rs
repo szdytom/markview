@@ -849,6 +849,10 @@ impl Stylesheet {
 				rule.widows,
 				rule.keep_together
 			));
+			s.push_str(&format!(
+				"{:?}{:?}{:?}",
+				rule.justify, rule.tracking_min, rule.tracking_max
+			));
 		}
 		crate::document::fingerprint(&s)
 	}

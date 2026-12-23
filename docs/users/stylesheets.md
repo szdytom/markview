@@ -254,7 +254,7 @@ Tabs use the Connected silhouette: rounded tabs joined to the page. Colors come 
 
 MVSS does not accept `tab_style`. Remove it from toolbar rules and from selected styles.
 
-Colors are sRGB `#RRGGBB` or `#RRGGBBAA`; `body.background` must be opaque. Sizes and spacing are positive or non-negative finite values. `size` is relative to the reader's base size, `line_height` is a multiple of the condition's size, block spacing and padding use base-size units, and an inline code chip's padding scales with the text around it. Border width and radius use logical pixels. Unknown conditions, fields, types, and enum values are errors.
+Colors are sRGB `#RRGGBB` or `#RRGGBBAA`. The `body.background` color must be opaque. Sizes and spacing are finite and nonnegative, except that `letter_spacing` and `tracking_min` can be negative. `size` is relative to the reader's base size, `line_height` is a multiple of the condition's size, block spacing and padding use base-size units, and an inline code chip's padding scales with the text around it. Border width and radius use logical pixels. Unknown conditions, fields, types, and enum values are errors.
 
 ## Native document decorations
 
@@ -275,6 +275,33 @@ These properties work in both reader and export themes. They are resolved by the
 | `keep_together` | Prefer keeping a block on one page. A block taller than the page is allowed to split. |
 | `wrap` | On `code_block`, override the destination's default line wrapping. |
 | `show` | On `code_block` + `label`, show or hide the language label. |
+
+### Justification and dynamic tracking
+
+Use `justify`, `tracking_min`, and `tracking_max` on `p` or `h1` through `h6`. A theme can justify body text, leave headings aligned to the left, and make an exception for quoted paragraphs.
+
+```toml
+[[rule]]
+when = ["p"]
+justify = true
+tracking_min = -0.015
+tracking_max = 0.025
+
+[[rule]]
+when = ["blockquote", "p"]
+justify = false
+
+[[rule]]
+when = ["h1"]
+justify = false
+letter_spacing = -0.04
+```
+
+Each field cascades independently. Paragraphs default to the reader's `justify` setting and headings default to `false`. Each omitted tracking bound falls back to the corresponding reader setting. Word spacing stays under reader control.
+
+- `justify = true` stretches lines to fill the column, except for the last line. An overfull line can still tighten when justification is off.
+- `tracking_min` (−1 to 0 em) and `tracking_max` (0 to 1 em) set the normal range for adjusting eligible character gaps as each line is fitted. The fixed `letter_spacing` applies before this adjustment.
+- Set both bounds to zero to disable normal tracking adjustments. A justified line can still distribute leftover space after word spaces reach their limit. To avoid that stretching too, set `justify = false`.
 
 ### Text and background edges
 

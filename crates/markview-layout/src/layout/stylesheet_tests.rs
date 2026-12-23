@@ -372,3 +372,98 @@ fn distinct_stylesheets_still_compare_by_content() {
 		.set_cjk_type(crate::style::CjkType::Jp);
 	assert_ne!(options, original);
 }
+
+#[test]
+fn justification_is_scoped_to_the_matching_block() {
+	let text = "Words of different lengths wrap across several lines with a little room to spare.";
+	let doc = markview_commonmark::parse(format!(
+		"# {text}\n\n{text}\n\n> {text}\n\n{text}"
+	));
+	let mut engine = LayoutEngine::new();
+	let mut render = |justify, rules| {
+		let snapshot = engine.layout(
+			&doc,
+			&LayoutOptions {
+				width: 225.,
+				justify,
+				stylesheet: sheet(&format!(
+					"format_version=4\nversion=1\n{rules}"
+				)),
+				..Default::default()
+			},
+		);
+		snapshot
+			.blocks
+			.iter()
+			.map(|block| {
+				block.layout.text[0]
+					.clusters
+					.iter()
+					.map(|c| c.rect)
+					.collect::<Vec<_>>()
+			})
+			.collect::<Vec<_>>()
+	};
+	let ragged = render(false, "");
+	let filled = render(true, "");
+	let disabled = render(true, "[[rule]]\nwhen=['p']\njustify=false");
+	assert_eq!(disabled, ragged);
+	let mixed = render(
+		false,
+		"[[rule]]\nwhen=['p']\njustify=true\n[[rule]]\nwhen=['blockquote','p']\njustify=false\n[[rule]]\nwhen=['h1']\njustify=true",
+	);
+	assert_eq!(filled[0], ragged[0]);
+	assert_ne!(mixed[0], ragged[0]);
+	assert_ne!(ragged[1], filled[1]);
+	assert_ne!(ragged[2], filled[2]);
+	assert_eq!(mixed[1], filled[1]);
+	assert_eq!(mixed[2], ragged[2]);
+	assert_eq!(mixed[3], filled[3]);
+}
+
+#[test]
+fn tracking_overrides_match_global_layout_and_invalidate_cached_lines() {
+	let doc = markview_commonmark::parse(
+		"A short line of text with **some emphasis** and enough words to break across lines.",
+	);
+	let mut engine = LayoutEngine::new();
+	// Exercise both loose and tight lines across different font metrics.
+	let mut stretched = false;
+	let mut compressed = false;
+	for width in (160..=280).step_by(10) {
+		let mut render = |rules: &str, min, max| {
+			let stylesheet = sheet(&format!(
+				"format_version=4\nversion=1\n[[rule]]\nwhen=['p']\nletter_spacing=0.01\n{rules}"
+			));
+			let options = LayoutOptions {
+				width: width as f32,
+				justification: crate::JustificationLimits {
+					tracking_min: min,
+					tracking_max: max,
+					..Default::default()
+				},
+				stylesheet,
+				..Default::default()
+			};
+			let snapshot = engine.layout(&doc, &options);
+			assert_eq!(snapshot.reused, 0);
+			snapshot.blocks[0].layout.text[0]
+				.clusters
+				.iter()
+				.map(|c| c.rect)
+				.collect::<Vec<_>>()
+		};
+		let normal = render("", 0., 0.);
+		let wide = render("tracking_max=0.12", 0., 0.);
+		let tight = render("tracking_max=0.12\ntracking_min=-0.1", 0., 0.);
+		stretched |= normal != wide;
+		compressed |= wide != tight;
+		assert_eq!(wide, render("", 0., 0.12));
+		assert_eq!(tight, render("", -0.1, 0.12));
+		assert_eq!(
+			normal,
+			render("tracking_min=0.0\ntracking_max=0.0", -0.1, 0.12)
+		);
+	}
+	assert!(stretched && compressed);
+}

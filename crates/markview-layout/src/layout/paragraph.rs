@@ -79,12 +79,38 @@ impl LineGeometry {
 	}
 }
 
+/// Settings shared by line breaking, reshaping and painting.
+#[derive(Clone, Copy)]
+pub(super) struct ParagraphStyle {
+	justify: bool,
+	typography: microtype::Typography,
+}
+
+impl LayoutOptions {
+	pub(super) fn paragraph_style(&self, justify: bool) -> ParagraphStyle {
+		ParagraphStyle {
+			justify,
+			typography: self.typography(),
+		}
+	}
+}
+
+impl ParagraphStyle {
+	pub(super) fn with_rule(mut self, rule: &crate::style::Rule) -> Self {
+		self.justify = rule.justify.unwrap_or(self.justify);
+		let limits = &mut self.typography.limits;
+		limits.tracking_min = rule.tracking_min.unwrap_or(limits.tracking_min);
+		limits.tracking_max = rule.tracking_max.unwrap_or(limits.tracking_max);
+		self
+	}
+}
+
 struct ParagraphLayout<'a> {
 	prepared: &'a Prepared,
 	size: f32,
 	sans: bool,
 	width: f32,
-	justify: bool,
+	style: ParagraphStyle,
 	opts: &'a LayoutOptions,
 }
 
@@ -108,7 +134,7 @@ impl ParagraphLayout<'_> {
 					self.width,
 					first_width,
 					self.size,
-					self.justify,
+					self.style.justify,
 					&self.opts.limits,
 				)
 			}
@@ -153,14 +179,14 @@ impl ParagraphLayout<'_> {
 			self.size,
 			self.sans,
 			self.width,
-			self.opts.typography(),
+			self.style.typography,
 			reuse,
 		);
 		ShapedLine::new(
 			clusters,
 			self.prepared,
 			self.size,
-			self.opts.typography(),
+			self.style.typography,
 		)
 	}
 
@@ -199,12 +225,13 @@ impl ParagraphLayout<'_> {
 		let mut tail_start = None;
 		loop {
 			let target = line_width + shaped.overhang;
-			let shrink: f32 =
-				if shaped.natural > target || (self.justify && !line.last) {
-					shaped.fits.iter().map(|f| f.shrink()).sum()
-				} else {
-					0.
-				};
+			let shrink: f32 = if shaped.natural > target
+				|| (self.style.justify && !line.last)
+			{
+				shaped.fits.iter().map(|f| f.shrink()).sum()
+			} else {
+				0.
+			};
 			if shaped.natural - shrink <= target + 0.1 {
 				break;
 			}
@@ -223,7 +250,7 @@ impl ParagraphLayout<'_> {
 						shaped.clusters,
 						self.prepared,
 						self.size,
-						self.opts.typography(),
+						self.style.typography,
 					);
 				}
 				break;
@@ -252,7 +279,7 @@ impl ParagraphLayout<'_> {
 					&units[end..],
 					self.width,
 					self.size,
-					self.justify,
+					self.style.justify,
 					&self.opts.limits,
 				)
 			};
@@ -291,7 +318,7 @@ impl ParagraphLayout<'_> {
 			clusters,
 			self.prepared,
 			self.size,
-			self.opts.typography(),
+			self.style.typography,
 		)
 	}
 
@@ -306,7 +333,7 @@ impl ParagraphLayout<'_> {
 		let Self {
 			prepared: p,
 			size,
-			justify,
+			style,
 			..
 		} = *self;
 		let ShapedLine {
@@ -358,7 +385,7 @@ impl ParagraphLayout<'_> {
 		let target = rect.w + overhang;
 		// An overfull line is compressed wherever it sits in the
 		// paragraph; only stretching is limited to justified lines.
-		let solve = if natural > target || (justify && !last) {
+		let solve = if natural > target || (style.justify && !last) {
 			microtype::solve(natural, target, stretch, shrink, shares)
 		} else {
 			microtype::Justify::default()
@@ -401,13 +428,13 @@ impl BlockContext<'_> {
 		size: f32,
 		sans: bool,
 		align: CellAlign,
-		justify: bool,
+		style: ParagraphStyle,
 		indent: bool,
 		opts: &LayoutOptions,
 		out: &mut BlockLayout,
 	) -> f32 {
 		self.paragraph_bounded(
-			rich, x, y, width, size, sans, align, justify, indent, None, opts,
+			rich, x, y, width, size, sans, align, style, indent, None, opts,
 			out,
 		)
 	}
@@ -428,7 +455,7 @@ impl BlockContext<'_> {
 		size: f32,
 		sans: bool,
 		align: CellAlign,
-		justify: bool,
+		style: ParagraphStyle,
 		indent: bool,
 		max_lines: Option<usize>,
 		opts: &LayoutOptions,
@@ -474,7 +501,7 @@ impl BlockContext<'_> {
 					sans,
 					opts.hyphenate && !sans,
 					width,
-					opts.typography(),
+					style.typography,
 				)
 			});
 		// Height stays local so cached paragraphs can move without changing it.
@@ -502,7 +529,7 @@ impl BlockContext<'_> {
 			size,
 			sans,
 			width,
-			justify,
+			style,
 			opts,
 		};
 		let solution = paragraph.break_lines(&units, first_width);
