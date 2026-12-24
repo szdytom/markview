@@ -138,19 +138,14 @@ fn restricted_rule_fields_follow_condition_precedence() {
 }
 
 #[test]
-fn math_tag_align_accepts_compact_or_right_only_on_math() {
-	for (when, declaration, valid) in [
-		("'math'", "tag_align='compact'", true),
-		("'math'", "tag_align='right'", true),
-		("'math'", "tag_align='center'", false),
-		("'math','error'", "tag_align='right'", false),
-		("'p'", "tag_align='right'", false),
-		("'body'", "tag_align='right'", false),
-	] {
-		assert_eq!(
-			parse_rule(when, declaration).is_ok(),
-			valid,
-			"{when}: {declaration}"
+fn retired_tag_align_is_rejected_everywhere() {
+	for when in ["'math'", "'math','error'", "'p'", "'body'"] {
+		let error = parse_rule(when, "tag_align='right'")
+			.unwrap_err()
+			.to_string();
+		assert!(
+			error.contains("tag_align") && error.contains("unsupported field"),
+			"{when}: {error}"
 		);
 	}
 }

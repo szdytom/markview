@@ -51,6 +51,7 @@ fn reserved(id: &str) -> bool {
 		.chain(["builtin"])
 		.any(|name| id.eq_ignore_ascii_case(name))
 }
+
 pub fn validate_id(id: &str) -> Result<()> {
 	if id.is_empty()
 		|| id == "."
@@ -929,8 +930,36 @@ mod utility_style_tests {
 	use super::*;
 	use markview_layout::style::{
 		BorderCollapse, CaptionSource, Color, Condition as C, Decoration,
-		TagAlign, TextAlign, chain_of,
+		TextAlign, chain_of,
 	};
+
+	#[test]
+	fn retired_equation_utility_is_not_bundled_but_list_numbers_remain() {
+		assert!(
+			Stylesheet::named_rules("right-align-equation-numbers").is_none()
+		);
+		assert!(
+			StylesheetSource::named_rules("right-align-equation-numbers")
+				.is_none()
+		);
+		for target in [StyleTarget::Ui, StyleTarget::Pdf] {
+			let entries = catalog_for(None, None, target);
+			assert!(
+				entries
+					.iter()
+					.all(|e| e.id != "right-align-equation-numbers")
+			);
+			assert!(entries.iter().any(
+				|e| e.id == "right-align-list-numbers" && e.error.is_none()
+			));
+		}
+		let ids = ["right-align-list-numbers".into()];
+		let reader = load_for_run(Some(&ids), None, CjkType::Sc).unwrap();
+		let paper = load_for_pdf(Some(&ids), None, CjkType::Sc, None).unwrap();
+		for sheet in [&reader, &paper] {
+			assert_eq!(sheet.rule(C::Enum).align, Some(TextAlign::Right));
+		}
+	}
 
 	#[test]
 	fn installed_style_wins_over_a_bundled_utility_with_the_same_id() {
@@ -1011,7 +1040,6 @@ mod utility_style_tests {
 				Some(CaptionSource::Title)
 			);
 			assert_eq!(styled.rule(C::Enum).align, Some(TextAlign::Right));
-			assert_eq!(styled.rule(C::Math).tag_align, Some(TagAlign::Right));
 			assert_ne!(styled.rule(C::Em).font, base.rule(C::Em).font);
 			let table = styled.rule(C::Table);
 			assert_eq!(table.border_collapse, Some(BorderCollapse::Collapse));

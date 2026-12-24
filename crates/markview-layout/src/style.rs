@@ -26,8 +26,8 @@ pub use types::{
 	ConditionSet, Decoration, Font, FontArchive, FontDefType, FontDefinition,
 	FontFamily, FontFile, FontSource, LinkKind, MAX_CHAIN, MarkerShape,
 	MarkerShapes, MermaidStyle, Padding, PageEdgeStyle, PageStyle, Rule,
-	SYNTHETIC_ITALIC_ANGLE_DEG, SvgStyle, TagAlign, TextAlign, TextEdge,
-	TextMetric, Variant, chain_of, chain_push, chain_set, parse_paper_size,
+	SYNTHETIC_ITALIC_ANGLE_DEG, SvgStyle, TextAlign, TextEdge, TextMetric,
+	Variant, chain_of, chain_push, chain_set, parse_paper_size,
 };
 use types::{CHAIN_BITS, CHAIN_MASK};
 
@@ -548,7 +548,6 @@ impl Stylesheet {
 		"right-align-list-numbers",
 		"italic-emphasis",
 		"booktabs",
-		"right-align-equation-numbers",
 	];
 
 	/// Bundled IDs with shared themes listed once and tools after themes.
@@ -825,11 +824,8 @@ impl Stylesheet {
 				rule.radius, rule.gutter, rule.shape, rule.numbering
 			));
 			s.push_str(&format!(
-				"{:?}{:?}{:?}{:?}",
-				rule.wrap,
-				rule.border_collapse,
-				rule.marker_width,
-				rule.tag_align
+				"{:?}{:?}{:?}",
+				rule.wrap, rule.border_collapse, rule.marker_width
 			));
 			s.push_str(&format!(
 				"{:?}{:?}{:?}{:?}{:?}",
@@ -931,16 +927,6 @@ impl Stylesheet {
 		math.size = 1.;
 		math
 	}
-	pub(crate) fn tag_align(&self, chain: u128) -> TagAlign {
-		let mut align = TagAlign::Compact;
-		self.for_each_element_key(chain, Condition::Math, |key| {
-			if let Some(value) = self.rules[key].tag_align {
-				align = value;
-			}
-		});
-		align
-	}
-
 	pub fn has_child_rules(&self) -> bool {
 		[Condition::FirstChild, Condition::LastChild]
 			.into_iter()

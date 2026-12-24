@@ -89,3 +89,74 @@ fn a_run_selects_a_cjk_variant_whatever_styles_it_loads() {
 	assert_eq!(bare.cjk_type(), CjkType::None);
 	assert!(!bare.fontdefs.contains_key("serif[cjk]"));
 }
+
+#[test]
+fn retired_utility_ids_are_dropped_from_saved_reader_and_export_lists() {
+	let tmp = crate::test_support::TestDir::new();
+	let path = tmp.path().join("settings.toml");
+	fs::write(
+		&path,
+		"style=['right-align-equation-numbers','dark','right-align-list-numbers']\nfont_size=23\n[export]\nstyle=['right-align-equation-numbers','print']\n",
+	)
+	.unwrap();
+	let (mut store, warning) = SettingsStore::load(Some(path.clone()));
+	assert!(warning.is_none(), "{warning:?}");
+	let settings = store.settings();
+	assert_eq!(
+		settings.style,
+		Some(vec!["dark".into(), "right-align-list-numbers".into()])
+	);
+	assert_eq!(settings.theme, Theme::Dark);
+	assert_eq!(settings.font_size, 23.0);
+	assert_eq!(store.export().style, ["print"]);
+	let reader_ids = settings.style.clone().unwrap();
+	crate::stylesheet::load_for_run(Some(&reader_ids), None, CjkType::Sc)
+		.unwrap();
+	crate::stylesheet::load_for_pdf(
+		Some(&store.export().style),
+		None,
+		CjkType::Sc,
+		None,
+	)
+	.unwrap();
+
+	fs::write(
+		&path,
+		"style=['right-align-equation-numbers']\n[export]\nstyle=['right-align-equation-numbers']\n",
+	)
+	.unwrap();
+	assert!(store.reload().unwrap());
+	assert_eq!(store.settings().style, Some(Vec::new()));
+	assert_eq!(store.settings().theme, Theme::Light);
+	assert_eq!(store.export().style, Vec::<String>::new());
+	let mut updated = store.settings();
+	updated.font_size = 24.0;
+	store.changed(&updated, Some(Setting::FontSize));
+	store.flush().unwrap();
+	let saved = fs::read_to_string(&path).unwrap();
+	assert!(!saved.contains("right-align-equation-numbers"), "{saved}");
+	let (loaded, warning) = SettingsStore::load(Some(path));
+	assert!(warning.is_none(), "{warning:?}");
+	assert_eq!(loaded.settings().style, Some(Vec::new()));
+	assert_eq!(loaded.export().style, Vec::<String>::new());
+}
+
+#[test]
+fn retired_utility_keeps_an_installed_override() {
+	let tmp = crate::test_support::TestDir::new();
+	let dir = tmp.path().join("styles");
+	fs::create_dir(&dir).unwrap();
+	let id = "right-align-equation-numbers";
+	fs::write(
+		dir.join(format!("{id}.mvss.toml")),
+		"format_version=4\nversion=1",
+	)
+	.unwrap();
+	let path = tmp.path().join("settings.toml");
+	fs::write(&path, format!("style=['{id}']\n[export]\nstyle=['{id}']"))
+		.unwrap();
+	let (store, warning) = SettingsStore::load(Some(path));
+	assert!(warning.is_none(), "{warning:?}");
+	assert_eq!(store.settings().style.unwrap(), [id]);
+	assert_eq!(store.export().style, [id]);
+}

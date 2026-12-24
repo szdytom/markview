@@ -903,25 +903,12 @@ impl TextEdge {
 	}
 }
 
-/// Where display equation tags sit relative to the reading column.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TagAlign {
-	/// Keep tags immediately after the formula body.
-	#[default]
-	Compact,
-	/// Place tags against the right edge of the available column.
-	Right,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
 	pub show: Option<bool>,
 	pub source: Option<CaptionSource>,
 	pub align: Option<TextAlign>,
-	/// Where display equation tags sit; `math` alone reads it.
-	pub tag_align: Option<TagAlign>,
 	/// The graphic, or depth-cycled graphics, a bullet marker draws instead
 	/// of a text glyph.
 	pub shape: Option<MarkerShapes>,
@@ -1001,7 +988,6 @@ impl Rule {
 		self.show.is_some()
 			|| self.source.is_some()
 			|| self.align.is_some()
-			|| self.tag_align.is_some()
 			|| self.shape.is_some()
 			|| self.numbering.is_some()
 			|| self.font.is_some()
@@ -1041,7 +1027,6 @@ impl Rule {
 			show,
 			source,
 			align,
-			tag_align,
 			shape,
 			numbering,
 			color,

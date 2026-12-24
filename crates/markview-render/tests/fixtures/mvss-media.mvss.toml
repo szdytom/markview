@@ -72,7 +72,3 @@ background = "#E5DCF4"
 when = ["code"]
 media = ["linux"]
 background = "#CBE6E4"
-
-[[rule]]
-when = ["math"]
-tag_align = "right"

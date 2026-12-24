@@ -170,9 +170,8 @@ $$
 Use `\tag{A}` to display `(A)` or `\tag*{A}` to display `A`. Neither advances
 the automatic counter. Use `\notag` to skip a row. An unresolved
 reference displays `??`. If a label occurs more than once, the first definition
-wins. Equation tags stay compact beside the formula by default; the
-`right-align-equation-numbers` style, or `tag_align = "right"` on a `["math"]`
-rule, moves them to the right edge of the reading column.
+wins. Equation tags align to the right edge of the reading column while the
+formula body stays centered, matching PDF and PNG exports.
 
 ## Web articles
 

@@ -1,8 +1,4 @@
-use crate::{
-	limits::Limits,
-	shaping::TextShaper,
-	style::{TagAlign, TextAppearance},
-};
+use crate::{limits::Limits, shaping::TextShaper, style::TextAppearance};
 use ratex_parser::{Mode, ParseNode, parse_node::ArrayTag};
 use ratex_types::{DisplayList, MathStyle};
 use std::{collections::HashMap, sync::Arc};
@@ -115,7 +111,7 @@ fn check_dimensions(
 	}
 }
 
-type CacheKey = (String, Option<TagAlign>, u32, u64, usize);
+type CacheKey = (String, bool, u32, u64, usize);
 
 /// RaTeX 0.1.16 represents both automatic numbers and user tags as
 /// `Explicit`. Only generated numbers consist of locationless math glyphs.
@@ -331,18 +327,11 @@ impl MathEngine {
 		appearance: &TextAppearance,
 	) -> Result<Arc<MathBox>, String> {
 		let mut shaper = None;
-		self.layout_numbered(
-			latex,
-			display.then_some(TagAlign::Compact),
-			size,
-			appearance,
-			0,
-			|ch| {
-				shaper
-					.get_or_insert_with(TextShaper::new)
-					.math_metrics(ch, size, appearance)
-			},
-		)
+		self.layout_numbered(latex, display, size, appearance, 0, |ch| {
+			shaper
+				.get_or_insert_with(TextShaper::new)
+				.math_metrics(ch, size, appearance)
+		})
 		.map(|formula| formula.body)
 	}
 
@@ -357,7 +346,7 @@ impl MathEngine {
 	pub(crate) fn layout_numbered(
 		&mut self,
 		latex: &str,
-		display: Option<TagAlign>,
+		display: bool,
 		size: f32,
 		appearance: &TextAppearance,
 		start: usize,
@@ -391,7 +380,7 @@ impl MathEngine {
 			std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 				let ast = numbered(latex, start)?;
 				let opts = ratex_layout::LayoutOptions {
-					style: if display.is_some() {
+					style: if display {
 						MathStyle::Display
 					} else {
 						MathStyle::Text
@@ -400,7 +389,7 @@ impl MathEngine {
 				};
 				// TODO(RaTeX): `\char"2211` borrows Size2 metrics before
 				// consulting the host even though Main lacks the glyph.
-				let layout = if display == Some(TagAlign::Right) {
+				let layout = if display {
 					ratex_layout::layout_display_with_fallback_provider(
 						&ast, &opts, measure,
 					)
@@ -466,14 +455,33 @@ mod tests {
 	fn equation_tags_accept_text_with_embedded_math() {
 		let mut engine = MathEngine::default();
 		let appearance = TextAppearance::default();
-		let plain = engine.layout("x", true, 18.0, &appearance).unwrap();
-		let tagged = engine
-			.layout(r"x\tag{Result $x^2$}", true, 18.0, &appearance)
+		let plain = engine
+			.layout_numbered("x", true, 18.0, &appearance, 0, |_| None)
 			.unwrap();
-		assert!(tagged.width > plain.width);
+		let tagged = engine
+			.layout_numbered(
+				r"x\tag{Result $x^2$}",
+				true,
+				18.0,
+				&appearance,
+				0,
+				|_| None,
+			)
+			.unwrap();
+		let column = tagged.column.unwrap();
+		assert_eq!(column.tags.len(), 1);
+		assert_eq!(tagged.body.width, plain.body.width);
+		assert!(column.minimum > tagged.body.width);
 		assert!(
 			engine
-				.layout(r"x\tag{x^2}", true, 18.0, &appearance)
+				.layout_numbered(
+					r"x\tag{x^2}",
+					true,
+					18.0,
+					&appearance,
+					0,
+					|_| None,
+				)
 				.is_err()
 		);
 	}

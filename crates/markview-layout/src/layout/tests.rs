@@ -4637,34 +4637,48 @@ fn codeblock_bounds_follow_nested_flow_flattening_and_leaf_reuse() {
 }
 
 fn equation_glyphs(snapshot: &LayoutSnapshot) -> Vec<String> {
+	use std::collections::HashSet;
 	assert_eq!(snapshot.math_errors, 0);
-	snapshot
-		.blocks
-		.iter()
-		.flat_map(|block| &block.layout.draws)
-		.filter_map(|draw| {
+	let glyphs = |math: &crate::math::MathBox| {
+		math.display
+			.items
+			.iter()
+			.filter_map(|item| {
+				if let ratex_types::DisplayItem::GlyphPath {
+					char_code, ..
+				} = item
+				{
+					char::from_u32(*char_code)
+				} else {
+					None
+				}
+			})
+			.collect::<String>()
+	};
+	let mut out = Vec::new();
+	for block in &snapshot.blocks {
+		let mut last = None;
+		let roots: HashSet<usize> = block
+			.layout
+			.text
+			.iter()
+			.flat_map(|text| {
+				text.clusters.iter().map(|cluster| cluster.command)
+			})
+			.collect();
+		for (index, draw) in block.layout.draws.iter().enumerate() {
 			let Draw::Math { math, .. } = draw else {
-				return None;
+				continue;
 			};
-			Some(
-				math.display
-					.items
-					.iter()
-					.filter_map(|item| {
-						if let ratex_types::DisplayItem::GlyphPath {
-							char_code,
-							..
-						} = item
-						{
-							char::from_u32(*char_code)
-						} else {
-							None
-						}
-					})
-					.collect(),
-			)
-		})
-		.collect()
+			if roots.contains(&index) || last.is_none() {
+				out.push(glyphs(&math));
+				last = Some(out.len() - 1);
+			} else if let Some(last) = last {
+				out[last].push_str(&glyphs(&math));
+			}
+		}
+	}
+	out
 }
 
 #[test]
@@ -4728,7 +4742,7 @@ $$\begin{equation}e\end{equation}$$";
 	let result = LayoutEngine::new().layout(&doc, &Default::default());
 	assert_eq!(
 		equation_glyphs(&result),
-		["a=1(1)b=2c=3(2)d=4(D)", "1", "(2)", "D", "??", "e(3)"]
+		["a=1b=2c=3d=4(1)(2)(D)", "1", "(2)", "D", "??", "e(3)"]
 	);
 }
 
@@ -4812,7 +4826,7 @@ $$\begin{equation}z\end{equation}$$";
 		equation_glyphs(&result),
 		[
 			"x(1)",
-			"a=1(22)b=2(2)c=3(C)d=4(3)",
+			"a=1b=2c=3d=4(22)(2)(C)(3)",
 			"22",
 			"(2)",
 			"(C)",
@@ -4953,11 +4967,11 @@ fn macro_row_breaks_bind_the_correct_labels() {
 		reviewed_equations(
 			&formula.replace(r"\label{a}", "").replace(r"\label{b}", "")
 		),
-		["a=1(1)b=2(2)"]
+		["a=1b=2(1)(2)"]
 	);
 	assert_eq!(
 		reviewed_equations(&format!("{formula}\n\n$\\ref{{a}}$ $\\ref{{b}}$")),
-		["a=1(1)b=2(2)", "1", "2"]
+		["a=1b=2(1)(2)", "1", "2"]
 	);
 }
 
@@ -5102,7 +5116,7 @@ fn equation_tag_applies_to_the_whole_row() {
 		let src = format!(
 			"$$\\begin{{align}}{row}\\label{{a}}\\\\b&=2\\label{{b}}\\end{{align}}$$\n\n$\\ref{{a}}$ $\\ref{{b}}$"
 		);
-		assert_eq!(reviewed_equations(&src), ["a=1(A)b=2(1)", "A", "1"]);
+		assert_eq!(reviewed_equations(&src), ["a=1b=2(A)(1)", "A", "1"]);
 	}
 }
 
@@ -5129,7 +5143,7 @@ fn equation_tag_in_starred_alignment() {
 		let src = format!(
 			"$$\\begin{{align*}}{row}\\label{{a}}\\\\b&=2\\end{{align*}}$$\n\n$\\ref{{a}}$"
 		);
-		assert_eq!(reviewed_equations(&src), ["a=1(A)b=2", "A"]);
+		assert_eq!(reviewed_equations(&src), ["a=1b=2(A)", "A"]);
 	}
 }
 
@@ -5153,11 +5167,11 @@ fn equation_nested_suppression_stays_local() {
 		reviewed_equations(
 			&src.replace(r"\label{a}", "").replace(r"\label{b}", "")
 		),
-		["a=x=1(1)b=2(2)"]
+		["a=x=1b=2(1)(2)"]
 	);
 	assert_eq!(
 		reviewed_equations(&format!("{src}\n\n$\\ref{{a}}$ $\\ref{{b}}$")),
-		["a=x=1(1)b=2(2)", "1", "2"]
+		["a=x=1b=2(1)(2)", "1", "2"]
 	);
 }
 

@@ -568,38 +568,27 @@ fn render_formula(
 }
 
 #[test]
-fn right_aligned_equation_tags_follow_the_view_left_offset()
--> anyhow::Result<()> {
-	let rightmost = |aligned| -> anyhow::Result<usize> {
-		let mut sheet = (*Stylesheet::bundled(false)).clone();
-		if aligned {
-			sheet.merge(
-				&Stylesheet::named_rules("right-align-equation-numbers")
-					.unwrap(),
-			);
-		}
-		let options = LayoutOptions {
-			width: 360.,
-			font_size: 24.,
-			fonts: fonts(),
-			stylesheet: Arc::new(sheet),
-			..Default::default()
-		};
-		let (_, frame) = render_formula(r"$$x\tag{A}$$", &options)?;
-		Ok(frame
-			.rgba
-			.as_chunks::<4>()
-			.0
-			.iter()
-			.enumerate()
-			.filter(|(_, p)| p[..3].iter().all(|&v| v < 180))
-			.map(|(i, _)| i % frame.width as usize)
-			.max()
-			.unwrap())
+fn equation_tags_follow_the_view_right_edge() -> anyhow::Result<()> {
+	let options = LayoutOptions {
+		width: 360.,
+		font_size: 24.,
+		fonts: fonts(),
+		stylesheet: Stylesheet::bundled(false),
+		..Default::default()
 	};
+	let (_, frame) = render_formula(r"$$x\tag{A}$$", &options)?;
+	let rightmost = frame
+		.rgba
+		.as_chunks::<4>()
+		.0
+		.iter()
+		.enumerate()
+		.filter(|(_, p)| p[..3].iter().all(|&v| v < 180))
+		.map(|(i, _)| i % frame.width as usize)
+		.max()
+		.unwrap();
 	// The test view has a 20px left inset.
-	assert!((370..380).contains(&rightmost(true)?));
-	assert!((200..260).contains(&rightmost(false)?));
+	assert!((370..380).contains(&rightmost), "{rightmost}");
 	Ok(())
 }
 

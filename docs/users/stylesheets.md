@@ -84,13 +84,7 @@ A condition is one fact about a rendered run: the blocks that contain it, the pa
 
 `font` on `["math"]` styles the characters a formula draws with a document face because its KaTeX fonts lack them, such as CJK inside `\text{…}` and emoji. Bundled themes use `sans-serif`, `sans-serif[cjk]`, then the emoji face. It does not change the KaTeX faces that draw mathematical symbols.
 
-`tag_align` on `["math"]` chooses where display equation numbers and `\tag{…}` labels sit. The default `"compact"` keeps each tag immediately after its formula, as before. `"right"` aligns every tag to the right edge of the available column while keeping the formula body centered and each tag on its row's baseline, covering `equation`, `align`, manual tags and standalone `$$x\tag{A}$$`. If the centered formula would overlap a tag, the formula shifts left just enough to leave a gap. If the two still cannot fit, the reader lets you scroll them together. Nested or side-by-side numbered environments keep their own compact tags. The bundled `right-align-equation-numbers` utility sets this option for both reader and PDF targets.
-
-```toml
-[[rule]]
-when = ["math"]
-tag_align = "right"
-```
+Display equation numbers and `\tag{…}` labels align to the right edge of the available column in readers and PDF/PNG exports while the formula body stays centered and each tag shares its row's baseline, covering `equation`, `align`, manual tags and standalone `$$x\tag{A}$$`. If the centered formula would overlap a tag, the formula shifts left just enough to leave a gap. If the two still cannot fit, the reader lets you scroll them together. Nested or side-by-side numbered environments keep their own tags. Alignment is automatic and has no MVSS field.
 
 GFM alerts and Obsidian callouts share the `callout` container, refined by one color family and the theme's `blockquote` rules. Use `["callout_warning"] border_color` and `background` for its surface, and `["callout_warning", "label"] color`, `font` and `weight` for the title and SVG icon, including foldable titles. The families are `callout_note` (note, info, todo), `callout_tip` (abstract, tip), `callout_success`, `callout_warning` (question, warning), `callout_danger` (failure, danger, bug, GFM caution), `callout_example` (example, GFM important) and `callout_quote`. Obsidian keeps its own aliases: `important` means tip and `caution` means warning. Icons are precompiled vector geometry and never enter copied or searched text.
 

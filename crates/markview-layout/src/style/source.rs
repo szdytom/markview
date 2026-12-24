@@ -54,7 +54,6 @@ pub(super) fn named(id: &str) -> Option<&'static NamedSheet> {
 		"right-align-list-numbers",
 		"italic-emphasis",
 		"booktabs",
-		"right-align-equation-numbers",
 	)
 }
 

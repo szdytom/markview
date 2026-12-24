@@ -24,6 +24,11 @@ at the same level, without `[brackets]`.
 ### Changed
 
 - Switch between Contents and Backlinks in the Document info sidebar. Both pages share the same width, pin and visibility, and you can now expand or collapse all backlink sources at once.
+- Align display equation numbers and `\tag{…}` labels to the right edge in readers and PDF/PNG exports while keeping formula bodies centered.
+
+### Removed
+
+- Remove the `right-align-equation-numbers` utility style and the `tag_align` math rule option. Saved style lists keep installed overrides with the same name.
 
 ## 0.8.1 - 2026-12-24
 

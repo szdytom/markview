@@ -6,12 +6,8 @@ use markview_layout::{
 };
 use std::{path::Path, sync::Arc};
 
-fn options(rules: &str, width: f32) -> LayoutOptions {
-	let mut sheet = (*Stylesheet::bundled(false)).clone();
-	sheet.merge(
-		&Stylesheet::parse(&format!("format_version=4\nversion=1\n{rules}"))
-			.unwrap(),
-	);
+fn options(width: f32) -> LayoutOptions {
+	let sheet = (*Stylesheet::bundled(false)).clone();
 	LayoutOptions {
 		width,
 		stylesheet: Arc::new(sheet),
@@ -25,8 +21,6 @@ fn options(rules: &str, width: f32) -> LayoutOptions {
 		..Default::default()
 	}
 }
-
-const RIGHT: &str = "[[rule]]\nwhen=['math']\ntag_align='right'";
 
 struct Part {
 	x: f32,
@@ -80,31 +74,26 @@ fn near(a: f32, b: f32) {
 }
 
 #[test]
-fn resizing_reuses_intrinsic_boxes_and_switching_styles_restores_compact() {
+fn resizing_reuses_intrinsic_boxes_and_aligns_tags_at_the_column_edge() {
 	let mut engine = LayoutEngine::new();
 	let doc = markview_commonmark::parse(r"$$x\tag{A}$$");
-	for rules in ["", "[[rule]]\nwhen=['math']\ntag_align='compact'"] {
-		let compact = parts(&engine.layout(&doc, &options(rules, 600.)));
-		assert_eq!(compact.len(), 1);
-		assert_eq!(compact[0].text(), "x(A)");
-		let mut previous: Option<Vec<Part>> = None;
-		for width in [600., 820., 320., 600.] {
-			let current = parts(&engine.layout(&doc, &options(RIGHT, width)));
-			let [body, tag] = current.as_slice() else {
-				panic!()
-			};
-			assert_eq!(body.text(), "x");
-			assert_eq!(tag.text(), "(A)");
-			near(body.x + body.math.width * 0.5, width * 0.5);
-			near(tag.right(), width);
-			near(body.baseline('x'), tag.baseline('A'));
-			if let Some(prev) = previous {
-				for (a, b) in current.iter().zip(prev) {
-					assert!(Arc::ptr_eq(&a.math, &b.math));
-				}
+	let mut previous: Option<Vec<Part>> = None;
+	for width in [600., 820., 320., 600.] {
+		let current = parts(&engine.layout(&doc, &options(width)));
+		let [body, tag] = current.as_slice() else {
+			panic!()
+		};
+		assert_eq!(body.text(), "x");
+		assert_eq!(tag.text(), "(A)");
+		near(body.x + body.math.width * 0.5, width * 0.5);
+		near(tag.right(), width);
+		near(body.baseline('x'), tag.baseline('A'));
+		if let Some(prev) = previous {
+			for (a, b) in current.iter().zip(prev) {
+				assert!(Arc::ptr_eq(&a.math, &b.math));
 			}
-			previous = Some(current);
 		}
+		previous = Some(current);
 	}
 }
 
@@ -121,7 +110,7 @@ b&=2\tag{B}\label{c}\\
 d&=3\notag
 \end{align}$$",
 	);
-	let snapshot = LayoutEngine::new().layout(&doc, &options(RIGHT, 700.));
+	let snapshot = LayoutEngine::new().layout(&doc, &options(700.));
 	let draws = parts(&snapshot);
 	let [first, second, eq, n1, align, n2, manual] = draws.as_slice() else {
 		panic!()
@@ -151,8 +140,7 @@ fn nested_and_overflowing_displays_move_as_a_unit() {
 	for source in [r"- $$x\tag*{A}$$", r"$$x\tag{abcdefghij}$$"] {
 		let doc = markview_commonmark::parse(source);
 		for width in [400., 150., 90., 40.] {
-			let snapshot =
-				LayoutEngine::new().layout(&doc, &options(RIGHT, width));
+			let snapshot = LayoutEngine::new().layout(&doc, &options(width));
 			let draws = parts(&snapshot);
 			let [body, tag] = draws.as_slice() else {
 				panic!()
@@ -177,31 +165,37 @@ fn nested_and_overflowing_displays_move_as_a_unit() {
 
 #[test]
 fn untagged_and_inline_formulas_keep_the_same_geometry() {
-	let doc = markview_commonmark::parse(
+	let plain_doc = markview_commonmark::parse(
 		r"$$\frac{a}{b}=c$$
 
 Inline $x^2+1$.",
 	);
+	let tagged_doc = markview_commonmark::parse(
+		r"$$y\tag{B}$$
+
+$$\frac{a}{b}=c$$
+
+Inline $x^2+1$.",
+	);
 	let mut engine = LayoutEngine::new();
-	let plain = engine.layout(&doc, &options("", 500.));
-	let styled = engine.layout(&doc, &options(RIGHT, 500.));
-	assert_eq!(plain.height, styled.height);
+	let plain = engine.layout(&plain_doc, &options(500.));
+	let tagged = engine.layout(&tagged_doc, &options(500.));
 	let a = parts(&plain);
-	let b = parts(&styled);
-	assert_eq!(a.len(), b.len());
-	for (a, b) in a.iter().zip(b) {
-		assert_eq!((a.x, a.y), (b.x, b.y));
-		assert_eq!(a.math.display.items, b.math.display.items);
+	let b = parts(&tagged);
+	assert_eq!(a.len(), 2);
+	assert_eq!(b.len(), 4);
+	near(a[0].x + a[0].math.width * 0.5, 250.);
+	for (untagged, tagged) in a.iter().zip(&b[2..]) {
+		assert_eq!((untagged.x, untagged.y), (tagged.x, tagged.y));
+		assert_eq!(untagged.math.display.items, tagged.math.display.items);
 	}
 }
 
 #[test]
 fn dimensions_are_limited_in_pixels() {
 	let doc = markview_commonmark::parse(r"$$x\kern{100000em}\tag{A}$$");
-	for rules in ["", RIGHT] {
-		let snapshot = LayoutEngine::new().layout(&doc, &options(rules, 500.));
-		assert_eq!(snapshot.math_errors, 1);
-	}
+	let snapshot = LayoutEngine::new().layout(&doc, &options(500.));
+	assert_eq!(snapshot.math_errors, 1);
 }
 
 #[test]
@@ -211,7 +205,7 @@ fn table_probes_measure_the_intrinsic_tag_column() {
 | --- | --- |
 | $$x\tag{A}$$ | 1 |",
 	);
-	let snapshot = LayoutEngine::new().layout(&doc, &options(RIGHT, 600.));
+	let snapshot = LayoutEngine::new().layout(&doc, &options(600.));
 	let draws = parts(&snapshot);
 	let [body, tag] = draws.as_slice() else {
 		panic!()
@@ -221,18 +215,41 @@ fn table_probes_measure_the_intrinsic_tag_column() {
 }
 
 #[test]
-fn scoped_alignment_only_detaches_tags_in_matching_blocks() {
+fn given_formula_centers_body_and_aligns_tag_across_widths() {
 	let doc = markview_commonmark::parse(
-		r"$$x\tag{A}$$
-
-> $$y\tag{B}$$",
+		r"$$
+\int_{-\infty}^{\infty} f(x)\,dx = 2\pi i\sum_{k=1}^{n}\operatorname{Res}(f,z_k). \tag{1}
+$$",
 	);
-	let opts = options(
-		"[[rule]]\nwhen=['blockquote','math']\ntag_align='right'",
-		400.,
-	);
-	let snapshot = LayoutEngine::new().layout(&doc, &opts);
-	let draws = parts(&snapshot);
-	let text: Vec<_> = draws.iter().map(Part::text).collect();
-	assert_eq!(text, ["x(A)", "y", "(B)"]);
+	let mut engine = LayoutEngine::new();
+	for width in [820., 600., 360.] {
+		let snapshot = engine.layout(&doc, &options(width));
+		let draws = parts(&snapshot);
+		let [body, tag] = draws.as_slice() else {
+			panic!()
+		};
+		assert_eq!(tag.text(), "(1)");
+		near(body.x + body.math.width * 0.5, width * 0.5);
+		near(tag.right(), width);
+		near(body.baseline('f'), tag.baseline('1'));
+	}
+	for width in [320., 160.] {
+		let snapshot = engine.layout(&doc, &options(width));
+		let draws = parts(&snapshot);
+		let [body, tag] = draws.as_slice() else {
+			panic!()
+		};
+		assert_eq!(tag.text(), "(1)");
+		near(body.baseline('f'), tag.baseline('1'));
+		assert!(body.right() + body.math.size <= tag.x + 0.001);
+		let overflow = &snapshot.flattened().blocks[0].layout.overflow;
+		if width == 320. {
+			near(tag.right(), width);
+			assert!(overflow.is_empty());
+		} else {
+			assert!(tag.right() > width + 0.001);
+			assert_eq!(overflow.len(), 1);
+			near(overflow[0].rect.x + overflow[0].content_width, tag.right());
+		}
+	}
 }

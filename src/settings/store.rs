@@ -156,6 +156,24 @@ pub(super) struct Config {
 	pub(super) export: ExportSettings,
 }
 
+impl Config {
+	fn migrate_style_lists(&mut self, path: &Path) {
+		const RETIRED: &str = "right-align-equation-numbers";
+		// Installed styles can shadow bundled utilities.
+		let keep = |id: &String| {
+			id != RETIRED
+				|| path
+					.with_file_name("styles")
+					.join(format!("{RETIRED}{}", crate::stylesheet::SUFFIX))
+					.is_file()
+		};
+		if let Some(ids) = &mut self.style {
+			ids.retain(keep);
+		}
+		self.export.style.retain(keep);
+	}
+}
+
 pub struct SettingsStore {
 	path: Option<PathBuf>,
 	saved: ReaderSettings,
@@ -200,7 +218,7 @@ impl SettingsStore {
 				Ok(bytes) => {
 					store.source = Some(bytes.clone());
 					let result = (|| -> Result<Config> {
-						let config: Config = toml_edit::de::from_str(
+						let mut config: Config = toml_edit::de::from_str(
 							std::str::from_utf8(&bytes)?,
 						)?;
 						if config.version != 1 {
@@ -209,6 +227,7 @@ impl SettingsStore {
 								config.version
 							);
 						}
+						config.migrate_style_lists(path);
 						Ok(config)
 					})();
 					match result {
@@ -262,7 +281,7 @@ impl SettingsStore {
 		if self.source.as_ref() == Some(&bytes) {
 			return Ok(false);
 		}
-		let config: Config =
+		let mut config: Config =
 			toml_edit::de::from_str(std::str::from_utf8(&bytes)?)
 				.context("Invalid settings; keeping current values")?;
 		if config.version != 1 {
@@ -271,6 +290,7 @@ impl SettingsStore {
 				config.version
 			);
 		}
+		config.migrate_style_lists(path);
 		let saved = config.reader_settings();
 		saved
 			.validate()
@@ -311,11 +331,12 @@ impl SettingsStore {
 		if !path.exists() {
 			let legacy = path.with_extension("json");
 			if self.source.is_none() && !self.dirty && legacy.exists() {
-				let config: Config =
+				let mut config: Config =
 					serde_json::from_slice(&fs::read(&legacy)?)?;
 				if config.version != 1 {
 					bail!("Unsupported legacy settings version");
 				}
+				config.migrate_style_lists(path);
 				let saved = config.reader_settings();
 				saved.validate()?;
 				self.saved = saved;

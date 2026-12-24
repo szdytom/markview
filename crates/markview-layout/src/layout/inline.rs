@@ -151,9 +151,6 @@ impl BlockContext<'_> {
 						self.shaper.stylesheet.math_fallback(&formula);
 					let rule = self.shaper.stylesheet.rule(Condition::Math);
 					let math_size = size * rule.size.unwrap_or(1.);
-					let tags = display.then(|| {
-						self.shaper.stylesheet.tag_align(fallback.chain)
-					});
 					let resolution = self.fields.equations.get(inline);
 					let laid_out = crate::profile::span(
 						crate::profile::Stage::Math,
@@ -165,7 +162,7 @@ impl BlockContext<'_> {
 							}
 							self.math.layout_numbered(
 								resolution.latex.as_deref().unwrap_or(latex),
-								tags,
+								*display,
 								math_size,
 								&fallback,
 								resolution.start,

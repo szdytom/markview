@@ -634,7 +634,7 @@ fn restricted_fields(
 		),
 		(
 			has(K::Math) && !has(K::Error),
-			&["color", "font", "weight", "size", "tag_align"],
+			&["color", "font", "weight", "size"],
 		),
 		(has(K::Page) && !page_furniture, &["background"]),
 		(
