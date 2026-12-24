@@ -21,6 +21,10 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+### Added
+
+- Animate the folder refresh button during manual scans. It always finishes the current turn, even when the folder contents stay the same.
+
 ### Changed
 
 - Switch between Contents and Backlinks in the Document info sidebar. Both pages share the same width, pin and visibility, and you can now expand or collapse all backlink sources at once.

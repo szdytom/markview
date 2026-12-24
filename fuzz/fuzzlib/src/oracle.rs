@@ -509,6 +509,7 @@ fn hash_draw(draw: &Draw, h: &mut Hashers) {
 			x,
 			y,
 			size,
+			rotation,
 		} => {
 			for path in *paths {
 				hash3(
@@ -528,6 +529,7 @@ fn hash_draw(draw: &Draw, h: &mut Hashers) {
 					F::new(*x),
 					F::new(*y),
 					F::new(*size),
+					F::new(*rotation),
 					paths.len(),
 				),
 			);
@@ -626,10 +628,17 @@ fn assert_draw_finite(draw: &Draw) {
 				assert_bounded("polygon.py", p[1]);
 			}
 		}
-		Draw::Icon { x, y, size, .. } => {
+		Draw::Icon {
+			x,
+			y,
+			size,
+			rotation,
+			..
+		} => {
 			assert_bounded("icon.x", *x);
 			assert_bounded("icon.y", *y);
 			assert_bounded("icon.size", *size);
+			assert_bounded("icon.rotation", *rotation);
 		}
 	}
 }

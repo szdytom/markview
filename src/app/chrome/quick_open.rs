@@ -212,6 +212,7 @@ fn draw_footer(ui: &mut TextShaper, g: &Geometry, lang: Lang) -> Vec<Draw> {
 			x: g.panel.x + 16.0 + index as f32 * 14.0,
 			y: g.panel.y + g.panel.h - 23.0,
 			size: 12.0,
+			rotation: 0.0,
 		});
 	}
 	out.extend(ui.label(

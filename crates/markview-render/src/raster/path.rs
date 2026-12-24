@@ -245,16 +245,36 @@ impl RasterCache {
 		x: f32,
 		y: f32,
 		size: f32,
+		rotation: f32,
 		color: [f32; 4],
 		clip: Rect,
 		view: &View<'_>,
 	) {
 		// A leading `3` keeps an icon key apart from a formula path (`fill`
 		// first) and a polygon (`2` first); the stroke state follows.
-		let mut bits =
-			vec![3u64, u64::from(stroke_width.to_bits()), u64::from(!fill)];
+		let mut bits = vec![
+			3u64,
+			u64::from(stroke_width.to_bits()),
+			u64::from(!fill),
+			u64::from(rotation.to_bits()),
+		];
 		let Some(path) = Self::outline(commands, &mut bits) else {
 			return;
+		};
+		let path = if rotation == 0.0 {
+			path
+		} else {
+			// Minimal positive rotation is clockwise in the y-down unit box.
+			let Some(path) =
+				path.transform(tiny_skia::Transform::from_rotate_at(
+					rotation.to_degrees(),
+					0.5,
+					0.5,
+				))
+			else {
+				return;
+			};
+			path
 		};
 		// The commands are in the icon's unit box, so the bitmap rasterizes
 		// at the icon's device size, while the quad below is placed in

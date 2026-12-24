@@ -334,7 +334,19 @@ pub(super) fn draw(
 				| Command::Chrome(ChromeCommand::FolderRefresh)
 		)
 	}) {
-		out.extend(components::draw_button(ui, interaction, &b, true));
+		let mut draws = components::draw_button(ui, interaction, &b, true);
+		if b.action == Command::Chrome(ChromeCommand::FolderRefresh) {
+			let rotation = browser.refresh_angle(now);
+			for draw in &mut draws {
+				if let Draw::Icon {
+					rotation: angle, ..
+				} = draw
+				{
+					*angle = rotation;
+				}
+			}
+		}
+		out.extend(draws);
 	}
 	let list = browser.list(drawer, now);
 	let mut body = Vec::new();
@@ -491,6 +503,7 @@ impl TreeRow<'_> {
 			x: rect.x + indent + 12.,
 			y: rect.y + (rect.h - ROW_ICON) / 2.,
 			size: ROW_ICON,
+			rotation: 0.0,
 		});
 		labels.draw(
 			ui,

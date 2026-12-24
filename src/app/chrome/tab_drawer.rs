@@ -278,6 +278,7 @@ fn draw_entry(
 			x: b.rect.x + 8.,
 			y: b.rect.y + (b.rect.h - 20.) / 2.,
 			size: 20.,
+			rotation: 0.0,
 		});
 	}
 	let inset = if open { 40. } else { 16. };
@@ -332,6 +333,7 @@ fn shell(
 			x: offset + 12.,
 			y: 14.,
 			size: 28.,
+			rotation: 0.0,
 		},
 	];
 	for r in [

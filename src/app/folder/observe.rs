@@ -26,11 +26,13 @@ pub(in crate::app) struct Update {
 	pub files: HashMap<PathBuf, bool>,
 	pub audit_files: bool,
 	pub error: Option<String>,
+	/// The manual refresh request this batch answers, if any.
+	pub refresh: Option<u64>,
 }
 
 enum Request {
 	Event(watch::Result),
-	Refresh,
+	Refresh(u64),
 	View {
 		revision: u64,
 		show: bool,
@@ -116,6 +118,7 @@ impl Observer {
 					update.files = std::mem::take(&mut schedule.files);
 					update.audit_files =
 						std::mem::take(&mut schedule.audit_files);
+					update.refresh = schedule.refresh.take();
 					produced.store(update.revision, Ordering::Release);
 					working.store(false, Ordering::Release);
 					if !stopped.load(Ordering::Relaxed) {
@@ -140,9 +143,9 @@ impl Observer {
 			|| self.latest.load(Ordering::Acquire) > revision
 	}
 
-	pub fn refresh(&self) {
+	pub fn refresh(&self, request: u64) -> bool {
 		self.active.store(true, Ordering::Release);
-		self.send(Request::Refresh);
+		self.send(Request::Refresh(request))
 	}
 	pub fn view(&self, tree: &Tree, revision: u64) {
 		self.active.store(true, Ordering::Release);
@@ -150,18 +153,20 @@ impl Observer {
 			show: tree.show_excluded,
 			opened: tree.expanded.clone(),
 		};
-		self.send(Request::View {
+		let _ = self.send(Request::View {
 			revision,
 			show: tree.show_excluded,
 			opened: tree.expanded.clone(),
 		});
 	}
-	fn send(&self, request: Request) {
+	fn send(&self, request: Request) -> bool {
 		// Control requests preserve their order; only filesystem events may overflow.
 		self.queued.fetch_add(1, Ordering::Relaxed);
 		if self.tx.send(request).is_err() {
 			self.queued.fetch_sub(1, Ordering::Relaxed);
+			return false;
 		}
+		true
 	}
 }
 
@@ -235,6 +240,7 @@ struct Schedule {
 	dirty: HashSet<PathBuf>,
 	files: HashMap<PathBuf, bool>,
 	audit_files: bool,
+	refresh: Option<u64>,
 	due: Option<Instant>,
 	poll: Instant,
 	audit: Instant,
@@ -248,6 +254,7 @@ impl Schedule {
 			dirty: HashSet::from([root]),
 			files: HashMap::new(),
 			audit_files: false,
+			refresh: None,
 			due: Some(now),
 			poll: now + POLL,
 			audit: now + AUDIT,
@@ -284,7 +291,8 @@ impl Schedule {
 		overflow: &AtomicBool,
 	) {
 		match request {
-			Request::Refresh => {
+			Request::Refresh(request) => {
+				self.refresh = Some(request);
 				self.audit_files = true;
 				self.audit(state);
 				self.due = Some(Instant::now());
@@ -578,6 +586,7 @@ impl State {
 			files: HashMap::new(),
 			audit_files: false,
 			error: None,
+			refresh: None,
 		};
 		let mut pending: Vec<_> = dirty.into_iter().collect();
 		pending
@@ -905,17 +914,23 @@ mod tests {
 		});
 		// An explicit rescan signal also recovers an event with no usable path.
 		fs::write(root.join("deep/Lost.md"), "note").unwrap();
-		observer.send(Request::Event(Err(watch::Error::new("lost event"))));
+		let _ =
+			observer.send(Request::Event(Err(watch::Error::new("lost event"))));
 		receive_until(&rx, |update| {
 			update.directories.iter().any(|(_, children)| {
 				children.iter().any(|child| child.path.ends_with("Lost.md"))
 			})
 		});
 		fs::remove_dir_all(&root).unwrap();
-		receive_until(&rx, |update| update.error.is_some());
+		let failed = receive_until(&rx, |update| update.error.is_some());
+		assert_eq!(failed.refresh, None);
+		assert!(observer.refresh(2));
+		let failed = receive_until(&rx, |update| update.refresh == Some(2));
+		assert!(failed.error.is_some());
 		fs::create_dir(&root).unwrap();
-		observer.refresh();
+		assert!(observer.refresh(1));
 		let recovered = receive_until(&rx, |update| update.error.is_none());
+		assert_eq!(recovered.refresh, Some(1));
 		assert!(
 			recovered
 				.directories

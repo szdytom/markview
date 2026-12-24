@@ -217,6 +217,7 @@ impl TabBar<'_, '_> {
 			x: rect.x + rect.w - CLOSE_INSET,
 			y: rect.y + (rect.h - 16.0) / 2.0,
 			size: 16.0,
+			rotation: 0.0,
 		});
 		if overflowed {
 			// Clip only the label and control to the body, so they appear
@@ -392,6 +393,7 @@ fn draw_connected(out: &mut Vec<Draw>, rect: Rect, fill: Paint, active: bool) {
 			x,
 			y: body.y,
 			size: body.h,
+			rotation: 0.0,
 		});
 	}
 }

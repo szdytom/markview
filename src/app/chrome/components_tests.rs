@@ -921,3 +921,34 @@ fn narrow_settings_fill_the_app_and_wide_settings_keep_the_dialog() {
 		assert!(form.viewport.y + form.viewport.h < panel.y + panel.h);
 	}
 }
+
+#[test]
+fn shared_redownload_buttons_start_at_their_original_orientation() {
+	let mut ui = crate::test_support::shaper();
+	let mut button = button(
+		"Redownload",
+		Command::Document(DocumentCommand::Open),
+		Rect {
+			x: 12.0,
+			y: 18.0,
+			w: 28.0,
+			h: 28.0,
+		},
+	);
+	button.icon = Some(crate::app::chrome::icons::REDOWNLOAD);
+	button.kind = ButtonKind::Quiet;
+	let draws = draw_button(
+		&mut ui,
+		&drawn(&InteractionState::default()),
+		&button,
+		true,
+	);
+	let icons: Vec<_> = draws
+		.iter()
+		.filter_map(|draw| match draw {
+			Draw::Icon { rotation, .. } => Some(*rotation),
+			_ => None,
+		})
+		.collect();
+	assert_eq!(icons, [0.0]);
+}

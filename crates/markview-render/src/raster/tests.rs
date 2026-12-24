@@ -542,6 +542,7 @@ fn scrolling_icons_reuse_rasters_at_every_device_pixel_phase() {
 							(30. + shift as f32 + px as f32 / 4.) / scale,
 							(40. + shift as f32 * 2. + py as f32 / 4.) / scale,
 							18.,
+							0.0,
 							[1.; 4],
 							clip,
 							&view,

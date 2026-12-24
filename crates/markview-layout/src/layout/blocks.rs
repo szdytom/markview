@@ -1150,6 +1150,7 @@ impl BlockContext<'_> {
 			x,
 			y: y + (line - size) * 0.5,
 			size,
+			rotation: 0.0,
 		});
 		let column = size * 1.45;
 		let height = self

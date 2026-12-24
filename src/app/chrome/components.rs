@@ -568,6 +568,7 @@ impl ButtonVisual {
 				x: rect.x + (rect.w - icon_size) / 2.0,
 				y: rect.y + (rect.h - icon_size) / 2.0,
 				size: icon_size,
+				rotation: 0.0,
 			});
 		} else {
 			let room = if b.marker.is_some() {
@@ -608,6 +609,7 @@ impl ButtonVisual {
 					x: x + width + 4.0,
 					y: rect.y + (rect.h - MARKER) / 2.0,
 					size: MARKER,
+					rotation: 0.0,
 				});
 			}
 		}
@@ -1174,6 +1176,7 @@ impl Form {
 					x: self.viewport.x + (self.viewport.w - 64.0) / 2.0,
 					y: *y,
 					size: 64.0,
+					rotation: 0.0,
 				});
 				continue;
 			}

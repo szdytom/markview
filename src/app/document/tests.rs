@@ -169,6 +169,85 @@ impl crate::app::window::Loop for StubLoop {
 	fn exit(&self) {}
 }
 
+fn open_observed_folder(h: &mut Harness, root: &std::path::Path) {
+	h.app.open(root.to_owned());
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		let event = h
+			.events
+			.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+			.expect("folder did not load");
+		if matches!(event, Event::FolderLoaded { .. }) {
+			h.app.handle_user_event(&StubLoop, event);
+			if h.app
+				.folder
+				.tree
+				.as_ref()
+				.is_some_and(|tree| tree.root == root)
+			{
+				break;
+			}
+		}
+	}
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while h.app.folder.updating() {
+		let event = h
+			.events
+			.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+			.expect("initial folder update did not arrive");
+		match event {
+			Event::FolderUpdated { generation, update } => {
+				h.app.folder_updated(generation, update)
+			}
+			Event::FolderLoaded { .. } => {}
+			other => h.app.handle_user_event(&StubLoop, other),
+		}
+	}
+	h.app.set_folder_open(true);
+	h.app
+		.advance_drawers(Instant::now() + Duration::from_secs(1));
+}
+
+fn click_folder_refresh(h: &mut Harness) {
+	use markview_platform::event::{
+		DeviceId, ElementState, MouseButton, WindowEvent,
+	};
+	use winit::{dpi::PhysicalPosition, window::WindowId};
+	let button = h
+		.app
+		.buttons()
+		.into_iter()
+		.find(|button| {
+			button.action
+				== crate::state::Command::Chrome(
+					crate::state::ChromeCommand::FolderRefresh,
+				)
+		})
+		.expect("folder refresh button");
+	let rect = button.widget().hit_rect().expect("visible refresh button");
+	let at = (rect.x + rect.w / 2., rect.y + rect.h / 2.);
+	h.app.gestures.allow_mouse();
+	h.app.handle_window_event(
+		&StubLoop,
+		WindowId::from_raw(0),
+		WindowEvent::CursorMoved {
+			device_id: DeviceId::from_raw(0),
+			position: PhysicalPosition::new(f64::from(at.0), f64::from(at.1)),
+		},
+	);
+	for state in [ElementState::Pressed, ElementState::Released] {
+		h.app.handle_window_event(
+			&StubLoop,
+			WindowId::from_raw(0),
+			WindowEvent::MouseInput {
+				device_id: DeviceId::from_raw(0),
+				button: MouseButton::Left,
+				state,
+			},
+		);
+	}
+}
+
 #[test]
 fn obsidian_heading_paths_navigate_within_and_across_documents() {
 	let mut h = Harness::new();
@@ -3063,6 +3142,171 @@ fn excluded_folder_button_loads_on_demand_on_desktop_and_phone() {
 }
 
 #[test]
+fn folder_refresh_button_spins_through_the_real_manual_scan_update() {
+	let mut h = Harness::new();
+	let root = h.dir.path().to_owned();
+	h.open("README.md", 2);
+	open_observed_folder(&mut h, &root);
+	assert!(!h.app.folder.animating());
+	let before = h.app.folder.revision_number();
+	fs::write(root.join("Added.md"), "# Added").unwrap();
+	click_folder_refresh(&mut h);
+	let clicked = Instant::now();
+	assert!(h.app.folder.animating());
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let (generation, update) = loop {
+		let event = h
+			.events
+			.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+			.expect("manual folder update did not arrive");
+		match event {
+			Event::FolderUpdated { generation, update }
+				if update.refresh.is_some() =>
+			{
+				break (generation, update);
+			}
+			Event::FolderUpdated { generation, update } => {
+				h.app.folder_updated_at(generation, update, clicked);
+			}
+			other => h.app.handle_user_event(&StubLoop, other),
+		}
+	};
+	assert!(update.refresh.is_some());
+	h.app.folder_updated_at(generation, update, clicked);
+	assert!(h.app.folder.revision_number() > before);
+	assert!(
+		h.app
+			.folder
+			.tree
+			.as_ref()
+			.unwrap()
+			.entries
+			.iter()
+			.any(|entry| entry.path == root.join("Added.md")),
+		"the scan result lands before the spin finishes"
+	);
+	assert!(h.app.folder.animating());
+	let mid = clicked + Duration::from_millis(300);
+	let angle = h.app.folder.refresh_angle(mid);
+	assert!(angle > 0.0 && angle < std::f32::consts::TAU);
+	h.app.folder.advance_animation(mid);
+	assert!(h.app.folder.animating());
+	let end = clicked + Duration::from_millis(600);
+	h.app.folder.advance_animation(end);
+	assert!(!h.app.folder.animating());
+	assert_eq!(h.app.folder.refresh_angle(end), 0.0);
+}
+
+#[test]
+fn folder_filesystem_updates_do_not_spin_the_refresh_button() {
+	let mut h = Harness::new();
+	let root = h.dir.path().to_owned();
+	h.open("README.md", 2);
+	open_observed_folder(&mut h, &root);
+	assert!(!h.app.folder.animating());
+	fs::write(root.join("Automatic.md"), "# Auto").unwrap();
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		let event = h
+			.events
+			.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+			.expect("automatic folder update did not arrive");
+		match event {
+			Event::FolderUpdated { generation, update } => {
+				assert_eq!(update.refresh, None);
+				h.app.folder_updated(generation, update);
+				if h.app
+					.folder
+					.tree
+					.as_ref()
+					.unwrap()
+					.entries
+					.iter()
+					.any(|entry| entry.path == root.join("Automatic.md"))
+				{
+					break;
+				}
+			}
+			other => h.app.handle_user_event(&StubLoop, other),
+		}
+	}
+	assert!(!h.app.folder.animating());
+	assert_eq!(h.app.folder.refresh_angle(Instant::now()), 0.0);
+}
+
+#[test]
+fn repeated_refresh_requests_keep_the_spin_continuous_and_bounded() {
+	let mut h = Harness::new();
+	let root = h.dir.path().to_owned();
+	h.open("README.md", 2);
+	open_observed_folder(&mut h, &root);
+	let start = Instant::now();
+	h.app.refresh_folder_at(start);
+	let mid = start + Duration::from_millis(200);
+	let before = h.app.folder.refresh_angle(mid);
+	h.app.refresh_folder_at(mid);
+	assert_eq!(h.app.folder.refresh_angle(mid), before);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let mut updates = Vec::new();
+	while updates.len() < 2 {
+		let event = h
+			.events
+			.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+			.expect("manual refresh updates did not arrive");
+		if let Event::FolderUpdated { generation, update } = event
+			&& update.refresh.is_some()
+		{
+			updates.push((generation, update));
+		}
+	}
+	assert_eq!(updates[0].1.refresh, Some(1));
+	assert_eq!(updates[1].1.refresh, Some(2));
+	let first = updates.remove(0);
+	h.app
+		.folder_updated_at(first.0, first.1, mid + Duration::from_millis(50));
+	assert!(h.app.folder.animating());
+	h.app
+		.folder
+		.advance_animation(start + Duration::from_secs(1));
+	assert!(
+		h.app.folder.animating(),
+		"an older completion must not end the latest scan"
+	);
+	// Expanding a directory invalidates the delta, but the scan still finished.
+	h.app.folder_view_changed();
+	let second = updates.remove(0);
+	h.app.folder_updated_at(
+		second.0,
+		second.1,
+		start + Duration::from_millis(1300),
+	);
+	h.app
+		.folder
+		.advance_animation(start + Duration::from_millis(1799));
+	assert!(h.app.folder.animating());
+	h.app
+		.folder
+		.advance_animation(start + Duration::from_millis(1800));
+	assert!(!h.app.folder.animating());
+	assert_eq!(
+		h.app
+			.folder
+			.refresh_angle(start + Duration::from_millis(1800)),
+		0.0
+	);
+	h.app.refresh_folder_at(start + Duration::from_secs(3));
+	assert!(h.app.folder.animating());
+	let other = h.dir.path().join("other");
+	fs::create_dir(&other).unwrap();
+	h.app.open_folder(other, false);
+	assert!(!h.app.folder.animating());
+	assert_eq!(
+		h.app.folder.refresh_angle(start + Duration::from_secs(3)),
+		0.0
+	);
+}
+
+#[test]
 fn folder_refresh_replays_tab_reveal_and_rejects_stale_deltas() {
 	use crate::state::Command;
 	let mut h = Harness::new();
@@ -3140,6 +3384,7 @@ fn folder_refresh_replays_tab_reveal_and_rejects_stale_deltas() {
 				files: Default::default(),
 				audit_files: false,
 				error: None,
+				refresh: None,
 			},
 		);
 		assert!(!h.app.folder.tree.as_ref().unwrap().entries.is_empty());

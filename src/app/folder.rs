@@ -1,10 +1,12 @@
 //! A read-only folder tree shared by native entry points and the sidebar.
 pub(super) mod observe;
+mod spin;
 use super::{App, Event, SendEvent};
 use crate::state::ChromeCommand;
 use crate::state::{Command, DrawerAnimation, Row, RowSlide};
 use markview_interaction::ScrollSurface;
 use observe::Observer;
+use spin::RefreshSpin;
 use std::{
 	collections::{BTreeMap, HashMap, HashSet},
 	fs,
@@ -421,6 +423,8 @@ pub(super) struct Browser {
 	revision: u64,
 	view_revision: u64,
 	pending_reveal: Option<PathBuf>,
+	spin: RefreshSpin,
+	refresh_serial: u64,
 }
 
 impl Browser {
@@ -479,7 +483,28 @@ impl Browser {
 	}
 
 	pub(super) fn animating(&self) -> bool {
-		self.animation.is_some() || self.rows.animating()
+		self.animation.is_some()
+			|| self.rows.animating()
+			|| self.spin.animating()
+	}
+
+	pub(super) fn refresh_angle(&self, now: Instant) -> f32 {
+		// Limit the raster cache to one icon per degree across repeated scans.
+		(self.spin.angle(now).to_degrees().round() % 360.).to_radians()
+	}
+
+	#[cfg(test)]
+	pub(super) fn revision_number(&self) -> u64 {
+		self.revision
+	}
+
+	#[cfg(test)]
+	pub(super) fn start_refresh_spin_for_test(
+		&mut self,
+		now: Instant,
+		request: u64,
+	) {
+		self.spin.start(now, request);
 	}
 
 	pub(super) fn advance_scrollbar(&mut self, now: Instant) -> bool {
@@ -495,6 +520,7 @@ impl Browser {
 			self.animation = None;
 		}
 		self.rows.advance(now);
+		self.spin.advance(now);
 	}
 
 	/// Drops the slide where it is, as a page change without animation does.
@@ -730,6 +756,7 @@ impl<P: SendEvent> App<P> {
 	}
 
 	pub(super) fn open_folder(&mut self, root: PathBuf, select: bool) {
+		self.folder.spin.clear();
 		self.folder.observer = None;
 		self.folder.backlinks = Default::default();
 		self.folder.revision = 0;
@@ -766,6 +793,7 @@ impl<P: SendEvent> App<P> {
 		if generation != self.folder.generation.load(Ordering::Relaxed) {
 			return;
 		}
+		self.folder.spin.clear();
 		self.folder.pending_root = None;
 		let select = select
 			&& self.folder.scan_navigation_revision
@@ -934,9 +962,22 @@ impl<P: SendEvent> App<P> {
 	}
 
 	pub(super) fn refresh_folder(&mut self) {
-		if let Some(observer) = &self.folder.observer {
-			observer.refresh();
+		self.refresh_folder_at(Instant::now());
+	}
+
+	pub(super) fn refresh_folder_at(&mut self, now: Instant) {
+		let id = self.folder.refresh_serial + 1;
+		let sent = self
+			.folder
+			.observer
+			.as_ref()
+			.is_some_and(|observer| observer.refresh(id));
+		if !sent {
+			return;
 		}
+		self.folder.refresh_serial = id;
+		self.folder.spin.start(now, id);
+		self.redraw();
 	}
 
 	pub(super) fn folder_view_changed(&mut self) {
@@ -1010,12 +1051,31 @@ impl<P: SendEvent> App<P> {
 		generation: u64,
 		update: observe::Update,
 	) {
-		if generation != self.folder.generation.load(Ordering::Relaxed)
-			|| update.revision <= self.folder.revision
+		self.folder_updated_at(generation, update, Instant::now());
+	}
+
+	pub(super) fn folder_updated_at(
+		&mut self,
+		generation: u64,
+		update: observe::Update,
+		now: Instant,
+	) {
+		if generation != self.folder.generation.load(Ordering::Relaxed) {
+			return;
+		}
+		// A newer view may discard the scan result without cancelling the scan.
+		if let Some(request) = update.refresh {
+			self.folder.spin.complete(request, now);
+		}
+		if update.revision <= self.folder.revision
 			|| update.view_revision != self.folder.view_revision
 		{
 			return;
 		}
+		self.apply_folder_update(update);
+	}
+
+	fn apply_folder_update(&mut self, update: observe::Update) {
 		let focus = self.folder_focus();
 		let Some(tree) = &mut self.folder.tree else {
 			return;

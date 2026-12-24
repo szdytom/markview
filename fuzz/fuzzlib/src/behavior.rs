@@ -87,8 +87,9 @@ pub fn draw(d: &Draw) -> Value {
 			x,
 			y,
 			size,
+			rotation,
 		} => {
-			json!({"kind":"icon","paths":paths.iter().map(|p|json!([p.commands,p.fill,p.stroke_width.to_bits()])).collect::<Vec<_>>(),"paint":paint(*p),"x":x.to_bits(),"y":y.to_bits(),"size":size.to_bits()})
+			json!({"kind":"icon","paths":paths.iter().map(|p|json!([p.commands,p.fill,p.stroke_width.to_bits()])).collect::<Vec<_>>(),"paint":paint(*p),"x":x.to_bits(),"y":y.to_bits(),"size":size.to_bits(),"rotation":rotation.to_bits()})
 		}
 	}
 }

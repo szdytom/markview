@@ -757,6 +757,7 @@ fn sidebar_icon_has_a_solid_left_pane() -> Result<()> {
 				x: 0.,
 				y: 0.,
 				size: 24.,
+				rotation: 0.0,
 			}],
 		)?;
 		let pixel = |x: f32, y: f32| {
@@ -809,6 +810,7 @@ fn exclusion_icon_keeps_its_minus_cutout_transparent() -> Result<()> {
 				x: 0.,
 				y: 0.,
 				size: 24.,
+				rotation: 0.0,
 			}],
 		)?;
 		let pixel = |x: f32, y: f32| {
@@ -2062,6 +2064,167 @@ fn redesigned_chrome_frames() -> Result<()> {
 				}
 			}
 		}
+	}
+	Ok(())
+}
+
+#[test]
+fn folder_refresh_button_rotates_in_place_and_returns_each_turn() -> Result<()>
+{
+	use crate::app::{
+		chrome::folder::{self, Pane},
+		folder::{Browser, Tree},
+	};
+	use std::time::{Duration, Instant};
+	let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+		.join("artifacts/folder-refresh-spin");
+	std::fs::create_dir_all(&directory)?;
+	let dir = crate::test_support::TestDir::new();
+	std::fs::write(dir.path().join("Note.md"), "# Note").unwrap();
+	let mut browser = Browser::default();
+	browser.tree = Some(Tree::read(dir.path().into())?);
+	let sheet = markview_layout::style::Stylesheet::bundled(false);
+	let mut ui = crate::test_support::shaper();
+	ui.set_stylesheet(sheet.clone());
+	let mut renderer = pollster::block_on(Renderer::new(None))?;
+	renderer.set_stylesheet(sheet);
+	let drawer = folder::rect(1200.0, 400.0, 0.0, 0.0, 280.0);
+	let start = Instant::now();
+	browser.start_refresh_spin_for_test(start, 1);
+	let interaction = InteractionState {
+		pointer: crate::app::pointer::State::at((-1.0, -1.0)),
+		..Default::default()
+	};
+	let horizontal = HashMap::new();
+	let view = View {
+		width: drawer.w as u32,
+		height: drawer.h as u32,
+		scale: 1.0,
+		left: 0.0,
+		top: 0.0,
+		bottom: 0.0,
+		scroll: 0.0,
+		theme: Theme::Light,
+		horizontal: &horizontal,
+		selection: None,
+		revision: 0,
+		right: 0.0,
+		hovered_link: None,
+		held_overflow: None,
+	};
+	let mut frames = Vec::new();
+	for (name, millis) in [
+		("start", 0u64),
+		("phase-150", 150),
+		("phase-300", 300),
+		("phase-450", 450),
+		("turn-end", 600),
+	] {
+		let now = start + Duration::from_millis(millis);
+		let draws = folder::draw(
+			&mut ui,
+			&browser,
+			None,
+			&crate::app::widgets::Drawn::new(&interaction, None),
+			Pane {
+				body: drawer,
+				surface: drawer,
+				bar_opacity: 1.0,
+			},
+			Lang::En,
+			now,
+		);
+		let refresh = folder::buttons(&browser, drawer, Lang::En, now)
+			.into_iter()
+			.find(|button| {
+				button.action == Command::Chrome(ChromeCommand::FolderRefresh)
+			})
+			.unwrap()
+			.rect;
+		let center = (refresh.x + refresh.w / 2.0, refresh.y + refresh.h / 2.0);
+		let icons: Vec<_> = draws
+			.iter()
+			.filter_map(|draw| match draw {
+				Draw::Icon {
+					x,
+					y,
+					size,
+					rotation,
+					..
+				} => Some((*x, *y, *size, *rotation)),
+				_ => None,
+			})
+			.collect();
+		let rotated: Vec<_> = icons
+			.iter()
+			.filter(|(_, _, _, rotation)| *rotation != 0.0)
+			.collect();
+		let expected = browser.refresh_angle(now);
+		if expected == 0.0 {
+			assert!(rotated.is_empty(), "{name}: no icon should rotate");
+		} else {
+			assert_eq!(rotated.len(), 1, "{name}: only refresh rotates");
+			let (x, y, size, rotation) = *rotated[0];
+			assert_eq!(rotation, expected);
+			assert_eq!(x + size / 2.0, center.0);
+			assert_eq!(y + size / 2.0, center.1);
+		}
+		let image = crate::test_support::render_goldens::capture(
+			&mut renderer,
+			&Default::default(),
+			&view,
+			&draws,
+		)?;
+		image.save(directory.join(format!("{name}.png")))?;
+		frames.push(image);
+	}
+	assert_eq!(frames[0], frames[4], "a full turn returns to rest");
+	assert_ne!(frames[0], frames[1]);
+	assert_ne!(frames[1], frames[3]);
+
+	let icon_view = View {
+		width: 32,
+		height: 32,
+		..view
+	};
+	let mut centers = Vec::new();
+	for angle in [
+		0.0,
+		std::f32::consts::FRAC_PI_2,
+		std::f32::consts::PI,
+		3.0 * std::f32::consts::FRAC_PI_2,
+	] {
+		let draws = [Draw::Icon {
+			paths: icons::REDOWNLOAD,
+			paint: Paint::Text,
+			x: 8.0,
+			y: 8.0,
+			size: 16.0,
+			rotation: angle,
+		}];
+		let image = crate::test_support::render_goldens::capture(
+			&mut renderer,
+			&Default::default(),
+			&icon_view,
+			&draws,
+		)?;
+		let background = *image.get_pixel(0, 0);
+		let (mut left, mut top, mut right, mut bottom) =
+			(u32::MAX, u32::MAX, 0, 0);
+		for (x, y, pixel) in image.enumerate_pixels() {
+			if *pixel != background {
+				left = left.min(x);
+				top = top.min(y);
+				right = right.max(x + 1);
+				bottom = bottom.max(y + 1);
+			}
+		}
+		centers
+			.push(((left + right) as f32 / 2.0, (top + bottom) as f32 / 2.0));
+	}
+	for (x, y) in centers {
+		assert!((x - 16.0).abs() <= 1.0, "rotation shifted x to {x}");
+		assert!((y - 16.0).abs() <= 1.0, "rotation shifted y to {y}");
 	}
 	Ok(())
 }

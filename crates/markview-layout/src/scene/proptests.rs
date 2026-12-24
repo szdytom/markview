@@ -51,6 +51,7 @@ fn shapes(x: f32, y: f32, depth: usize) -> Vec<Draw> {
 			x,
 			y,
 			size: 8.0,
+			rotation: 0.0,
 		},
 	];
 	if depth > 0 {

@@ -48,6 +48,7 @@ pub(super) fn draw(layout: Layout) -> Vec<Draw> {
 			x: rect.x + (rect.w - size) / 2.0,
 			y: rect.y + (rect.h - size) / 2.0,
 			size,
+			rotation: 0.0,
 		});
 	}
 	out
@@ -99,6 +100,7 @@ fn caption_paint(
 			x: rect.x + (rect.w - 12.0) / 2.0,
 			y: 14.0,
 			size: 12.0,
+			rotation: 0.0,
 		});
 		if !hover {
 			return None;

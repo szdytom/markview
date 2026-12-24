@@ -364,6 +364,7 @@ impl Renderer {
 				x,
 				y,
 				size,
+				rotation,
 			} => {
 				let color = self.color(
 					if hovered {
@@ -383,6 +384,7 @@ impl Renderer {
 						x + dx,
 						y + dy,
 						*size,
+						*rotation,
 						color,
 						clip,
 						view,

@@ -153,13 +153,15 @@ pub enum Draw {
 		paint: Paint,
 	},
 	/// A vector icon drawn into a square box whose top-left corner is `(x, y)`
-	/// and whose side is `size`. Figures are stroked round-capped.
+	/// and whose side is `size`. Figures are stroked round-capped and rotate
+	/// clockwise by `rotation` radians around the box centre.
 	Icon {
 		paths: &'static [IconPath],
 		paint: Paint,
 		x: f32,
 		y: f32,
 		size: f32,
+		rotation: f32,
 	},
 }
 

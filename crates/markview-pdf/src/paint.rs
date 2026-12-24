@@ -750,10 +750,20 @@ impl Painter<'_> {
 				x,
 				y,
 				size,
+				rotation,
 			} => {
+				let (sin, cos) = f64::from(*rotation).sin_cos();
 				for figure in *paths {
 					let Some(path) = vector_path(figure.commands, |dx, dy| {
-						frame.math_point((*x, *y), *size, (dx, dy))
+						let (dx, dy) = (dx - 0.5, dy - 0.5);
+						frame.math_point(
+							(*x, *y),
+							*size,
+							(
+								dx * cos - dy * sin + 0.5,
+								dx * sin + dy * cos + 0.5,
+							),
+						)
 					}) else {
 						continue;
 					};

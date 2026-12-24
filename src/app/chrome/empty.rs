@@ -463,6 +463,7 @@ fn draw_open(
 		x: b.rect.x + 10.0,
 		y: b.rect.y + 12.0,
 		size: 24.0,
+		rotation: 0.0,
 	});
 	let shortcut = if !columns {
 		""
@@ -556,6 +557,7 @@ pub(super) fn draw_row(
 		x: b.rect.x + 10.0,
 		y: b.rect.y + 18.0,
 		size: 22.0,
+		rotation: 0.0,
 	});
 	let age = recent.map(|recent| start::now().saturating_sub(recent.opened));
 	let when = age.map(|age| {
@@ -576,6 +578,7 @@ pub(super) fn draw_row(
 		x: b.rect.x + b.rect.w - 18.0,
 		y: b.rect.y + 22.0,
 		size: 16.0,
+		rotation: 0.0,
 	});
 	let text_w = (b.rect.w - 64.0 - time_w).max(0.0);
 	label(
