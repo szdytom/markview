@@ -604,6 +604,14 @@ fn the_toolbar_and_panel_close_buttons_carry_icons() {
 	}
 	assert_eq!(icons, 2, "the panel draws its close and preview icons");
 }
+
+#[test]
+fn outline_header_icons_share_a_stroke_width() {
+	for icon in [icons::EXPAND_ALL, icons::COLLAPSE_ALL] {
+		assert_eq!(icons::PIN[0].stroke_width, icon[0].stroke_width);
+	}
+}
+
 /// The compiled buffers promise a unit box, and the renderer scales every
 /// coordinate by the drawn size without clamping.
 #[test]
@@ -621,6 +629,10 @@ fn compiled_icons_stay_inside_the_unit_box() {
 		icons::SETTINGS,
 		icons::SETTINGS_MINUS,
 		icons::OUTLINE,
+		icons::PIN,
+		icons::BACKLINKS,
+		icons::EXPAND_ALL,
+		icons::COLLAPSE_ALL,
 		icons::CLOSE,
 		icons::BACK,
 		icons::UP,

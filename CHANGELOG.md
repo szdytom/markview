@@ -21,6 +21,10 @@ at the same level, without `[brackets]`.
 
 ## Unreleased
 
+### Changed
+
+- Switch between Contents and Backlinks in the Document info sidebar. Both pages share the same width, pin and visibility, and you can now expand or collapse all backlink sources at once.
+
 ## 0.8.1 - 2026-12-24
 
 This release lets you pin the table of contents beside the reading column on desktop and right-align equation numbers while keeping formulas centered. MVSS themes can now control justification and letter spacing for paragraphs and headings. Large documents open faster in an existing window, and long code blocks scroll more smoothly even with search results highlighted.

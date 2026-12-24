@@ -87,7 +87,7 @@ impl<P: super::SendEvent> App<P> {
 			left: geometry.left + insets[0],
 			top: geometry.top + insets[1],
 			bottom: geometry.bottom + insets[3],
-			right: self.outline_inset(),
+			right: geometry.right,
 			theme: self.preferences.values.theme,
 			horizontal: &self.readers.session.display.horizontal,
 			hovered_link: self

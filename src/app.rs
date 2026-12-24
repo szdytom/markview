@@ -688,18 +688,29 @@ impl<P: SendEvent> App<P> {
 		} else {
 			0.
 		};
-		let right = self.outline_inset();
+		let right = self.outline_chrome_inset();
+		// Keep the margin independent of when the new layout arrives.
+		let reading_width = self
+			.preferences
+			.values
+			.reading_width(width - left_inset - right);
+		let session = &self.readers.session;
+		let pending = session.layout_pending
+			&& session
+				.requested_options
+				.as_ref()
+				.is_some_and(|options| options.width == reading_width);
+		let column = if right != self.outline_inset() || pending {
+			reading_width
+		} else {
+			session.display.snapshot.width
+		};
 		markview_layout::scene::Viewport {
 			width,
 			height,
 			right,
 			left: left_inset
-				+ ((width
-					- left_inset
-					- right
-					- self.readers.session.display.snapshot.width)
-					/ 2.0)
-					.max(20.0),
+				+ ((width - left_inset - right - column) / 2.0).max(20.0),
 			top: self.content_top(),
 			bottom: self.bottom(),
 			scroll: self.readers.session.scrolling.offset,

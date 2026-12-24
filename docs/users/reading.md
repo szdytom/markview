@@ -13,13 +13,13 @@ in a new tab. See [Android](android.md) for shared files and folders on mobile.
 
 ## Navigate and copy
 
-Use Contents (`Ctrl+B`) for headings and Find (`Ctrl+F`) for text. `/` starts an
+Use Document info (`Ctrl+B`) → Contents for headings and Find (`Ctrl+F`) for text. `/` starts an
 empty query; Ctrl+F uses selected text or restores the previous query. Search is
 literal, case-insensitive by default, with case and whole-word options. Typing
 keeps your position; navigating a result opens enclosing collapsed sections.
 
 On desktop, click the pin beside Expand all and Collapse all to
-[keep the table of contents open](settings.md#pinned-table-of-contents).
+[keep Document info open](settings.md#pinned-document-info).
 The text reflows and centers in the remaining space.
 
 Select and copy reading text with Ctrl+C. Code-block copy buttons copy the whole
@@ -46,7 +46,7 @@ search visibility, query and options, but does not restore search input focus.
 | `/` | Start an empty document search |
 | `Ctrl+F` | Find the selection or reopen the previous query |
 | `Enter` / `Shift+Enter`, `F3` / `Shift+F3` | Next or previous search result |
-| `Ctrl+B` | Hide or reopen the table of contents |
+| `Ctrl+B` | Hide or reopen Document info |
 | `Ctrl+T` | Open a blank page |
 | `Ctrl+N` | Open a new window |
 | `Ctrl+E` | Export the document |
@@ -109,9 +109,10 @@ To embed an entire list, place its `^id` on a separate line after a blank
 line. Place the ID within a list item to embed that item with its marker and
 task state.
 
-The status bar shows the open note's backlink count. Click the count to open
-the backlinks drawer, expand a source note, then click a reference to jump to
-it. The count includes links and note embeds from other Markdown files in the
+The status bar shows the open note's backlink count. Click the count or select
+Backlinks in Document info. If the note’s folder is closed, use **Open folder**
+to start indexing it. Expand a source note and click a reference to jump to it.
+The count includes links and note embeds from other Markdown files in the
 folder. It updates after external saves while the folder is open.
 
 Markview reads notes and vault configuration without writing to them. See

@@ -31,11 +31,12 @@ pub(crate) enum DocumentCommand {
 	RemoteDismiss,
 	/// Lift the remote-image limit for the current document revision.
 	RemoteLoadAll,
-	/// Open or close the table-of-contents drawer.
+	/// Open or close the document info sidebar.
 	Outline,
 	OutlineTab,
 	Backlinks,
 	BacklinksTab,
+	BacklinksOpenFolder,
 	Backlink(u64, Option<usize>),
 	/// Scroll the document to the heading of one outline entry.
 	OutlineGoto(usize),
@@ -74,7 +75,7 @@ pub(crate) enum SettingsCommand {
 	/// Step the reader's scroll-speed multiplier by whole steps.
 	ScrollSpeed(i8),
 	SidebarWidth(crate::settings::Sidebar, i8),
-	/// Keep the table of contents docked beside the document on desktop.
+	/// Keep document info docked beside the document on desktop.
 	OutlinePinned,
 	/// First-line paragraph indent in whole em units.
 	Indent(u8),

@@ -37,7 +37,7 @@ preferences. Use the command's `--help` for its exact options and defaults.
 | Code-block copy buttons | Generic → Language & code → Code block copy button |
 | Code-block syntax colors | Generic → Language & code → Code block theme |
 | Reuse one temporary preview tab for file tree clicks | Generic → Interface → Reuse preview tab in file tree (`folder-preview-tabs`) |
-| Keep the table of contents docked on desktop | Generic → Interface → Pin table of contents (`outline-pinned`) |
+| Keep document info docked on desktop | Generic → Interface → Pin document info (`outline-pinned`) |
 
 The window border preference uses `window-border = "system"`, `"macos"`,
 `"windows"` or `"breeze"`. The legacy key `window-layout` and value `"linux"`
@@ -61,25 +61,26 @@ preview into a regular tab. Session restoration preserves its temporary status
 while the option is enabled and restores it as a regular tab when disabled.
 Hover previews, Ctrl+P quick open and Ctrl+O keep their existing behavior.
 
-## Pinned table of contents
+## Pinned document info
 
-By default, the table of contents floats over the page and closes when you click
-the document. On desktop, click the pin in the outline header or enable
-**Settings → Generic → Interface → Pin table of contents**. Both controls update
-the same preference immediately.
+Use `Ctrl+B` or the toolbar button to show or hide Document info. The two
+tabs on the left switch between Contents and Backlinks. Both pages share the
+same width, visibility and pin. Expand all and Collapse all act on the current
+page.
 
-The pinned outline sits beside the document, below the toolbar and above the
-status or search bar. The text reflows and centers in the remaining space.
-You can click the document, jump to headings and switch tabs while keeping
-the outline open. In narrow windows it temporarily floats over the page.
+By default the sidebar floats over the page and closes when you click the
+document. On desktop, click the pin at the right of its header or enable
+**Settings → Generic → Interface → Pin document info**. The reading column
+recenters in the available space. The sidebar stays on the selected page as
+you follow links or switch documents. In narrow windows it temporarily floats
+over the document and keeps your pin preference.
 
-Use `Ctrl+B` or the toolbar button to hide or show the outline without changing
-the pin preference. Markview remembers whether the pinned outline was visible
-when you last closed the app.
+Markview remembers whether the pinned sidebar was visible when you last
+closed the app. Hiding the sidebar leaves the pin preference unchanged.
 
 The corresponding top-level keys in `settings.toml` are `outline-pinned`
 (default `false`) and `outline-visible` (the remembered visibility, default
-`true`, used when the outline is pinned). Setting `outline-pinned = false`
+`true`, used when the sidebar is pinned). Setting `outline-pinned = false`
 restores the temporary overlay behavior.
 
 ## Previews

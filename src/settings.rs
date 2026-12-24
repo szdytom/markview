@@ -148,9 +148,9 @@ pub struct ReaderSettings {
 	pub folder_width: f32,
 	pub outline_width: f32,
 	pub tabs_width: f32,
-	/// Keep the table of contents docked beside the document on desktop.
+	/// Keep document info docked beside the document on desktop.
 	pub outline_pinned: bool,
-	/// Whether the pinned table of contents was last visible.
+	/// Whether the pinned document info sidebar was last visible.
 	pub outline_visible: bool,
 	pub justify: bool,
 	pub hyphenate: bool,
@@ -471,6 +471,9 @@ impl ReaderSettings {
 		std::sync::Arc::new(sheet)
 	}
 
+	pub(crate) fn reading_width(&self, viewport_width: f32) -> f32 {
+		self.width.min(viewport_width - 40.).max(80.)
+	}
 	pub fn layout_options(
 		&self,
 		viewport_width: f32,
@@ -480,7 +483,7 @@ impl ReaderSettings {
 		let dialect = self.effective_dialect();
 		LayoutOptions {
 			preview: false,
-			width: self.width.min(viewport_width - 40.0).max(80.0),
+			width: self.reading_width(viewport_width),
 			viewport_height: 0.0,
 			font_size: self.font_size,
 			justify: self.justify,

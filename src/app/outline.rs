@@ -1,4 +1,4 @@
-//! The table-of-contents drawer: its own model, plus the application's
+//! The document info drawer model and the application’s
 //! commands and pointer routing around the chrome's geometry.
 //!
 //! `Model` owns the drawer's open flag, list offset, keyboard selection and
@@ -36,6 +36,7 @@ pub(crate) struct Model {
 	backlinks: bool,
 	selection: Option<usize>,
 	animation: Option<DrawerAnimation>,
+	pin_animation: Option<DrawerAnimation>,
 	rows: RowSlide,
 	content: Option<u64>,
 }
@@ -80,6 +81,7 @@ impl Component for Model {
 impl Model {
 	pub(crate) fn clear_animation(&mut self) {
 		self.animation = None;
+		self.pin_animation = None;
 	}
 
 	pub(crate) fn open(&self) -> bool {
@@ -205,17 +207,31 @@ impl Model {
 		DrawerAnimation::reveal(&self.animation, self.open, now)
 	}
 
+	pub(super) fn chrome_inset(
+		&self,
+		width: f32,
+		folder: f32,
+		drawer: f32,
+		phone: bool,
+		pinned: bool,
+		now: Instant,
+	) -> f32 {
+		let pin = DrawerAnimation::reveal(&self.pin_animation, pinned, now);
+		reserved_width(width, folder, drawer, phone, true, true)
+			* pin
+			* self.reveal(now)
+	}
 	pub(crate) fn animating(&self) -> bool {
-		self.animation.is_some() || self.rows.animating()
+		self.animation.is_some()
+			|| self.pin_animation.is_some()
+			|| self.rows.animating()
 	}
 
 	pub(crate) fn advance_animation(&mut self, now: Instant) {
-		if self
-			.animation
-			.as_ref()
-			.is_some_and(|animation| animation.is_finished(now))
-		{
-			self.animation = None;
+		for animation in [&mut self.animation, &mut self.pin_animation] {
+			if animation.as_ref().is_some_and(|a| a.is_finished(now)) {
+				*animation = None;
+			}
 		}
 		self.rows.advance(now);
 	}
@@ -282,9 +298,8 @@ pub(in crate::app) fn reserved_width(
 	phone: bool,
 	pinned: bool,
 	open: bool,
-	backlinks: bool,
 ) -> f32 {
-	if !pinned || !open || backlinks || !pin_supported(phone) {
+	if !pinned || !open || !pin_supported(phone) {
 		return 0.0;
 	}
 	let available = (window_width - folder_inset).max(0.0);
@@ -332,20 +347,31 @@ impl<P: super::SendEvent> App<P> {
 			self.tab_strip.phone,
 			self.preferences.values.outline_pinned,
 			self.interaction.overlays.outline.open(),
-			self.interaction.overlays.outline.backlinks(),
 		)
 	}
 
-	/// The outline's reveal, snapping only while docked and pinned.
 	pub(super) fn outline_reveal(&self) -> f32 {
-		if self.outline_pinned_docked() {
-			f32::from(self.interaction.overlays.outline.open())
-		} else {
-			self.interaction.overlays.outline.reveal(self.frame_now())
-		}
+		self.interaction.overlays.outline.reveal(self.frame_now())
+	}
+
+	/// The animated inset used for painting and hit testing.
+	pub(super) fn outline_chrome_inset(&self) -> f32 {
+		self.interaction.overlays.outline.chrome_inset(
+			self.dimensions().0,
+			self.folder_inset(),
+			self.preferences.values.outline_width,
+			self.tab_strip.phone,
+			self.outline_pinned(),
+			self.frame_now(),
+		)
 	}
 
 	pub(super) fn set_outline_collapsed(&mut self, collapsed: bool) {
+		if self.interaction.overlays.outline.backlinks() {
+			self.set_backlinks_collapsed(collapsed);
+			return;
+		}
+
 		self.ensure_outline();
 		let before = self.outline_rows();
 		self.readers.session.outline_tree = if collapsed {
@@ -431,9 +457,7 @@ impl<P: super::SendEvent> App<P> {
 	pub(super) fn ensure_outline(&mut self) {
 		if self.interaction.overlays.outline.backlinks() {
 			self.ensure_backlinks();
-			if self.interaction.overlays.outline.backlinks() {
-				return;
-			}
+			return;
 		}
 		let content = self.readers.session.accepted_content_id;
 		if !self.interaction.overlays.outline.open() {
@@ -479,11 +503,6 @@ impl<P: super::SendEvent> App<P> {
 
 	/// Records the pinned drawer's visibility and relayouts if its width moved.
 	fn finish_outline_visibility(&mut self, before_width: f32) {
-		if self.outline_pinned()
-			&& !self.interaction.overlays.outline.backlinks()
-		{
-			self.interaction.overlays.outline.clear_animation();
-		}
 		self.remember_outline_visibility();
 		if self.options().width != before_width {
 			self.request(false);
@@ -492,9 +511,7 @@ impl<P: super::SendEvent> App<P> {
 
 	/// Saves the pinned outline's visible state without adding a second switch.
 	pub(super) fn remember_outline_visibility(&mut self) {
-		if !self.outline_pinned()
-			|| self.interaction.overlays.outline.backlinks()
-		{
+		if !self.outline_pinned() {
 			return;
 		}
 		let visible = self.interaction.overlays.outline.open();
@@ -521,15 +538,20 @@ impl<P: super::SendEvent> App<P> {
 	/// Applies the desktop pinning preference to the open drawer.
 	pub(super) fn sync_outline_pin(&mut self) {
 		let pinned = self.outline_pinned();
+		if self.interaction.overlays.outline.open() {
+			DrawerAnimation::retarget(
+				&mut self.interaction.overlays.outline.pin_animation,
+				pinned,
+				!pinned,
+			);
+		}
 		if pinned && !self.interaction.overlays.outline.open() {
 			if self.folder_inset() == 0.0 {
 				self.set_folder_open(false);
 			}
 			self.open_outline_at_reading();
 		}
-		if pinned && !self.interaction.overlays.outline.backlinks() {
-			self.interaction.overlays.outline.clear_animation();
-		}
+
 		self.remember_outline_visibility();
 		let options = self.options();
 		if self.readers.session.requested_options.as_ref() != Some(&options) {
@@ -538,27 +560,42 @@ impl<P: super::SendEvent> App<P> {
 		self.redraw();
 	}
 
-	/// Opens or closes the drawer on the reading position's entry.
+	pub(super) fn select_outline_page(&mut self, backlinks: bool) {
+		self.interaction.overlays.outline.set_backlinks(backlinks);
+		if !self.interaction.overlays.outline.open() {
+			self.toggle_outline();
+			return;
+		}
+		if self.interaction.widgets.focus_visible {
+			self.interaction.widgets.focus = Some(
+				Command::Document(if backlinks {
+					DocumentCommand::BacklinksTab
+				} else {
+					DocumentCommand::OutlineTab
+				})
+				.widget_id(),
+			);
+		} else {
+			self.interaction.widgets.focus = None;
+		}
+		self.ensure_outline();
+		self.redraw();
+	}
+
+	/// Toggle the entire drawer, preserving its active page.
 	pub(super) fn toggle_outline(&mut self) {
 		if self.folder_inset() == 0. {
 			self.set_folder_open(false);
 		}
 		let before_width = self.options().width;
-		let open = self.interaction.overlays.outline.open();
-		let backlinks = self.interaction.overlays.outline.backlinks();
-		self.interaction.overlays.outline.set_backlinks(false);
-		if open {
-			if backlinks {
-				self.interaction.widgets.focus = None;
-				self.ensure_outline();
-			} else {
-				self.interaction.close_outline();
-			}
-			self.finish_outline_visibility(before_width);
-			self.redraw();
-			return;
+		if self.interaction.overlays.outline.open() {
+			self.interaction.close_outline();
+		} else if self.interaction.overlays.outline.backlinks() {
+			self.interaction.toggle_outline(0, None);
+			self.ensure_backlinks();
+		} else {
+			self.open_outline_at_reading();
 		}
-		self.open_outline_at_reading();
 		self.finish_outline_visibility(before_width);
 		self.redraw();
 	}

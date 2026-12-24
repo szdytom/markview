@@ -1,5 +1,5 @@
 //! Paint and hit geometry for the backlinks page.
-use super::{components, list::List};
+use super::{components, list::List, outline::HEADER};
 use crate::{
 	app::{Button, backlinks::View, widgets::Drawn},
 	lang::Lang,
@@ -9,7 +9,6 @@ use crate::{
 use markview_layout::style::{ColorField as C, Condition};
 use std::path::Path;
 
-const HEADER: f32 = 40.0;
 const ROW: f32 = 28.0;
 const INSET: f32 = 12.0;
 
@@ -31,26 +30,27 @@ pub(in crate::app) fn list(
 pub(super) struct Page<'a> {
 	pub drawer: Rect,
 	pub view: &'a View,
-	pub root: &'a Path,
+	pub root: Option<&'a Path>,
+	pub pin: Option<bool>,
 	pub status: Option<&'a str>,
 	pub scroll: f32,
 	pub lang: Lang,
 }
 
 impl Page<'_> {
-	fn contents_button(&self) -> Button {
-		let mut button = components::button(
-			self.lang.outline_contents(),
-			Command::Document(DocumentCommand::OutlineTab),
-			Rect {
-				x: self.drawer.x + (self.drawer.w - 100.0).max(0.0),
-				y: self.drawer.y + 6.0,
-				w: self.drawer.w.min(90.0),
-				h: HEADER - 12.0,
-			},
-		);
-		button.kind = components::ButtonKind::Quiet;
-		button
+	fn open_folder(&self) -> Option<Button> {
+		self.root.is_none().then(|| {
+			components::button(
+				self.lang.sidebar_open_folder(),
+				Command::Document(DocumentCommand::BacklinksOpenFolder),
+				Rect {
+					x: self.drawer.x + INSET,
+					y: self.drawer.y + HEADER + ROW + 6.,
+					w: (self.drawer.w - 2. * INSET).clamp(0., 160.),
+					h: 32.,
+				},
+			)
+		})
 	}
 
 	fn row_buttons(&self, list: List) -> Vec<Button> {
@@ -64,14 +64,9 @@ impl Page<'_> {
 					} else {
 						let source = row
 							.source()
-							.strip_prefix(self.root)
+							.strip_prefix(self.root?)
 							.unwrap_or(row.source());
-						let marker = if row.expanded { '▾' } else { '▸' };
-						format!(
-							"{marker} {}  ({})",
-							source.display(),
-							row.count()
-						)
+						format!("{}  ({})", source.display(), row.count())
 					};
 					let mut button = components::button(
 						std::sync::Arc::<str>::from(label),
@@ -92,7 +87,13 @@ impl Page<'_> {
 			self.scroll,
 			self.status.is_some(),
 		);
-		let mut buttons = vec![self.contents_button()];
+		let mut buttons = super::outline::header_buttons(
+			self.drawer,
+			self.lang,
+			self.pin,
+			true,
+		);
+		buttons.extend(self.open_folder());
 		buttons.extend(self.row_buttons(list));
 		buttons
 	}
@@ -105,32 +106,17 @@ impl Page<'_> {
 		let drawer = self.drawer;
 		let list =
 			list(drawer, self.view.len(), self.scroll, self.status.is_some());
-		components::appearance(ui);
-		let mut out = vec![
-			Draw::Rect(drawer, Paint::Styled(Condition::Panel, C::Background)),
-			Draw::Rect(
-				Rect { w: 1.0, ..drawer },
-				Paint::Styled(Condition::Panel, C::BorderColor),
-			),
-		];
-		out.extend(components::label(
-			ui,
-			self.lang.backlinks_title(),
-			13.0,
-			Rect {
-				x: drawer.x + INSET,
-				y: drawer.y,
-				w: (drawer.w - 110.0 - INSET).max(0.0),
-				h: HEADER,
-			},
-			C::Muted,
-		));
-		out.extend(components::draw_button(
+		let mut out = super::outline::frame(
 			ui,
 			interaction,
-			&self.contents_button(),
+			drawer,
+			self.lang,
+			self.pin,
 			true,
-		));
+		);
+		if let Some(button) = self.open_folder() {
+			out.extend(components::draw_button(ui, interaction, &button, true));
+		}
 		let rows = self
 			.row_buttons(list)
 			.into_iter()
@@ -140,17 +126,34 @@ impl Page<'_> {
 					Command::Document(DocumentCommand::Backlink(_, Some(_)))
 				);
 				let (indent, color) = if hit {
-					(INSET + 18.0, C::Muted)
+					(INSET + 32., C::Muted)
 				} else {
-					(INSET, C::Color)
+					(INSET + 18., C::Color)
 				};
-				components::draw_list_button(
+				let mut draws = components::draw_list_button(
 					ui,
 					interaction,
 					&button,
 					indent,
 					color,
-				)
+				);
+				if let Command::Document(DocumentCommand::Backlink(id, None)) =
+					button.action
+				{
+					draws.push(Draw::Polygon {
+						center: [
+							button.rect.x + INSET + 8.,
+							button.rect.y + ROW / 2.,
+						],
+						points: if self.view.expanded(id) {
+							[[-4., -2.5], [4., -2.5], [0., 2.5]].into()
+						} else {
+							[[-2.5, -4.], [2.5, 0.], [-2.5, 4.]].into()
+						},
+						paint: Paint::Styled(Condition::Panel, C::Muted),
+					});
+				}
+				draws
 			})
 			.collect();
 		out.push(list.clip(rows));

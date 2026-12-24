@@ -1,4 +1,4 @@
-//! The table-of-contents drawer over the document's right edge.
+//! Shared document info header and table of contents.
 //!
 //! Geometry here owns painting and hit testing alike: the row a press finds is
 //! the row the frame drew. The drawer is an overlay, not a panel, so the
@@ -18,7 +18,7 @@ use markview_layout::style::{ColorField as C, Condition};
 #[cfg(test)]
 pub(in crate::app) const WIDTH: f32 = 300.0;
 /// The title band above the entry list.
-const HEADER: f32 = 40.0;
+pub(super) const HEADER: f32 = 40.0;
 /// One entry row.
 const ROW: f32 = 26.0;
 /// Inset of a first-level entry from the drawer's left edge.
@@ -30,94 +30,124 @@ const DISCLOSURE: f32 = 18.0;
 const HEADER_BUTTON: f32 = 28.0;
 const HEADER_GAP: f32 = 4.0;
 
-pub(super) fn backlinks_button(
-	drawer: Rect,
-	lang: Lang,
-	pin: Option<bool>,
-) -> Option<Button> {
-	let header_buttons = if pin.is_some() { 3.0 } else { 2.0 };
-	let right = INSET + header_buttons * (HEADER_BUTTON + HEADER_GAP);
-	let width = 90.0;
-	if drawer.w < right + width + 74.0 {
-		return None;
-	}
-	let mut button = components::button(
-		lang.backlinks_title(),
-		Command::Document(DocumentCommand::BacklinksTab),
-		Rect {
-			x: drawer.x + drawer.w - right - width,
-			y: drawer.y + (HEADER - HEADER_BUTTON) / 2.0,
-			w: width,
-			h: HEADER_BUTTON,
-		},
-	);
-	button.kind = components::ButtonKind::Quiet;
-	Some(button)
-}
-
 pub(super) fn header_buttons(
 	drawer: Rect,
 	lang: Lang,
 	pin: Option<bool>,
+	backlinks: bool,
 ) -> Vec<Button> {
-	let mut buttons: Vec<Button> = [
-		(
-			lang.outline_expand_all(),
-			Command::Document(DocumentCommand::OutlineExpandAll),
-			super::icons::EXPAND_ALL,
-		),
-		(
-			lang.outline_collapse_all(),
-			Command::Document(DocumentCommand::OutlineCollapseAll),
-			super::icons::COLLAPSE_ALL,
-		),
-	]
-	.into_iter()
-	.map(|(label, action, icon)| {
-		let offset =
-			if action == Command::Document(DocumentCommand::OutlineExpandAll) {
-				2.0 * HEADER_BUTTON + HEADER_GAP
-			} else {
-				HEADER_BUTTON
-			};
-		let mut button = components::button(
+	use super::icons;
+	use crate::state::SettingsCommand;
+	let count = 4. + f32::from(pin.is_some());
+	let gap = HEADER_GAP.min(drawer.w / count / 8.);
+	let side = HEADER_BUTTON.min((drawer.w - 6. * gap) / count);
+	let inset = INSET.min((drawer.w - side * count - (count - 1.) * gap) / 2.);
+	let mut buttons = Vec::with_capacity(count as usize);
+	let mut add = |index: f32, label: &'static str, action, icon, active| {
+		let x = if index < 2. {
+			drawer.x + inset + index * (side + gap)
+		} else {
+			drawer.x + drawer.w
+				- inset
+				- side
+				- (count - index - 1.) * (side + gap)
+		};
+		let mut b = components::button(
 			label,
 			action,
 			Rect {
-				x: drawer.x + drawer.w - INSET - offset,
-				y: drawer.y + (HEADER - HEADER_BUTTON) / 2.0,
-				w: HEADER_BUTTON,
-				h: HEADER_BUTTON,
+				x,
+				y: drawer.y + (HEADER - side) / 2.,
+				w: side,
+				h: side,
 			},
 		);
-		button.icon = Some(icon);
-		button.kind = components::ButtonKind::Quiet;
-		button
-	})
-	.collect();
+		b.icon = Some(icon);
+		b.kind = components::ButtonKind::Quiet;
+		b.active = active;
+		buttons.push(b);
+	};
+	add(
+		0.,
+		lang.outline_contents(),
+		Command::Document(DocumentCommand::OutlineTab),
+		icons::OUTLINE,
+		!backlinks,
+	);
+	add(
+		1.,
+		lang.backlinks_title(),
+		Command::Document(DocumentCommand::BacklinksTab),
+		icons::BACKLINKS,
+		backlinks,
+	);
+	add(
+		2.,
+		lang.outline_expand_all(),
+		Command::Document(DocumentCommand::OutlineExpandAll),
+		icons::EXPAND_ALL,
+		false,
+	);
+	add(
+		3.,
+		lang.outline_collapse_all(),
+		Command::Document(DocumentCommand::OutlineCollapseAll),
+		icons::COLLAPSE_ALL,
+		false,
+	);
 	if let Some(pinned) = pin {
-		let mut button = components::button(
+		add(
+			4.,
 			if pinned {
 				lang.outline_unpin()
 			} else {
 				lang.outline_pin()
 			},
-			Command::Settings(crate::state::SettingsCommand::OutlinePinned),
-			Rect {
-				x: drawer.x + drawer.w
-					- INSET
-					- (3.0 * HEADER_BUTTON + 2.0 * HEADER_GAP),
-				y: drawer.y + (HEADER - HEADER_BUTTON) / 2.0,
-				w: HEADER_BUTTON,
-				h: HEADER_BUTTON,
-			},
+			Command::Settings(SettingsCommand::OutlinePinned),
+			icons::PIN,
+			pinned,
 		);
-		button.icon = Some(super::icons::PIN);
-		button.kind = components::ButtonKind::Quiet;
-		button.active = pinned;
-		buttons.push(button);
 	}
 	buttons
+}
+
+pub(super) fn frame(
+	ui: &mut TextShaper,
+	interaction: &crate::app::widgets::Drawn<'_>,
+	drawer: Rect,
+	lang: Lang,
+	pin: Option<bool>,
+	backlinks: bool,
+) -> Vec<Draw> {
+	components::appearance(ui);
+	let mut out = vec![
+		Draw::Rect(drawer, Paint::Styled(Condition::Panel, C::Background)),
+		Draw::Rect(
+			Rect { w: 1., ..drawer },
+			Paint::Styled(Condition::Panel, C::BorderColor),
+		),
+	];
+	for button in header_buttons(drawer, lang, pin, backlinks) {
+		if button.active
+			&& matches!(
+				button.action,
+				Command::Document(
+					DocumentCommand::OutlineTab | DocumentCommand::BacklinksTab
+				)
+			) {
+			out.push(Draw::Rect(
+				Rect {
+					x: button.rect.x,
+					y: drawer.y + HEADER - 2.,
+					w: button.rect.w,
+					h: 2.,
+				},
+				Paint::Styled(Condition::Button, C::Accent),
+			));
+		}
+		out.extend(components::draw_button(ui, interaction, &button, true));
+	}
+	out
 }
 
 /// The drawer's rectangle, from `top` down to just above the footer.
@@ -376,42 +406,8 @@ pub(super) fn draw_with_rows(
 		tree,
 		rows,
 	} = body;
-	components::appearance(ui);
 	let list = viewport(drawer);
-	let mut out = vec![
-		Draw::Rect(drawer, Paint::Styled(Condition::Panel, C::Background)),
-		Draw::Rect(
-			Rect {
-				x: drawer.x,
-				y: drawer.y,
-				w: 1.0,
-				h: drawer.h,
-			},
-			Paint::Styled(Condition::Panel, C::BorderColor),
-		),
-	];
-	let weight = ui.appearance.weight;
-	ui.appearance.weight = 700;
-	let header_count = 2.0 + f32::from(pin.is_some());
-	out.extend(components::label(
-		ui,
-		lang.outline_contents(),
-		SIZE,
-		Rect {
-			x: drawer.x + INSET,
-			y: drawer.y,
-			w: (drawer.w
-				- 2.0 * INSET
-				- header_count * (HEADER_BUTTON + HEADER_GAP))
-				.max(0.0),
-			h: HEADER,
-		},
-		C::Muted,
-	));
-	ui.appearance.weight = weight;
-	for button in header_buttons(drawer, lang, pin) {
-		out.extend(components::draw_button(ui, interaction, &button, true));
-	}
+	let mut out = frame(ui, interaction, drawer, lang, pin, false);
 	if entries.is_empty() {
 		out.extend(components::label(
 			ui,

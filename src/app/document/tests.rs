@@ -3685,10 +3685,34 @@ fn pinning_and_unpinning_recenters_the_reading_column() {
 	let original = h.app.options().width;
 	h.app.toggle_outline();
 	assert_eq!(original, h.app.options().width);
+	h.app
+		.advance_drawers(Instant::now() + Duration::from_secs(1));
 	for pinned in [true, false] {
 		h.app
 			.action(Command::Settings(SettingsCommand::OutlinePinned));
+		let version = h.app.readers.session.version;
+		let width = h.app.options().width;
+		// The worker has not delivered the new snapshot during these frames.
+		let now = Instant::now();
+		for millis in [0, 55, 110, 165, 220] {
+			let frame = now + Duration::from_millis(millis);
+			h.app.animations.begin(frame);
+			h.app.advance_drawers(frame);
+			let geometry = h.app.view_geometry();
+			assert_eq!(h.app.options().width, width);
+			assert_eq!(h.app.readers.session.version, version);
+			assert!(
+				(geometry.left
+					- ((1200. - geometry.right - 1000.) / 2.).max(20.))
+				.abs()
+					< 0.01
+			);
+		}
+		let settled = h.app.view_geometry();
 		h.wait_images(2);
+		assert_eq!(h.app.view_geometry().left, settled.left);
+		h.app
+			.advance_drawers(Instant::now() + Duration::from_secs(1));
 		assert_eq!(h.app.preferences.values.outline_pinned, pinned);
 		let target = h.app.options().width;
 		assert_eq!(target < original, pinned);
@@ -3719,6 +3743,8 @@ fn dragging_pinned_outline_past_docking_limit_restores_page_width() {
 		.action(Command::Settings(SettingsCommand::OutlinePinned));
 	h.wait_images(2);
 	assert!(h.app.options().width < original);
+	h.app
+		.advance_drawers(Instant::now() + Duration::from_secs(1));
 	h.app.interaction.pointer.move_to((900., 150.));
 	assert!(h.app.begin_sidebar_resize());
 	h.app.interaction.pointer.move_to((680., 150.));
@@ -3763,14 +3789,16 @@ fn escape_closes_pinned_outline_without_folder_and_restores_layout_width() {
 }
 
 #[test]
-fn switching_to_backlinks_releases_pinned_width_and_keeps_overlay_input() {
+fn pinned_backlinks_share_width_and_switch_documents_without_losing_the_page() {
 	use crate::state::{Command, SettingsCommand};
-	use winit::keyboard::{Key, NamedKey};
+
 	let mut h = Harness::new();
 	let folder = h.dir.path().join("links");
 	fs::create_dir(&folder).unwrap();
 	fs::write(folder.join("README.md"), "# Target\n").unwrap();
 	fs::write(folder.join("Source.md"), "[[README]]\n").unwrap();
+	fs::write(folder.join("Another.md"), "[[README]] and [[README]]\n")
+		.unwrap();
 	h.app.preferences.values.width = 1000.;
 	h.app.open(folder);
 	let deadline = Instant::now() + Duration::from_secs(10);
@@ -3790,23 +3818,107 @@ fn switching_to_backlinks_releases_pinned_width_and_keeps_overlay_input() {
 	assert!(h.app.interaction.overlays.outline.open());
 	assert_eq!(h.app.outline_inset(), 300.);
 	assert!(h.app.options().width < original);
-	h.app.action(Command::Document(DocumentCommand::Backlinks));
-	assert!(h.app.interaction.overlays.outline.open());
-	assert!(h.app.interaction.overlays.outline.backlinks());
-	assert_eq!(h.app.outline_inset(), 0.);
-	h.wait_images(0);
-	assert_eq!(h.app.options().width, original);
-	assert_eq!(h.app.readers.session.display.snapshot.width, original);
-	// Backlinks keeps normal overlay keyboard routing even with pin enabled.
-	let offset = h.app.readers.session.scrolling.offset;
-	let target = h.app.readers.session.scrolling.target;
-	assert!(h.app.key_pressed(&Key::Named(NamedKey::ArrowDown)));
-	assert_eq!(h.app.readers.session.scrolling.offset, offset);
-	assert_eq!(h.app.readers.session.scrolling.target, target);
-	// Outside clicks dismiss backlinks while leaving the pin preference alone.
+	h.app
+		.advance_drawers(Instant::now() + Duration::from_secs(1));
+	let width = h.app.options().width;
+	let version = h.app.readers.session.version;
+	let doc = Command::Document;
+	for cmd in [
+		DocumentCommand::Backlinks,
+		DocumentCommand::OutlineTab,
+		DocumentCommand::BacklinksTab,
+		DocumentCommand::BacklinksTab,
+	] {
+		h.app.action(doc(cmd));
+		assert!(h.app.interaction.overlays.outline.open());
+		assert_eq!(
+			h.app.interaction.overlays.outline.backlinks(),
+			cmd != DocumentCommand::OutlineTab
+		);
+		assert_eq!(h.app.outline_inset(), 300.);
+		assert_eq!(h.app.options().width, width);
+		assert_eq!(h.app.readers.session.version, version);
+		assert!(!h.app.readers.session.layout_pending);
+		assert_eq!(h.app.outline_reveal(), 1.);
+	}
 	h.app.interaction.pointer.move_to((500., 300.));
 	h.app.pointer_pressed();
-	assert!(!h.app.interaction.overlays.outline.open());
-	assert!(h.app.preferences.values.outline_pinned);
 	h.app.pointer_released();
+	assert!(h.app.interaction.overlays.outline.open());
+	assert_eq!(h.app.folder.backlinks.view.len(), 2);
+	let tab = doc(DocumentCommand::BacklinksTab);
+	h.app.interaction.widgets.focus = Some(tab.widget_id());
+	h.app.interaction.widgets.focus_visible = true;
+	assert!(h.app.interaction.outline_owns_keyboard(true));
+	let group = h.app.folder.backlinks.view.row(0).unwrap().command();
+	h.app.move_outline(1);
+	assert_eq!(h.app.interaction.widgets.focus, Some(group.widget_id()));
+	assert!(h.app.interaction.outline_owns_keyboard(true));
+	h.app.action(doc(DocumentCommand::OutlineExpandAll));
+	assert_eq!(h.app.folder.backlinks.view.len(), 5);
+
+	h.app.action(group);
+	assert_eq!(h.app.folder.backlinks.view.len(), 3);
+	h.app.action(doc(DocumentCommand::OutlineCollapseAll));
+	assert_eq!(h.app.folder.backlinks.view.len(), 2);
+	h.app.action(doc(DocumentCommand::OutlineExpandAll));
+	let jump = h.app.folder.backlinks.view.row(4).unwrap().command();
+	let original_tab = h.app.readers.active();
+	h.app.action(jump);
+	h.wait_images(0);
+	h.app.ensure_outline();
+	assert!(
+		h.app
+			.readers
+			.session
+			.path
+			.as_ref()
+			.unwrap()
+			.ends_with("Source.md")
+	);
+	assert_eq!(h.app.folder.backlinks.view.len(), 0);
+	assert_eq!(h.app.outline_inset(), 300.);
+	assert!(h.app.interaction.overlays.outline.backlinks());
+	h.app.select_tab(original_tab);
+	h.wait_images(0);
+	h.app.ensure_outline();
+	assert_eq!(h.app.folder.backlinks.view.len(), 2);
+	h.app.toggle_outline();
+	assert!(!h.app.preferences.values.outline_visible);
+	h.app.toggle_outline();
+	assert!(h.app.preferences.values.outline_visible);
+	assert!(h.app.interaction.overlays.outline.backlinks());
+	assert_eq!(h.app.outline_inset(), 300.);
+}
+
+#[test]
+fn backlinks_without_a_folder_show_an_action_and_keep_the_contents_tab() {
+	use crate::state::Command;
+	let mut h = Harness::new();
+	fs::write(
+		h.dir.path().join("Hello.md"),
+		"# Project notes\n\nStart reading here.",
+	)
+	.unwrap();
+	h.open("Hello.md", 0);
+	h.app.toggle_outline();
+	h.app
+		.action(Command::Document(DocumentCommand::BacklinksTab));
+	h.app
+		.advance_drawers(Instant::now() + Duration::from_secs(1));
+	let buttons = h.app.buttons();
+	for cmd in [
+		DocumentCommand::OutlineTab,
+		DocumentCommand::BacklinksTab,
+		DocumentCommand::BacklinksOpenFolder,
+	] {
+		assert!(
+			buttons
+				.iter()
+				.any(|b| b.action == Command::Document(cmd) && b.enabled)
+		);
+	}
+	h.app.action(Command::Document(DocumentCommand::OutlineTab));
+	assert!(!h.app.interaction.overlays.outline.backlinks());
+	assert!(h.app.interaction.overlays.outline.open());
 }

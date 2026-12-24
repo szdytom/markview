@@ -41,6 +41,8 @@ pub(super) const EXPAND_ALL: &[IconPath] =
 	markview_icon::icon!("assets/ui/expand-all.svg");
 pub(super) const COLLAPSE_ALL: &[IconPath] =
 	markview_icon::icon!("assets/ui/collapse-all.svg");
+pub(super) const BACKLINKS: &[IconPath] =
+	markview_icon::icon!("assets/ui/backlinks.svg");
 pub(super) const PIN: &[IconPath] = markview_icon::icon!("assets/ui/pin.svg");
 pub(in crate::app) const CLOSE: &[IconPath] =
 	markview_icon::icon!("assets/ui/close.svg");

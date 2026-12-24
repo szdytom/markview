@@ -576,21 +576,19 @@ impl InteractionState {
 
 	/// Whether keyboard focus visibly rests on an outline control.
 	pub(crate) fn outline_has_focus(&self) -> bool {
-		let scope = |command: Command| command.widget_id().scope;
-		let outline = scope(Command::Document(DocumentCommand::OutlineGoto(0)));
-		let toggle =
-			scope(Command::Document(DocumentCommand::OutlineToggle(0)));
 		self.widgets.focus.is_some_and(|id| {
-			id.scope == outline
-				|| id.scope == toggle
-				|| id.scope
-					== scope(Command::Document(
-						DocumentCommand::OutlineExpandAll,
-					))
-				|| id.scope
-					== scope(Command::Document(
-						DocumentCommand::OutlineCollapseAll,
-					))
+			[
+				DocumentCommand::OutlineGoto(0),
+				DocumentCommand::OutlineToggle(0),
+				DocumentCommand::Backlink(0, None),
+				DocumentCommand::OutlineTab,
+				DocumentCommand::BacklinksTab,
+				DocumentCommand::BacklinksOpenFolder,
+				DocumentCommand::OutlineExpandAll,
+				DocumentCommand::OutlineCollapseAll,
+			]
+			.into_iter()
+			.any(|cmd| id.scope == Command::Document(cmd).widget_id().scope)
 		})
 	}
 

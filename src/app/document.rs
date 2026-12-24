@@ -59,12 +59,12 @@ impl<P: super::SendEvent> App<P> {
 				self.readers.session.image_loading.all = true;
 				self.request(false);
 			}
-			DocumentCommand::Outline | DocumentCommand::OutlineTab => {
-				self.toggle_outline()
-			}
-			DocumentCommand::Backlinks
+			DocumentCommand::Outline
+			| DocumentCommand::OutlineTab
 			| DocumentCommand::BacklinksTab
-			| DocumentCommand::Backlink(..) => self.backlink_command(command),
+			| DocumentCommand::BacklinksOpenFolder
+			| DocumentCommand::Backlinks
+			| DocumentCommand::Backlink(..) => self.info_command(command),
 			DocumentCommand::OutlineGoto(index) => self.goto_outline(index),
 			DocumentCommand::OutlineToggle(index) => {
 				self.toggle_outline_entry(index)
@@ -460,7 +460,7 @@ impl<P: super::SendEvent> App<P> {
 		self.search_worker.release();
 		self.watch = None;
 		self.interaction.clear_selection();
-		if !self.outline_pinned_docked() {
+		if !self.outline_pinned() {
 			let was_open = self.interaction.overlays.outline.open();
 			self.interaction.overlays.outline.set_open(false);
 			if was_open {

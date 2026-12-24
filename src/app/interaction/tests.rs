@@ -4370,6 +4370,7 @@ fn pinned_outline_reserves_space_stays_open_and_leaves_the_document_usable() {
 	let (mut app, _) = reader(&source, 760.0);
 	app.preferences.values.width = 1000.0;
 	app.action(Command::Settings(SettingsCommand::OutlinePinned));
+	app.advance_drawers(Instant::now() + std::time::Duration::from_secs(1));
 	assert!(app.preferences.values.outline_pinned);
 	assert!(app.interaction.overlays.outline.open());
 	assert_eq!(app.outline_inset(), 300.0);
@@ -4428,6 +4429,7 @@ fn pinned_outline_reserves_space_stays_open_and_leaves_the_document_usable() {
 	assert!(app.preferences.values.outline_visible);
 	// Unpinning leaves it visible as a temporary overlay with no reserved width.
 	app.action(Command::Settings(SettingsCommand::OutlinePinned));
+	app.advance_drawers(Instant::now() + std::time::Duration::from_secs(1));
 	assert!(!app.preferences.values.outline_pinned);
 	assert!(app.interaction.overlays.outline.open());
 	assert_eq!(app.outline_inset(), 0.0);
@@ -4446,6 +4448,7 @@ fn pinned_outline_coexists_with_folder_and_ignores_phone_layout() {
 	app.set_folder_open(true);
 	app.advance_drawers(Instant::now() + std::time::Duration::from_secs(1));
 	app.action(Command::Settings(SettingsCommand::OutlinePinned));
+	app.advance_drawers(Instant::now() + std::time::Duration::from_secs(1));
 	assert!(app.folder.open);
 	assert_eq!(app.folder_inset(), 260.0);
 	assert_eq!(app.outline_inset(), 300.0);
@@ -4471,6 +4474,7 @@ fn narrow_pinned_overlay_dismisses_outside_click_without_clearing_pin() {
 	app.preferences.values.outline_width = 600.0;
 	app.advance_drawers(Instant::now() + std::time::Duration::from_secs(1));
 	app.action(Command::Settings(SettingsCommand::OutlinePinned));
+	app.advance_drawers(Instant::now() + std::time::Duration::from_secs(1));
 	assert!(app.preferences.values.outline_pinned);
 	assert!(app.interaction.overlays.outline.open());
 	assert_eq!(app.outline_inset(), 0.0);

@@ -101,43 +101,45 @@ fn the_drawer_claims_presses_over_a_row_and_over_its_background() {
 #[test]
 fn pinned_width_reserves_only_when_reading_space_allows_and_prefers_desktop() {
 	// No folder, wide window: reserve the outline's full width.
-	assert_eq!(
-		reserved_width(1200.0, 0.0, 300.0, false, true, true, false),
-		300.0
-	);
+	assert_eq!(reserved_width(1200.0, 0.0, 300.0, false, true, true), 300.0);
 	// Folder and outline coexist while a reading column remains.
 	assert_eq!(
-		reserved_width(1200.0, 260.0, 300.0, false, true, true, false),
+		reserved_width(1200.0, 260.0, 300.0, false, true, true),
 		300.0
 	);
 	assert_eq!(
-		reserved_width(1000.0, 260.0, 300.0, false, true, true, false),
+		reserved_width(1000.0, 260.0, 300.0, false, true, true),
 		300.0
 	);
 	// Narrower windows fall back to an overlay without changing the preference.
-	assert_eq!(
-		reserved_width(900.0, 260.0, 300.0, false, true, true, false),
-		0.0
-	);
-	assert_eq!(
-		reserved_width(600.0, 0.0, 300.0, false, true, true, false),
-		0.0
-	);
-	// Hidden, unpinned, backlinks and phone layouts reserve nothing.
-	assert_eq!(
-		reserved_width(1200.0, 0.0, 300.0, false, true, false, false),
-		0.0
-	);
-	assert_eq!(
-		reserved_width(1200.0, 0.0, 300.0, false, false, true, false),
-		0.0
-	);
-	assert_eq!(
-		reserved_width(1200.0, 0.0, 300.0, false, true, true, true),
-		0.0
-	);
-	assert_eq!(
-		reserved_width(1200.0, 0.0, 300.0, true, true, true, false),
-		0.0
-	);
+	assert_eq!(reserved_width(900.0, 260.0, 300.0, false, true, true), 0.0);
+	assert_eq!(reserved_width(600.0, 0.0, 300.0, false, true, true), 0.0);
+	// Hidden, unpinned and phone layouts reserve nothing.
+	assert_eq!(reserved_width(1200.0, 0.0, 300.0, false, true, false), 0.0);
+	assert_eq!(reserved_width(1200.0, 0.0, 300.0, false, false, true), 0.0);
+	assert_eq!(reserved_width(1200.0, 0.0, 300.0, true, true, true), 0.0);
+}
+
+#[test]
+fn pin_motion_and_drawer_reveal_keep_the_layout_target_fixed() {
+	use std::time::Duration;
+	let mut model = Model::default();
+	model.toggle(0, None);
+	let half = Duration::from_millis(110);
+	model.animation.as_mut().unwrap().freeze(half);
+	let inset = |m: &Model, pinned| {
+		m.chrome_inset(1200., 0., 300., false, pinned, Instant::now())
+	};
+	assert_eq!(inset(&model, true), 262.5);
+	model.close();
+	assert!(inset(&model, true) <= 262.5);
+	model.advance_animation(Instant::now() + Duration::from_secs(1));
+	model.set_open(true);
+	DrawerAnimation::retarget(&mut model.pin_animation, false, true);
+	model.pin_animation.as_mut().unwrap().freeze(half);
+	assert_eq!(inset(&model, false), 37.5);
+	DrawerAnimation::retarget(&mut model.pin_animation, true, false);
+	assert!(inset(&model, true) >= 37.5);
+	model.advance_animation(Instant::now() + Duration::from_secs(1));
+	assert_eq!(inset(&model, true), 300.);
 }

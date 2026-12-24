@@ -9,7 +9,7 @@ use crate::{
 pub(super) use index::Update;
 use index::{Changes, Group, Hit, Worker};
 use std::{
-	collections::{BTreeMap, HashMap},
+	collections::{BTreeMap, HashMap, HashSet},
 	path::{Path, PathBuf},
 	sync::{Arc, atomic::Ordering},
 	time::Instant,
@@ -183,7 +183,8 @@ pub(super) struct View {
 	groups: Vec<Arc<Group>>,
 	group_rows: HashMap<u64, usize>,
 	focus: Option<Command>,
-	expanded: Option<usize>,
+	expanded: HashSet<Arc<Path>>,
+	starts: Vec<usize>,
 }
 
 impl View {
@@ -195,11 +196,6 @@ impl View {
 		let changed = self.target.as_deref() != path;
 		let revision = incoming.map_or(0, |entry| entry.revision);
 		if changed || self.revision != revision {
-			let expanded = if changed {
-				None
-			} else {
-				self.expanded.map(|i| self.groups[i].source.clone())
-			};
 			self.target = path.map(Path::to_owned);
 			self.revision = revision;
 			self.groups = incoming
@@ -216,40 +212,48 @@ impl View {
 			);
 			if changed {
 				self.focus = None;
+				self.expanded.clear();
+			} else {
+				self.expanded.retain(|path| {
+					incoming
+						.is_some_and(|entry| entry.groups.contains_key(path))
+				});
 			}
-			self.expanded = expanded.and_then(|path| {
-				self.groups
-					.binary_search_by(|group| group.source.cmp(&path))
-					.ok()
-			});
+			self.reindex();
 		}
 		changed
 	}
 
-	pub(super) fn len(&self) -> usize {
-		self.groups.len()
-			+ self.expanded.map_or(0, |i| self.groups[i].hits.len())
-	}
-
-	pub(super) fn row(&self, row: usize) -> Option<Row<'_>> {
-		let mut group = row;
-		let mut hit = None;
-		if let Some(expanded) = self.expanded
-			&& row > expanded
-		{
-			let hits = self.groups[expanded].hits.len();
-			let offset = row - expanded - 1;
-			if offset < hits {
-				group = expanded;
-				hit = Some(offset);
-			} else {
-				group -= hits;
+	// Prefix sums keep row lookup independent of the number of references.
+	fn reindex(&mut self) {
+		self.starts.clear();
+		let mut next = 0;
+		for group in &self.groups {
+			self.starts.push(next);
+			next += 1;
+			if self.expanded.contains(&group.source) {
+				next += group.hits.len();
 			}
 		}
+		self.starts.push(next);
+	}
+
+	pub(super) fn len(&self) -> usize {
+		self.starts.last().copied().unwrap_or(0)
+	}
+	pub(super) fn expanded(&self, id: u64) -> bool {
+		self.expanded
+			.contains(&self.groups[self.group_rows[&id]].source)
+	}
+	pub(super) fn row(&self, row: usize) -> Option<Row<'_>> {
+		if row >= self.len() {
+			return None;
+		}
+		let group = self.starts.partition_point(|&i| i <= row) - 1;
+		let hit = (row - self.starts[group]).checked_sub(1);
 		Some(Row {
 			group: self.groups.get(group)?,
 			hit,
-			expanded: self.expanded == Some(group),
 		})
 	}
 
@@ -259,12 +263,9 @@ impl View {
 			return None;
 		};
 		let i = *self.group_rows.get(&id)?;
-		let row = i + self
-			.expanded
-			.filter(|j| *j < i)
-			.map_or(0, |j| self.groups[j].hits.len());
+		let row = self.starts[i];
 		match hit {
-			Some(offset) if self.expanded == Some(i) => self.groups[i]
+			Some(offset) if self.expanded(id) => self.groups[i]
 				.hits
 				.binary_search_by_key(&offset, |hit| hit.offset)
 				.ok()
@@ -278,7 +279,6 @@ impl View {
 pub(super) struct Row<'a> {
 	group: &'a Group,
 	hit: Option<usize>,
-	pub(super) expanded: bool,
 }
 
 impl<'a> Row<'a> {
@@ -352,17 +352,9 @@ impl<P: SendEvent> App<P> {
 			return;
 		}
 		let workspace = &mut self.folder.backlinks;
-		let Some(path) = workspace.path(&self.readers.session) else {
-			let before_width = self.options().width;
-			self.interaction.overlays.outline.set_backlinks(false);
-			self.remember_outline_visibility();
-			if self.options().width != before_width {
-				self.request(false);
-			}
-			return;
-		};
-		let incoming = workspace.incoming.get(path);
-		let changed = workspace.view.sync(Some(path), incoming);
+		let path = workspace.path(&self.readers.session);
+		let incoming = path.and_then(|p| workspace.incoming.get(p));
+		let changed = workspace.view.sync(path, incoming);
 		let max = self.backlinks_max_scroll();
 		let outline = &mut self.interaction.overlays.outline;
 		outline.backlink_scroll.set_max(max);
@@ -394,41 +386,38 @@ impl<P: SendEvent> App<P> {
 		.max_scroll()
 	}
 
-	pub(super) fn backlink_command(&mut self, command: DocumentCommand) {
+	pub(super) fn info_command(&mut self, command: DocumentCommand) {
 		match command {
-			DocumentCommand::Backlinks | DocumentCommand::BacklinksTab => {
-				self.show_backlinks()
+			DocumentCommand::Outline => self.toggle_outline(),
+			DocumentCommand::OutlineTab => self.select_outline_page(false),
+			DocumentCommand::BacklinksTab => self.select_outline_page(true),
+			DocumentCommand::BacklinksOpenFolder => self.pick_folder(),
+			DocumentCommand::Backlinks => {
+				if self.interaction.overlays.outline.open()
+					&& self.interaction.overlays.outline.backlinks()
+				{
+					self.toggle_outline();
+				} else {
+					self.select_outline_page(true);
+				}
 			}
 			DocumentCommand::Backlink(id, hit) => {
 				self.activate_backlink(id, hit)
 			}
-			_ => unreachable!("not a backlinks command"),
+			_ => unreachable!("not a document info command"),
 		}
 	}
 
-	fn show_backlinks(&mut self) {
-		if self.folder.backlinks.path(&self.readers.session).is_none() {
-			return;
+	pub(super) fn set_backlinks_collapsed(&mut self, collapsed: bool) {
+		self.ensure_backlinks();
+		let view = &mut self.folder.backlinks.view;
+		view.expanded.clear();
+		if !collapsed {
+			view.expanded
+				.extend(view.groups.iter().map(|group| group.source.clone()));
 		}
-		let before_width = self.options().width;
-		if self.interaction.overlays.outline.open()
-			&& self.interaction.overlays.outline.backlinks()
-		{
-			self.interaction.close_outline();
-		} else {
-			if self.folder_inset() == 0.0 {
-				self.set_folder_open(false);
-			}
-			self.interaction.overlays.outline.set_backlinks(true);
-			if !self.interaction.overlays.outline.open() {
-				self.interaction.toggle_outline(0, None);
-			}
-			self.interaction.widgets.focus = None;
-			self.ensure_backlinks();
-		}
-		if self.options().width != before_width {
-			self.request(false);
-		}
+		view.reindex();
+		self.ensure_backlinks();
 		self.redraw();
 	}
 
@@ -456,7 +445,7 @@ impl<P: SendEvent> App<P> {
 			{
 				return;
 			}
-			if self.folder_inset() == 0.0 {
+			if !self.outline_pinned() && self.folder_inset() == 0.0 {
 				self.interaction.close_outline();
 			}
 			self.open_document(source.clone(), Security::local(Trust::Trusted));
@@ -467,8 +456,11 @@ impl<P: SendEvent> App<P> {
 			});
 			self.apply_backlink_jump();
 		} else {
-			workspace.view.expanded =
-				(!item.expanded).then_some(workspace.view.group_rows[&id]);
+			let source = item.group.source.clone();
+			if !workspace.view.expanded.remove(&source) {
+				workspace.view.expanded.insert(source);
+			}
+			workspace.view.reindex();
 			self.reveal_backlink(command);
 			self.redraw();
 		}

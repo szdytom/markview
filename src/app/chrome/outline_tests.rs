@@ -420,18 +420,18 @@ fn bulk_controls_draw_in_the_header_and_collapse_every_level() {
 		"# Parent\n### Child\n##### Grandchild\n## Sibling\n# Next\n",
 	)
 	.outline();
-	let controls = header_buttons(drawer, Lang::En, Some(false));
+	let controls = header_buttons(drawer, Lang::En, Some(false), false);
 	assert_eq!(
-		controls[0].action,
+		controls[2].action,
 		Command::Document(DocumentCommand::OutlineExpandAll)
 	);
 	assert_eq!(
-		controls[1].action,
+		controls[3].action,
 		Command::Document(DocumentCommand::OutlineCollapseAll)
 	);
-	assert!(controls[0].rect.x + controls[0].rect.w < controls[1].rect.x);
+	assert!(controls[2].rect.x + controls[2].rect.w < controls[3].rect.x);
 	assert_eq!(
-		controls[1].rect.x + controls[1].rect.w,
+		controls[4].rect.x + controls[4].rect.w,
 		drawer.x + drawer.w - INSET
 	);
 	let mut interaction = InteractionState {
@@ -502,8 +502,8 @@ fn bulk_controls_draw_in_the_header_and_collapse_every_level() {
 #[test]
 fn the_header_offers_a_desktop_pin_toggle_beside_the_bulk_controls() {
 	let drawer = rect(800.0, 600.0, TOP);
-	let controls = header_buttons(drawer, Lang::En, Some(true));
-	assert_eq!(controls.len(), 3);
+	let controls = header_buttons(drawer, Lang::En, Some(true), false);
+	assert_eq!(controls.len(), 5);
 	let pin = controls
 		.iter()
 		.find(|b| {
@@ -516,12 +516,38 @@ fn the_header_offers_a_desktop_pin_toggle_beside_the_bulk_controls() {
 	assert!(pin.active);
 	assert_eq!(pin.label, Lang::En.outline_unpin());
 	assert!(pin.icon.is_some());
-	assert!(pin.rect.x + pin.rect.w < controls[0].rect.x);
+	assert!(controls[3].rect.x + controls[3].rect.w < pin.rect.x);
 	assert_eq!(pin.rect.y, controls[0].rect.y);
 	assert!(pin.rect.y + pin.rect.h <= viewport(drawer).y);
-	let off = header_buttons(drawer, Lang::En, Some(false));
+	let off = header_buttons(drawer, Lang::En, Some(false), false);
 	let off_pin = off.iter().find(|b| b.action == pin.action).unwrap();
 	assert!(!off_pin.active);
 	assert_eq!(off_pin.label, Lang::En.outline_pin());
-	assert_eq!(header_buttons(drawer, Lang::ZhHans, None).len(), 2);
+	assert_eq!(header_buttons(drawer, Lang::ZhHans, None, false).len(), 4);
+}
+
+#[test]
+fn narrow_headers_keep_both_tabs_and_the_pin_on_the_right() {
+	let drawer =
+		rect_above(600., 500., TOP, 0., crate::settings::SIDEBAR_WIDTH_MIN);
+	for backlinks in [false, true] {
+		let buttons =
+			header_buttons(drawer, Lang::ZhHans, Some(true), backlinks);
+		assert_eq!(buttons.len(), 5);
+		assert_eq!(buttons[0].active, !backlinks);
+		assert_eq!(buttons[1].active, backlinks);
+		assert_eq!(buttons[0].label, Lang::ZhHans.outline_contents());
+		assert_eq!(buttons[1].label, Lang::ZhHans.backlinks_title());
+		assert_eq!(buttons[4].label, Lang::ZhHans.outline_unpin());
+		for pair in buttons.windows(2) {
+			assert!(pair[0].rect.x + pair[0].rect.w <= pair[1].rect.x);
+		}
+		for b in buttons {
+			assert!(
+				b.icon.is_some()
+					&& drawer.contains(b.rect.x, b.rect.y)
+					&& b.rect.x + b.rect.w <= drawer.x + drawer.w
+			);
+		}
+	}
 }

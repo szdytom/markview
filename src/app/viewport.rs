@@ -150,7 +150,7 @@ impl<P: super::SendEvent> App<P> {
 		let metrics = self.preferences.values.stylesheet.scrollbar_metrics();
 		let top = self.content_top();
 		let track = Rect {
-			x: width - self.outline_inset() - metrics.thickness,
+			x: width - self.outline_chrome_inset() - metrics.thickness,
 			y: top,
 			w: metrics.thickness,
 			h: (height - top - self.bottom()).max(0.0),
@@ -172,7 +172,7 @@ impl<P: super::SendEvent> App<P> {
 	pub(super) fn reading_area_contains(&self, x: f32, y: f32) -> bool {
 		let (width, height, _) = self.dimensions();
 		x >= self.folder_chrome_inset()
-			&& x <= width - self.outline_inset()
+			&& x <= width - self.outline_chrome_inset()
 			&& y >= self.content_top()
 			&& y < height - self.bottom()
 	}
