@@ -220,3 +220,38 @@ fn unsupported_rule_fields_report_the_requested_name() {
 		"rule [p].unknown_field: unsupported field"
 	);
 }
+
+#[test]
+fn justification_requires_a_paragraph_or_heading() {
+	for when in ["'p'", "'h1'", "'h6'", "'blockquote','p','first_child'"] {
+		parse_rule(when, "justify=false\ntracking_min=-1.0\ntracking_max=1.0")
+			.unwrap();
+	}
+	for when in [
+		"'body'",
+		"'code_block'",
+		"'p','strong'",
+		"'h1','link'",
+		"'marker'",
+	] {
+		for field in ["justify=true", "tracking_min=0", "tracking_max=0"] {
+			assert!(parse_rule(when, field).is_err(), "{when} {field}");
+		}
+	}
+	for field in ["justify=1", "tracking_min=nan", "tracking_max=inf"] {
+		assert!(parse_rule("'p'", field).is_err(), "{field}");
+	}
+}
+
+proptest::proptest! {
+	#[test]
+	fn tracking_bounds_match_reader_settings(min in -1.5f32..0.5, max in -0.5f32..1.5) {
+		let limits = markview_layout::JustificationLimits {
+			tracking_min: min,
+			tracking_max: max,
+			..Default::default()
+		};
+		let fields = format!("tracking_min={min:?}\ntracking_max={max:?}");
+		proptest::prop_assert_eq!(parse_rule("'p'", &fields).is_ok(), limits.is_valid());
+	}
+}

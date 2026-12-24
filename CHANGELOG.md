@@ -25,6 +25,7 @@ at the same level, without `[brackets]`.
 
 - Add the `right-align-equation-numbers` utility style and the `tag_align = "right"` math rule option to place display equation numbers and tags against the reading column's right edge while keeping formula bodies centered (#113).
 - Add a desktop table-of-contents pin in Settings and the outline header (`outline-pinned`), keeping it docked beside the reading column when space allows and remembering its last visibility on restart (#114).
+- Let MVSS themes control justification and dynamic letter spacing for paragraphs and headings with `justify`, `tracking_min`, and `tracking_max`.
 
 ### Changed
 

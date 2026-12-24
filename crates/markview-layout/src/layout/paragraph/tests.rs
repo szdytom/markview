@@ -69,7 +69,7 @@ fn layout(
 			18.,
 			false,
 			CellAlign::Left,
-			opts.justify,
+			opts.paragraph_style(opts.justify),
 			true,
 			max_lines,
 			opts,
@@ -110,7 +110,7 @@ fn cell_probes_match_painted_height_and_picture_size() {
 						18.,
 						false,
 						CellAlign::Center,
-						false,
+						opts.paragraph_style(false),
 						false,
 						&opts,
 						&mut out,
@@ -240,7 +240,7 @@ fn boundary_reshaping_replaces_the_tail_using_the_full_measure() {
 				size: 18.,
 				sans: false,
 				width: opts.width,
-				justify: true,
+				style: opts.paragraph_style(true),
 				opts: &opts,
 			};
 			// Model a break search that underestimated the boundary-shaped advances.
@@ -338,7 +338,7 @@ fn an_empty_correction_keeps_the_last_successful_tail() {
 					size: 18.,
 					sans: false,
 					width: opts.width,
-					justify: false,
+					style: opts.paragraph_style(false),
 					opts: &opts,
 				};
 				let mut line = linebreak::Line {
@@ -429,7 +429,7 @@ proptest! {
 			let rich = [inline(InlineKind::Text(words.join(" ")))];
 			let p = context.prepare(&rich, 18., &mut BlockLayout::default());
 			let units = context.units(&p, 18., false, true, opts.width, opts.typography());
-			let paragraph = ParagraphLayout { prepared: &p, size: 18., sans: false, width: opts.width, justify, opts: &opts };
+			let paragraph = ParagraphLayout { prepared: &p, size: 18., sans: false, width: opts.width, style: opts.paragraph_style(justify), opts: &opts };
 			let mut line = linebreak::Line { units: 0..units.len(), width: 0., ratio: 0., hyphen: false, last: true };
 			let mut eager_line = line.clone();
 			// A sentinel detects accidental tail replacement when no correction succeeds.
@@ -457,12 +457,13 @@ fn eager_reshape_to_fit(
 	let mut shaped = paragraph.shape(context, units, line);
 	loop {
 		let target = line_width + shaped.overhang;
-		let shrink: f32 =
-			if shaped.natural > target || (paragraph.justify && !line.last) {
-				shaped.fits.iter().map(|f| f.shrink()).sum()
-			} else {
-				0.
-			};
+		let shrink: f32 = if shaped.natural > target
+			|| (paragraph.style.justify && !line.last)
+		{
+			shaped.fits.iter().map(|f| f.shrink()).sum()
+		} else {
+			0.
+		};
 		if shaped.natural - shrink <= target + 0.1 {
 			break;
 		}
@@ -497,7 +498,7 @@ fn eager_reshape_to_fit(
 				&units[end..],
 				paragraph.width,
 				paragraph.size,
-				paragraph.justify,
+				paragraph.style.justify,
 				&paragraph.opts.limits,
 			)
 		};

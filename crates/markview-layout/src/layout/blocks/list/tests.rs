@@ -164,8 +164,14 @@ fn cancelled_and_empty_lists_restore_depths_and_appearance() {
 			let appearance = format!("{:?}", context.shaper.appearance);
 			let mut out = BlockLayout::default();
 			out.begin_scene(0., 0.);
-			let height =
-				context.block_inner(block, 0., 0., opts.width, &opts, &mut out);
+			let height = context.block_inner(
+				block,
+				[0., 0.],
+				opts.width,
+				&Default::default(),
+				&opts,
+				&mut out,
+			);
 			out.end_scene(height, f32::NEG_INFINITY);
 			assert_eq!(
 				(context.marker_depth, context.enum_depth),

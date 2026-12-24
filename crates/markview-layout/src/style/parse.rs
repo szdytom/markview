@@ -485,6 +485,14 @@ fn validate_numbers(name: &str, rule: &Rule) -> Result<()> {
 			bail!("rule [{name}].{field}: expected a finite number");
 		}
 	}
+	for (field, value, bounds) in [
+		("tracking_min", rule.tracking_min, -1.0..=0.0),
+		("tracking_max", rule.tracking_max, 0.0..=1.0),
+	] {
+		if value.is_some_and(|v| !bounds.contains(&v)) {
+			bail!("rule [{name}].{field}: expected {bounds:?}");
+		}
+	}
 	for (field, value, top) in [
 		("top_edge", rule.top_edge, true),
 		("bottom_edge", rule.bottom_edge, false),
@@ -661,6 +669,11 @@ fn restricted_fields(
 fn generic_field_allowed(conditions: ConditionSet, key: &str) -> bool {
 	use Condition as K;
 	let has = |condition| conditions.contains(condition);
+	let heading = || {
+		[K::H1, K::H2, K::H3, K::H4, K::H5, K::H6]
+			.into_iter()
+			.any(has)
+	};
 	match key {
 		"border_collapse" => has(K::Table) && !has(K::Cell) && !has(K::Header),
 		"wrap" => has(K::CodeBlock) && !has(K::Label),
@@ -671,11 +684,13 @@ fn generic_field_allowed(conditions: ConditionSet, key: &str) -> bool {
 		| "background" => true,
 		"border_edges" | "corner_radii" | "orphans" | "widows"
 		| "keep_together" => conditions.container(),
-		"heading_marker" | "marker_color" => {
-			[K::H1, K::H2, K::H3, K::H4, K::H5, K::H6]
-				.into_iter()
-				.any(has)
+		"justify" | "tracking_min" | "tracking_max" => {
+			(has(K::P) || heading())
+				&& conditions.iter().all(|c| {
+					c.block() || matches!(c, K::FirstChild | K::LastChild)
+				})
 		}
+		"heading_marker" | "marker_color" => heading(),
 		"size" => !has(K::Body),
 		"line_height" | "space_before" | "space_after" => {
 			conditions.has_block() || has(K::Caption)

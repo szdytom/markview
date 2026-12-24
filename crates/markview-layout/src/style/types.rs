@@ -961,6 +961,11 @@ pub struct Rule {
 	pub marker_color: Option<Color>,
 	/// Additional spacing in em, including negative tracking.
 	pub letter_spacing: Option<f32>,
+	/// Stretch non-final lines to the measure.
+	pub justify: Option<bool>,
+	/// Lower and upper bounds for dynamic tracking in em.
+	pub tracking_min: Option<f32>,
+	pub tracking_max: Option<f32>,
 	pub orphans: Option<u16>,
 	pub widows: Option<u16>,
 	pub keep_together: Option<bool>,
@@ -1021,6 +1026,9 @@ impl Rule {
 			|| self.corner_radii.is_some()
 			|| self.heading_marker.is_some()
 			|| self.letter_spacing.is_some()
+			|| self.justify.is_some()
+			|| self.tracking_min.is_some()
+			|| self.tracking_max.is_some()
 			|| self.orphans.is_some()
 			|| self.widows.is_some()
 			|| self.keep_together.is_some()
@@ -1062,6 +1070,9 @@ impl Rule {
 			heading_marker,
 			marker_color,
 			letter_spacing,
+			justify,
+			tracking_min,
+			tracking_max,
 			orphans,
 			widows,
 			keep_together,
