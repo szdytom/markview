@@ -62,6 +62,7 @@ fn tab_dispatch_promotes_pending_and_visible_hover_hints_immediately() {
 		app.dispatch_key(
 			&WindowLoop::default(),
 			&Key::Named(NamedKey::Tab),
+			None,
 			false,
 		);
 		assert_eq!(app.interaction.widgets.focus, Some(button.id));
@@ -91,9 +92,9 @@ fn new_window_shortcut_keeps_the_current_document_and_ignores_repeats() {
 	for modifiers in [ModifiersState::CONTROL, ModifiersState::META] {
 		app.interaction.pointer.set_modifiers(modifiers);
 		let count = event_loop.0.get();
-		app.dispatch_key(&event_loop, &key, false);
+		app.dispatch_key(&event_loop, &key, None, false);
 		assert_eq!(event_loop.0.get(), count + 1);
-		app.dispatch_key(&event_loop, &key, true);
+		app.dispatch_key(&event_loop, &key, None, true);
 		assert_eq!(event_loop.0.get(), count + 1);
 	}
 	for modifiers in [
@@ -103,7 +104,7 @@ fn new_window_shortcut_keeps_the_current_document_and_ignores_repeats() {
 		ModifiersState::CONTROL | ModifiersState::SHIFT,
 	] {
 		app.interaction.pointer.set_modifiers(modifiers);
-		app.dispatch_key(&event_loop, &key, false);
+		app.dispatch_key(&event_loop, &key, None, false);
 	}
 	assert_eq!(event_loop.0.get(), 2);
 	assert_eq!(app.readers.entries().len(), 1);
@@ -118,6 +119,6 @@ fn new_window_shortcut_keeps_the_current_document_and_ignores_repeats() {
 	app.interaction
 		.pointer
 		.set_modifiers(ModifiersState::CONTROL);
-	app.dispatch_key(&event_loop, &key, false);
+	app.dispatch_key(&event_loop, &key, None, false);
 	assert_eq!(event_loop.0.get(), 2);
 }

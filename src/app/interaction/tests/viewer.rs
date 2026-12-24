@@ -828,7 +828,7 @@ fn viewer_captures_search_input_and_middle_clicks() {
 	assert_eq!(app.readers.entries().len(), 1);
 	assert!(app.interaction.overlays.viewer_open());
 	let scroll = app.readers.session.scrolling.offset;
-	app.key_pressed(&Key::Named(NamedKey::PageDown));
+	app.dispatch_key(&StubLoop, &Key::Named(NamedKey::PageDown), None, false);
 	assert_eq!(app.readers.session.scrolling.offset, scroll);
 	assert!(!app.readers.session.scroll_animating());
 	app.interaction.overlays.modal.send(Message::Open(
@@ -838,7 +838,7 @@ fn viewer_captures_search_input_and_middle_clicks() {
 			document_dir: None,
 		},
 	));
-	app.key_pressed(&Key::Named(NamedKey::Escape));
+	app.dispatch_key(&StubLoop, &Key::Named(NamedKey::Escape), None, false);
 	assert!(!app.interaction.overlays.viewer_open());
 	assert!(app.readers.session.search.open);
 	assert!(

@@ -69,6 +69,159 @@ fn touch(
 	);
 }
 
+fn field_app(id: TextField, root: &std::path::Path) -> App<Proxy> {
+	let mut app = app();
+	app.folder_loaded(0, false, crate::app::folder::Tree::read(root.into()));
+	match id {
+		TextField::Url | TextField::Files => app.show_panel(PanelPage::Closed),
+		TextField::QuickOpen => app.open_quick_open(),
+		TextField::Search => {
+			app.show_panel(PanelPage::Closed);
+			app.readers.session.path = Some("search.md".into());
+			app.open_search();
+		}
+		TextField::ExportTitle => {}
+	}
+
+	app
+}
+
+fn keyboard(
+	app: &mut App<Proxy>,
+	key: Key,
+	text: Option<&str>,
+	state: ElementState,
+	repeat: bool,
+) {
+	use winit::keyboard::{KeyCode, KeyLocation, PhysicalKey};
+	event(
+		app,
+		WindowEvent::KeyboardInput {
+			device_id: DeviceId::from_raw(0),
+			event: markview_platform::event::KeyEvent {
+				physical_key: PhysicalKey::Code(KeyCode::KeyQ),
+				key_without_modifiers: key.clone(),
+				logical_key: key,
+				text: text.map(Into::into),
+				text_with_all_modifiers: None,
+				location: KeyLocation::Standard,
+				state,
+				repeat,
+			},
+			is_synthetic: false,
+		},
+	);
+}
+
+#[test]
+fn window_routes_composition_and_typing_to_each_focused_field_once() {
+	use ElementState::{Pressed, Released};
+	let dir = crate::test_support::TestDir::new();
+	for id in [
+		TextField::Url,
+		TextField::Files,
+		TextField::QuickOpen,
+		TextField::Search,
+		TextField::ExportTitle,
+	] {
+		let mut app = field_app(id, dir.path());
+		app.action(Command::Chrome(ChromeCommand::FocusInput(id)));
+		assert_eq!(app.text_input.focused, Some(id));
+		let (input, ui) = app.input(id);
+		input.set_text(ui, "");
+		event(&mut app, WindowEvent::Ime(Ime::Enabled));
+		for cancel in [true, false] {
+			event(
+				&mut app,
+				WindowEvent::Ime(Ime::Preedit("ni".into(), Some((2, 2)))),
+			);
+			for key in [
+				Key::Named(NamedKey::Enter),
+				Key::Named(NamedKey::ArrowDown),
+				Key::Character(" ".into()),
+			] {
+				keyboard(&mut app, key, Some(" "), Pressed, false);
+				assert!(app.input(id).0.is_composing(), "{id:?}");
+				assert_eq!(app.input(id).0.text(), "");
+			}
+			if cancel {
+				keyboard(
+					&mut app,
+					Key::Named(NamedKey::Escape),
+					None,
+					Pressed,
+					false,
+				);
+			} else {
+				event(&mut app, WindowEvent::Ime(Ime::Commit("你".into())));
+			}
+			assert!(!app.input(id).0.is_composing());
+			assert_eq!(app.text_input.focused, Some(id));
+		}
+		for (state, repeat) in
+			[(Pressed, false), (Pressed, true), (Released, false)]
+		{
+			keyboard(
+				&mut app,
+				Key::Character("q".into()),
+				Some("q"),
+				state,
+				repeat,
+			);
+		}
+		assert_eq!(app.input(id).0.text(), "你qq");
+		let primary = if markview_platform::command_key() {
+			ModifiersState::META
+		} else {
+			ModifiersState::CONTROL
+		};
+		app.interaction.pointer.set_modifiers(primary);
+		keyboard(&mut app, Key::Character("a".into()), None, Pressed, false);
+		assert_eq!(app.input(id).0.selected_text(), Some("你qq"));
+		assert!(app.interaction.selection.is_none());
+		app.interaction
+			.pointer
+			.set_modifiers(ModifiersState::empty());
+		event(&mut app, WindowEvent::Ime(Ime::Preedit("ma".into(), None)));
+		event(&mut app, WindowEvent::Focused(false));
+		event(&mut app, WindowEvent::Ime(Ime::Commit("吗".into())));
+		assert!(!app.input(id).0.is_composing());
+		assert_eq!(app.input(id).0.text(), "你qq");
+	}
+}
+
+#[test]
+fn window_focus_change_cancels_preedit_before_routing_new_text() {
+	let dir = crate::test_support::TestDir::new();
+	let mut app = field_app(TextField::Files, dir.path());
+	app.action(Command::Chrome(ChromeCommand::FocusInput(TextField::Files)));
+	event(
+		&mut app,
+		WindowEvent::Ime(Ime::Preedit("ma".into(), Some((2, 2)))),
+	);
+	assert!(app.input(TextField::Files).0.is_composing());
+
+	app.action(Command::Chrome(ChromeCommand::FocusInput(TextField::Url)));
+	assert!(!app.input(TextField::Files).0.is_composing());
+	event(&mut app, WindowEvent::Ime(Ime::Commit("吗".into())));
+	assert_eq!(app.input(TextField::Url).0.text(), "吗");
+	assert_eq!(app.input(TextField::Files).0.text(), "");
+}
+
+#[test]
+fn window_escape_retains_the_existing_panel_and_folder_close_policy() {
+	let mut app = app();
+	app.folder.open = true;
+	let escape = Key::Named(NamedKey::Escape);
+	keyboard(&mut app, escape.clone(), None, ElementState::Pressed, false);
+	assert!(app.interaction.panel_open());
+	assert!(app.folder.open);
+	assert_eq!(app.text_input.focused, None);
+	keyboard(&mut app, escape, None, ElementState::Pressed, false);
+	assert!(!app.folder.open);
+	assert!(!app.interaction.panel_open());
+}
+
 #[test]
 fn touchscreen_taps_position_the_caret_in_every_input() {
 	use markview_platform::event::TouchPhase::{Ended, Started};
@@ -80,24 +233,7 @@ fn touchscreen_taps_position_the_caret_in_every_input() {
 		TextField::Search,
 		TextField::ExportTitle,
 	] {
-		let mut app = app();
-		app.folder_loaded(
-			0,
-			false,
-			crate::app::folder::Tree::read(dir.path().into()),
-		);
-		match id {
-			TextField::Url | TextField::Files => {
-				app.show_panel(PanelPage::Closed)
-			}
-			TextField::QuickOpen => app.open_quick_open(),
-			TextField::Search => {
-				app.show_panel(PanelPage::Closed);
-				app.readers.session.path = Some("search.md".into());
-				app.open_search();
-			}
-			TextField::ExportTitle => {}
-		}
+		let mut app = field_app(id, dir.path());
 		let (input, ui) = app.input(id);
 		input.set_text(ui, "a中👩‍💻z");
 		input.select_all(ui);

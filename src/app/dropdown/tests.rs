@@ -132,7 +132,7 @@ fn touch(app: &mut App<StubProxy>, x: f32, y: f32) {
 
 /// An unmodified key press, as the window's own loop delivers one.
 fn press(app: &mut App<StubProxy>, quit: &QuitLoop, key: Key) {
-	app.press_unmodified(quit, &key);
+	app.dispatch_key(quit, &key, None, false);
 }
 
 /// One wheel event, as the window's own loop delivers one.

@@ -703,19 +703,6 @@ impl<P: SendEvent> App<P> {
 				self.handle_input_ime(ime);
 				return true;
 			}
-			WindowEvent::KeyboardInput { event, .. }
-				if self.text_input.focused.is_some() =>
-			{
-				if event.state != ElementState::Pressed {
-					return true;
-				}
-				let outcome =
-					self.input_key(&event.logical_key, event.text.as_deref());
-				return !matches!(
-					outcome,
-					Outcome::Traverse | Outcome::Application
-				);
-			}
 			WindowEvent::CursorMoved { position, .. }
 				if self.text_input.dragging =>
 			{
@@ -809,10 +796,16 @@ impl<P: SendEvent> App<P> {
 		}
 	}
 
+	/// Only traversal and application shortcuts leave a focused field.
+	pub(super) fn field_key(&mut self, key: &Key, text: Option<&str>) -> bool {
+		self.text_input.focused.is_some()
+			&& !matches!(
+				self.input_key(key, text),
+				Outcome::Traverse | Outcome::Application
+			)
+	}
+
 	fn input_key(&mut self, logical: &Key, text: Option<&str>) -> Outcome {
-		if self.quick_open_key(logical) {
-			return Outcome::Consumed;
-		}
 		let id = self.text_input.focused.expect("focused input owns key");
 		let mods = self.interaction.pointer.modifiers();
 		let before = self.input(id).0.text().to_owned();

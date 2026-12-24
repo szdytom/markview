@@ -54,26 +54,25 @@ impl Button {
 }
 
 impl<P: super::SendEvent> App<P> {
-	/// Escape dismisses the hint before reaching the control beneath it.
-	pub(super) fn tooltip_event(&mut self, event: &WindowEvent) -> bool {
-		match event {
-			WindowEvent::KeyboardInput { event, .. } => {
-				self.tooltip_key(&event.logical_key, event.state)
-			}
+	pub(super) fn tooltip_event(&mut self, event: &WindowEvent) {
+		if matches!(
+			event,
 			WindowEvent::MouseInput {
 				state: ElementState::Pressed,
 				..
-			}
-			| WindowEvent::MouseWheel { .. }
-			| WindowEvent::Touch(_) => {
-				self.dismiss_tooltip();
-				false
-			}
-			_ => false,
+			} | WindowEvent::MouseWheel { .. }
+				| WindowEvent::Touch(_)
+		) {
+			self.dismiss_tooltip();
 		}
 	}
 
-	fn tooltip_key(&mut self, key: &Key, state: ElementState) -> bool {
+	/// Escape dismisses the hint before reaching the control beneath it.
+	pub(super) fn tooltip_key(
+		&mut self,
+		key: &Key,
+		state: ElementState,
+	) -> bool {
 		if state != ElementState::Pressed {
 			return false;
 		}
