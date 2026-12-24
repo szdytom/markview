@@ -1,0 +1,1 @@
+You can now right-align equation numbers while keeping formulas centered. Themes can adjust justification and letter spacing for paragraphs and headings. Long code blocks scroll more smoothly, and loading images no longer moves you away from the end of a document.

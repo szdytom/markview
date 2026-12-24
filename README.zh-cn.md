@@ -50,7 +50,7 @@ scoop install extras/markview # Scoop
 **Windows / macOS / Linux — Cargo**
 
 ```sh
-cargo install --git https://github.com/szdytom/markview --tag v0.8.0 --locked markview
+cargo install --git https://github.com/szdytom/markview --tag v0.8.1 --locked markview
 ```
 
 **Arch Linux — [AUR](https://aur.archlinux.org/packages/markview-bin)**
